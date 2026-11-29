@@ -134,12 +134,26 @@ const apnProvider = await createApnsProviderFromEnv(process.env, isReleaseRuntim
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 
+app.disable('x-powered-by');
+
 // On Fly.io there is exactly one trusted proxy hop (fly-proxy) in front of the
 // app, so trust exactly 1 hop. `true` would trust the entire X-Forwarded-For
 // chain, letting clients spoof req.ip with their own X-Forwarded-For header.
 // The authoritative client IP on Fly is the Fly-Client-IP header, which
 // fly-proxy always sets; see src/ip.ts and src/rateLimits.ts.
 app.set('trust proxy', 1);
+
+// Baseline HTTP hardening headers on every public response.
+app.use((req, res, next) => {
+  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  if (req.secure || req.get('x-forwarded-proto') === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  }
+  next();
+});
 
 // Request timing for every response, labeled by the matched route pattern
 // (never the raw URL) and status class. Served on the private metrics port

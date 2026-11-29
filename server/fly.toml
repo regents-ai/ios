@@ -1,7 +1,7 @@
 app = "regents-mobile-server"
 primary_region = "iad"
 kill_signal = "SIGTERM"
-kill_timeout = "5s"
+kill_timeout = "60s"
 
 [build]
   dockerfile = "Dockerfile"
@@ -11,7 +11,7 @@ kill_timeout = "5s"
   PORT = "8080"
   METRICS_PORT = "9091"
   # Verifies SIWA-signed agent pairing requests (POST /agent/pair).
-  SIWA_SERVER_URL = "https://siwa-server.fly.dev"
+  SIWA_SERVER_URL = "https://siwa.regents.sh"
 
 # All server state (agents list, pairing codes, push tokens, webhook
 # dedupe, transaction event feed) lives in Redis (REDIS_URL), so machines are
@@ -23,6 +23,11 @@ kill_timeout = "5s"
   auto_stop_machines = "off"
   min_machines_running = 1
   processes = ["app"]
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 200
+    hard_limit = 250
 
   # Readiness, not liveness: /readyz PINGs Redis so a machine with a dead
   # Redis connection is marked unhealthy. Plain liveness stays at /healthz.

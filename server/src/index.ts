@@ -17,10 +17,10 @@ const metricsServer = metricsApp.listen(METRICS_PORT, () =>
   console.log(`Metrics listening on http://localhost:${METRICS_PORT}/metrics`),
 );
 
-// Fly sends SIGTERM with a 5s kill_timeout (fly.toml). Stop accepting new
+// Fly sends SIGTERM with a 60s kill_timeout (fly.toml). Stop accepting new
 // connections, let in-flight requests (including webhook processing) finish,
 // then close Redis and exit before the hard kill.
-const SHUTDOWN_GRACE_MS = 4000;
+const SHUTDOWN_GRACE_MS = 15000;
 let shuttingDown = false;
 
 function shutdown(reason: string, exitCode: number) {

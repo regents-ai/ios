@@ -61,11 +61,24 @@ function signedWebhookRequest(payload: Record<string, unknown>) {
   };
 }
 
-test('GET /healthz reports liveness without auth', async () => {
-  const response = await fetch(`${baseUrl}/healthz`);
+test('GET /healthz reports liveness without auth and sets baseline security headers', async () => {
+  const response = await fetch(`${baseUrl}/healthz`, {
+    headers: { 'x-forwarded-proto': 'https' },
+  });
 
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('x-frame-options'), 'DENY');
+  assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(response.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
+  assert.equal(response.headers.get('strict-transport-security'), 'max-age=31536000');
+  assert.equal(response.headers.get('x-powered-by'), null);
   assert.deepEqual(await response.json(), { ok: true, message: 'Server is running' });
+});
+
+test('GET /metrics stays closed on the public API listener', async () => {
+  const response = await fetch(`${baseUrl}/metrics`);
+  assert.equal(response.status, 401);
 });
 
 test('GET /readyz reports readiness without auth', async () => {
