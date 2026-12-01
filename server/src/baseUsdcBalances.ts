@@ -1,7 +1,7 @@
 import { createPublicClient, erc20Abi, formatUnits, http, type Address } from 'viem';
 import { base } from 'viem/chains';
 
-import { BASE_USDC_ADDRESS } from './regentStaking.js';
+import { BASE_USDC_ADDRESS } from './baseConstants.js';
 
 const USDC_DECIMALS = 6;
 

@@ -1,0 +1,334 @@
+import Foundation
+
+/// Typed HTTP client for the Regents Mobile backend (`api-contract.openapiv3.yaml`).
+/// Deep module: callers provide a base URL and a Privy access-token closure; all
+/// auth headers, error-envelope decoding, and path encoding stay behind this seam.
+public struct RegentsAPIClient: Sendable {
+    public typealias TokenProvider = @Sendable () async throws -> String?
+    public typealias DataLoader = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+    public let baseURL: URL
+    private let tokenProvider: TokenProvider
+    private let loadData: DataLoader
+
+    public init(
+        baseURL: URL,
+        tokenProvider: @escaping TokenProvider,
+        session: URLSession = .shared
+    ) {
+        self.baseURL = baseURL
+        self.tokenProvider = tokenProvider
+        self.loadData = { request in
+            try await session.data(for: request)
+        }
+    }
+
+    public init(
+        baseURL: URL,
+        tokenProvider: @escaping TokenProvider,
+        dataLoader: @escaping DataLoader
+    ) {
+        self.baseURL = baseURL
+        self.tokenProvider = tokenProvider
+        self.loadData = dataLoader
+    }
+
+    // MARK: - Auth & Wallet
+
+    public func createCDPToken() async throws(RegentsAPIError) -> String {
+        let response: CDPTokenResponse = try await send(method: "POST", path: "/auth/cdp-token")
+        return response.token
+    }
+
+    public func fetchPortfolio(wallets: [EVMAddress]) async throws(RegentsAPIError) -> BasePortfolio {
+        let joined = wallets.map(\.rawValue).joined(separator: ",")
+        let response: MobilePortfolioResponse = try await send(
+            method: "GET",
+            path: "/mobile/portfolio",
+            query: [URLQueryItem(name: "wallets", value: joined)]
+        )
+        return response.portfolio
+    }
+
+    public func fetchBaseBalances(address: EVMAddress, network: String = "base") async throws(RegentsAPIError) -> EvmBalancesResponse {
+        try await send(
+            method: "GET",
+            path: "/balances/evm",
+            query: [
+                URLQueryItem(name: "address", value: address.rawValue),
+                URLQueryItem(name: "network", value: network),
+            ]
+        )
+    }
+
+    /// Creates a hosted Coinbase Onramp URL for adding Base USDC.
+    public func createHostedOnrampSession(
+        partnerUserRef: String,
+        destinationAddress: EVMAddress,
+        redirectURL: String = "regentsmobile://onramp-return",
+        idempotencyKey: String = UUID().uuidString
+    ) async throws(RegentsAPIError) -> URL {
+        struct ProxyBody: Encodable {
+            let operation = "onramp_session"
+            let partnerUserRef: String
+            let idempotencyKey: String
+            let body: SessionPayload
+
+            struct SessionPayload: Encodable {
+                let purchaseCurrency = "USDC"
+                let destinationNetwork = "base"
+                let destinationAddress: String
+                let redirectUrl: String
+            }
+        }
+
+        let payload = ProxyBody(
+            partnerUserRef: partnerUserRef,
+            idempotencyKey: idempotencyKey,
+            body: .init(destinationAddress: destinationAddress.rawValue, redirectUrl: redirectURL)
+        )
+        let response: HostedOnrampSessionResponse = try await send(
+            method: "POST",
+            path: "/server/api",
+            body: payload
+        )
+        guard let url = response.resolvedURL else {
+            throw .decoding("missing hosted onramp URL")
+        }
+        return url
+    }
+
+    // MARK: - Native APNs Push Registration
+
+    public func registerNativePushToken(userId: String, deviceTokenHex: String) async throws(RegentsAPIError) {
+        struct Body: Encodable {
+            let userId: String
+            let pushToken: String
+            let platform = "ios"
+            let tokenType = "native"
+        }
+        struct Ack: Decodable { let success: Bool }
+        let _: Ack = try await send(
+            method: "POST",
+            path: "/push-tokens",
+            body: Body(userId: userId, pushToken: deviceTokenHex)
+        )
+    }
+
+    // MARK: - My Agents & SIWA Pairing
+
+    public func listAgents() async throws(RegentsAPIError) -> AgentsListResponse {
+        try await send(method: "GET", path: "/mobile/agents")
+    }
+
+    public func addAgent(name: String, kind: AgentKind, walletAddress: EVMAddress) async throws(RegentsAPIError) -> MobileAgent {
+        struct Body: Encodable {
+            let name: String
+            let kind: AgentKind
+            let walletAddress: String
+        }
+        let response: SingleAgentResponse = try await send(
+            method: "POST",
+            path: "/mobile/agents",
+            body: Body(name: name, kind: kind, walletAddress: walletAddress.rawValue)
+        )
+        return response.agent
+    }
+
+    public func createPairingCode(name: String, kind: AgentKind) async throws(RegentsAPIError) -> PairingCodeIssued {
+        struct Body: Encodable {
+            let name: String
+            let kind: AgentKind
+        }
+        return try await send(
+            method: "POST",
+            path: "/mobile/agents/pairing-codes",
+            body: Body(name: name, kind: kind)
+        )
+    }
+
+    public func pairingCodeStatus(code: String) async throws(RegentsAPIError) -> PairingCodeStatus {
+        try await send(method: "GET", path: "/mobile/agents/pairing-codes/\(encodedPathComponent(code))")
+    }
+
+    public func confirmPairing(code: String) async throws(RegentsAPIError) -> MobileAgent {
+        let response: SingleAgentResponse = try await send(
+            method: "POST",
+            path: "/mobile/agents/pairing-codes/\(encodedPathComponent(code))/confirm"
+        )
+        return response.agent
+    }
+
+    public func discardPairing(code: String) async throws(RegentsAPIError) {
+        struct Ack: Decodable { let discarded: Bool }
+        let _: Ack = try await send(
+            method: "DELETE",
+            path: "/mobile/agents/pairing-codes/\(encodedPathComponent(code))"
+        )
+    }
+
+    public func renameAgent(id: String, name: String) async throws(RegentsAPIError) -> MobileAgent {
+        struct Body: Encodable { let name: String }
+        let response: SingleAgentResponse = try await send(
+            method: "PATCH",
+            path: "/mobile/agents/\(encodedPathComponent(id))",
+            body: Body(name: name)
+        )
+        return response.agent
+    }
+
+    public func removeAgent(id: String) async throws(RegentsAPIError) {
+        struct Ack: Decodable { let removed: Bool }
+        let _: Ack = try await send(
+            method: "DELETE",
+            path: "/mobile/agents/\(encodedPathComponent(id))"
+        )
+    }
+
+    // MARK: - Payment Requests
+
+    public func listPaymentRequests() async throws(RegentsAPIError) -> [MobilePaymentRequest] {
+        let response: PaymentRequestsListResponse = try await send(method: "GET", path: "/mobile/payment-requests")
+        return response.requests
+    }
+
+    public func getPaymentRequest(id: String) async throws(RegentsAPIError) -> MobilePaymentRequest {
+        let response: PaymentRequestResponse = try await send(
+            method: "GET",
+            path: "/mobile/payment-requests/\(encodedPathComponent(id))"
+        )
+        return response.request
+    }
+
+    public func preparePaymentRequest(id: String, walletAddress: EVMAddress) async throws(RegentsAPIError) -> PreparedUsdcTransfer {
+        struct Body: Encodable { let walletAddress: String }
+        let response: PreparePaymentRequestResponse = try await send(
+            method: "POST",
+            path: "/mobile/payment-requests/\(encodedPathComponent(id))/prepare",
+            body: Body(walletAddress: walletAddress.rawValue)
+        )
+        return response.walletAction
+    }
+
+    public func confirmPaymentRequestPaid(
+        id: String,
+        txHash: String,
+        walletAccessToken: String
+    ) async throws(RegentsAPIError) -> MobilePaymentRequest {
+        struct Body: Encodable {
+            let txHash: String
+            let walletAccessToken: String
+        }
+        let response: PaymentRequestResponse = try await send(
+            method: "POST",
+            path: "/mobile/payment-requests/\(encodedPathComponent(id))/paid",
+            body: Body(txHash: txHash, walletAccessToken: walletAccessToken)
+        )
+        return response.request
+    }
+
+    public func declinePaymentRequest(id: String) async throws(RegentsAPIError) -> MobilePaymentRequest {
+        let response: PaymentRequestResponse = try await send(
+            method: "POST",
+            path: "/mobile/payment-requests/\(encodedPathComponent(id))/decline"
+        )
+        return response.request
+    }
+
+    // MARK: - Internal Request Pipeline
+
+    private func send<Response: Decodable>(
+        method: String,
+        path: String,
+        query: [URLQueryItem] = []
+    ) async throws(RegentsAPIError) -> Response {
+        try await sendRaw(method: method, path: path, query: query, bodyData: nil)
+    }
+
+    private func send<Body: Encodable, Response: Decodable>(
+        method: String,
+        path: String,
+        query: [URLQueryItem] = [],
+        body: Body
+    ) async throws(RegentsAPIError) -> Response {
+        let encoded: Data
+        do {
+            encoded = try JSONEncoder().encode(body)
+        } catch {
+            throw .decoding("failed to encode request body")
+        }
+        return try await sendRaw(method: method, path: path, query: query, bodyData: encoded)
+    }
+
+    private func sendRaw<Response: Decodable>(
+        method: String,
+        path: String,
+        query: [URLQueryItem],
+        bodyData: Data?
+    ) async throws(RegentsAPIError) -> Response {
+        let token: String?
+        do {
+            token = try await tokenProvider()
+        } catch {
+            throw .unauthenticated
+        }
+        guard let token, !token.isEmpty else {
+            throw .unauthenticated
+        }
+
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: true) else {
+            throw .invalidURL
+        }
+        let cleanBase = components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path
+        components.path = cleanBase + path
+        if !query.isEmpty {
+            components.queryItems = query
+        }
+        guard let url = components.url else {
+            throw .invalidURL
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 30
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let bodyData {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = bodyData
+        }
+
+        let data: Data
+        let rawResponse: URLResponse
+        do {
+            (data, rawResponse) = try await loadData(request)
+        } catch {
+            throw .transport(error.localizedDescription)
+        }
+
+        guard let http = rawResponse as? HTTPURLResponse else {
+            throw .transport("non-HTTP response")
+        }
+
+        guard (200..<300).contains(http.statusCode) else {
+            if let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data) {
+                throw .http(status: http.statusCode, code: envelope.error.code, message: envelope.error.message)
+            }
+            throw .http(
+                status: http.statusCode,
+                code: "HTTP\(http.statusCode)",
+                message: HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
+            )
+        }
+
+        do {
+            return try JSONDecoder().decode(Response.self, from: data)
+        } catch {
+            throw .decoding(error.localizedDescription)
+        }
+    }
+
+    private func encodedPathComponent(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
+    }
+}

@@ -12,7 +12,7 @@ import {
 } from 'viem';
 import { base } from 'viem/chains';
 
-import { BASE_USDC_ADDRESS } from './regentStaking.js';
+import { BASE_USDC_ADDRESS } from './baseConstants.js';
 
 /**
  * Paying an agent's request in Base USDC: the one `transfer` call the app's

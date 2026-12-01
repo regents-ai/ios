@@ -2,22 +2,6 @@ import { z } from 'zod';
 
 import { createJsonFileStore } from './jsonFileStore.js';
 
-/**
- * Coinbase transaction webhook handling for POST /webhooks/onramp.
- *
- * Coinbase delivers both onramp and offramp transaction lifecycle events to the
- * same subscription URL. Coinbase owns the inbound payload shape, so parsing is
- * vendor-tolerant at the boundary (unknown extra fields are stripped, and the
- * widget-path variants are normalized), but everything downstream sees exactly
- * one canonical internal representation:
- *
- * - `onramp.transaction.completed` (widget path) -> `onramp.transaction.success`
- * - object-form `purchaseAmount` ({ value, currency }) -> its string `value`
- * - `purchaseNetwork` -> `destinationNetwork`
- * - offramp `partnerUserRef` missing at the top level -> extracted from the
- *   `redirectUrl` query parameter when present
- */
-
 export const ONRAMP_EVENT_TYPES = [
   'onramp.transaction.created',
   'onramp.transaction.updated',
@@ -25,15 +9,7 @@ export const ONRAMP_EVENT_TYPES = [
   'onramp.transaction.failed',
 ] as const;
 
-export const OFFRAMP_EVENT_TYPES = [
-  'offramp.transaction.created',
-  'offramp.transaction.updated',
-  'offramp.transaction.success',
-  'offramp.transaction.failed',
-] as const;
-
 export type OnrampEventType = (typeof ONRAMP_EVENT_TYPES)[number];
-export type OfframpEventType = (typeof OFFRAMP_EVENT_TYPES)[number];
 
 export type CanonicalOnrampWebhook = {
   eventType: OnrampEventType;
@@ -45,18 +21,6 @@ export type CanonicalOnrampWebhook = {
   failureReason?: string;
 };
 
-export type CanonicalOfframpWebhook = {
-  eventType: OfframpEventType;
-  transactionId: string;
-  partnerUserRef?: string;
-  sellAmount?: string;
-  sellCurrency?: string;
-  network?: string;
-  failureReason?: string;
-};
-
-export type CanonicalTransactionWebhook = CanonicalOnrampWebhook | CanonicalOfframpWebhook;
-
 type TransactionWebhookEventRecord = {
   eventType: string;
   transactionId: string;
@@ -65,9 +29,6 @@ type TransactionWebhookEventRecord = {
   status: 'processing' | 'processed';
 };
 
-// Processing (push-notification delivery) takes seconds. A short lease means a
-// crash mid-processing only blocks Coinbase's retries for one minute before the
-// event can be claimed and processed again.
 export const TRANSACTION_WEBHOOK_PROCESSING_LEASE_SECONDS = 60;
 const TRANSACTION_WEBHOOK_PROCESSED_TTL_SECONDS = 60 * 60 * 24 * 90;
 
@@ -80,10 +41,6 @@ const amountObjectSchema = z.object({
   currency: z.string().min(1).optional(),
 });
 
-// Inbound onramp payload. The widget path sends `completed` instead of
-// `success`, an object purchaseAmount, and purchaseNetwork instead of
-// destinationNetwork; all are normalized below. Unknown vendor fields
-// (status, createdAt, paymentTotal, txHash, ...) are stripped, not rejected.
 const inboundOnrampSchema = z.object({
   eventType: z.enum([...ONRAMP_EVENT_TYPES, 'onramp.transaction.completed']),
   transactionId: z.string().min(1),
@@ -94,32 +51,6 @@ const inboundOnrampSchema = z.object({
   purchaseNetwork: z.string().min(1).optional(),
   failureReason: z.string().min(1).optional(),
 });
-
-// Inbound offramp payload. Coinbase may omit the top-level partnerUserRef and
-// only carry it inside the redirectUrl query string.
-const inboundOfframpSchema = z.object({
-  eventType: z.enum(OFFRAMP_EVENT_TYPES),
-  transactionId: z.string().min(1),
-  partnerUserRef: z.string().min(1).optional(),
-  sellAmount: z.union([z.string().min(1), amountObjectSchema]).optional(),
-  network: z.string().min(1).optional(),
-  destinationNetwork: z.string().min(1).optional(),
-  redirectUrl: z.string().min(1).optional(),
-  failureReason: z.string().min(1).optional(),
-});
-
-function partnerUserRefFromRedirectUrl(redirectUrl: string | undefined): string | undefined {
-  if (!redirectUrl) {
-    return undefined;
-  }
-
-  try {
-    const ref = new URL(redirectUrl).searchParams.get('partnerUserRef');
-    return ref && ref.length > 0 ? ref : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 function normalizeOnrampWebhook(inbound: z.infer<typeof inboundOnrampSchema>): CanonicalOnrampWebhook | null {
   const eventType: OnrampEventType =
@@ -154,29 +85,8 @@ function normalizeOnrampWebhook(inbound: z.infer<typeof inboundOnrampSchema>): C
   return webhook;
 }
 
-function normalizeOfframpWebhook(inbound: z.infer<typeof inboundOfframpSchema>): CanonicalOfframpWebhook {
-  const sellAmount = typeof inbound.sellAmount === 'object' ? inbound.sellAmount.value : inbound.sellAmount;
-  const sellCurrency = typeof inbound.sellAmount === 'object' ? inbound.sellAmount.currency : undefined;
-  const network = inbound.network ?? inbound.destinationNetwork;
-  const partnerUserRef = inbound.partnerUserRef ?? partnerUserRefFromRedirectUrl(inbound.redirectUrl);
-
-  return {
-    eventType: inbound.eventType,
-    transactionId: inbound.transactionId,
-    ...(partnerUserRef ? { partnerUserRef } : {}),
-    ...(sellAmount ? { sellAmount } : {}),
-    ...(sellCurrency ? { sellCurrency } : {}),
-    ...(network ? { network } : {}),
-    ...(inbound.failureReason ? { failureReason: inbound.failureReason } : {}),
-  };
-}
-
-export function isOfframpWebhook(webhook: CanonicalTransactionWebhook): webhook is CanonicalOfframpWebhook {
-  return webhook.eventType.startsWith('offramp.');
-}
-
 export function parseCanonicalTransactionWebhook(rawBody: string):
-  | { kind: 'ok'; webhook: CanonicalTransactionWebhook }
+  | { kind: 'ok'; webhook: CanonicalOnrampWebhook }
   | { kind: 'invalid' } {
   let parsedJson: unknown;
   try {
@@ -191,11 +101,6 @@ export function parseCanonicalTransactionWebhook(rawBody: string):
     return webhook ? { kind: 'ok', webhook } : { kind: 'invalid' };
   }
 
-  const offramp = inboundOfframpSchema.safeParse(parsedJson);
-  if (offramp.success) {
-    return { kind: 'ok', webhook: normalizeOfframpWebhook(offramp.data) };
-  }
-
   return { kind: 'invalid' };
 }
 
@@ -205,7 +110,7 @@ type RedisLike = {
   del?(key: string): Promise<number>;
 };
 
-export function transactionWebhookDedupeKey(webhook: Pick<CanonicalTransactionWebhook, 'eventType' | 'transactionId'>) {
+export function transactionWebhookDedupeKey(webhook: Pick<CanonicalOnrampWebhook, 'eventType' | 'transactionId'>) {
   return `${webhook.eventType}:${webhook.transactionId}`;
 }
 
@@ -222,7 +127,7 @@ function parseEventRecord(value: string | null): TransactionWebhookEventRecord |
   }
 }
 
-function processingRecord(webhook: CanonicalTransactionWebhook, now = new Date()): TransactionWebhookEventRecord {
+function processingRecord(webhook: CanonicalOnrampWebhook, now = new Date()): TransactionWebhookEventRecord {
   return {
     eventType: webhook.eventType,
     transactionId: webhook.transactionId,
@@ -231,7 +136,7 @@ function processingRecord(webhook: CanonicalTransactionWebhook, now = new Date()
   };
 }
 
-function processedRecord(webhook: CanonicalTransactionWebhook): TransactionWebhookEventRecord {
+function processedRecord(webhook: CanonicalOnrampWebhook): TransactionWebhookEventRecord {
   return {
     eventType: webhook.eventType,
     transactionId: webhook.transactionId,
@@ -240,7 +145,7 @@ function processedRecord(webhook: CanonicalTransactionWebhook): TransactionWebho
   };
 }
 
-export async function hasProcessedTransactionWebhookEvent(webhook: CanonicalTransactionWebhook, redis?: RedisLike | null) {
+export async function hasProcessedTransactionWebhookEvent(webhook: CanonicalOnrampWebhook, redis?: RedisLike | null) {
   const key = transactionWebhookDedupeKey(webhook);
 
   if (redis) {
@@ -250,7 +155,7 @@ export async function hasProcessedTransactionWebhookEvent(webhook: CanonicalTran
   return processedEventStore.read().processedEvents[key]?.status === 'processed';
 }
 
-export async function markTransactionWebhookEventProcessed(webhook: CanonicalTransactionWebhook, redis?: RedisLike | null) {
+export async function markTransactionWebhookEventProcessed(webhook: CanonicalOnrampWebhook, redis?: RedisLike | null) {
   const key = transactionWebhookDedupeKey(webhook);
   const record = processedRecord(webhook);
 
@@ -269,7 +174,7 @@ export async function markTransactionWebhookEventProcessed(webhook: CanonicalTra
 export type TransactionWebhookClaimResult = 'claimed' | 'processing' | 'processed';
 
 export async function claimTransactionWebhookEvent(
-  webhook: CanonicalTransactionWebhook,
+  webhook: CanonicalOnrampWebhook,
   redis?: RedisLike | null,
   now = new Date(),
 ): Promise<TransactionWebhookClaimResult> {
@@ -287,8 +192,6 @@ export async function claimTransactionWebhookEvent(
     }
 
     const existing = parseEventRecord(await redis.get(`transaction-webhook:${key}`));
-    // The record may have expired between SET NX and GET; treat that race as an
-    // in-flight processing claim so the sender retries.
     return existing?.status === 'processed' ? 'processed' : 'processing';
   }
 
@@ -308,7 +211,7 @@ export async function claimTransactionWebhookEvent(
   return result;
 }
 
-export async function releaseTransactionWebhookEventClaim(webhook: CanonicalTransactionWebhook, redis?: RedisLike | null) {
+export async function releaseTransactionWebhookEventClaim(webhook: CanonicalOnrampWebhook, redis?: RedisLike | null) {
   const key = transactionWebhookDedupeKey(webhook);
 
   if (redis) {

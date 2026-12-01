@@ -1,0 +1,299 @@
+import RegentsCore
+import RegentsInkling
+import RegentsPrivateCloud
+import SwiftUI
+
+struct ModelPickerSheet: View {
+    @Bindable var model: AppModel
+    let threadID: UUID
+    let currentRoute: InferenceRoute
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedEffort: ReasoningEffort
+
+    init(model: AppModel, threadID: UUID, currentRoute: InferenceRoute) {
+        self.model = model
+        self.threadID = threadID
+        self.currentRoute = currentRoute
+        if case .onDeviceInkling(let effort) = currentRoute {
+            _selectedEffort = State(initialValue: effort)
+        } else {
+            _selectedEffort = State(initialValue: .medium)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                // MARK: - Section 1: On-Device Inkling-2-Mini
+                Section {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Inkling 2 Mini (LookAtMyQuant)")
+                                    .font(.regentSemiBold(15))
+                                    .foregroundStyle(Color.regentText)
+                                Text("On-device MLX · 0 bytes sent · 3.9–5.6 GB active RAM")
+                                    .font(.regentMono(11, relativeTo: .caption2))
+                                    .foregroundStyle(Color.regentSuccess)
+                            }
+                            Spacer()
+                            if case .onDeviceInkling = currentRoute {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(Color.regentAccent)
+                            }
+                        }
+
+                        Text(model.hardwareStatus.summaryText)
+                            .font(.regentBody(12))
+                            .foregroundStyle(Color.regentTextMuted)
+
+                        Picker("Reasoning Effort", selection: $selectedEffort) {
+                            ForEach(ReasoningEffort.allCases) { effort in
+                                Text(effort.label).tag(effort)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+
+                        checkpointStatusRow
+
+                        Button("Use Inkling 2 Mini (\(selectedEffort.label))") {
+                            model.requestRouteChange(.onDeviceInkling(effort: selectedEffort), for: threadID)
+                            dismiss()
+                        }
+                        .buttonStyle(RegentPrimaryButtonStyle())
+                        .disabled(!model.hardwareStatus.canRunOnDevice && !model.hardwareStatus.isSimulatorMock)
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("On-Device (Local)")
+                }
+
+                // MARK: - Section 2: Venice Private & TEE
+                Section {
+                    if !model.allowedConnections.allowsRemoteAI {
+                        Label(
+                            "Blocked by 'On this iPhone only' policy. Switch Allowed Connections in Control Deck or Settings.",
+                            systemImage: "lock.iphone"
+                        )
+                        .font(.regentBody(13))
+                        .foregroundStyle(Color.regentWarning)
+                    } else if model.veniceModels.isEmpty {
+                        HStack {
+                            if model.isLoadingCloudCatalogs {
+                                ProgressView().controlSize(.small)
+                                Text("Loading Venice Private & TEE catalog…")
+                                    .font(.regentBody(13))
+                                    .foregroundStyle(Color.regentTextMuted)
+                            } else {
+                                Text("Could not load Venice catalog.")
+                                    .font(.regentBody(13))
+                                    .foregroundStyle(Color.regentTextMuted)
+                                Spacer()
+                                Button("Retry") {
+                                    Task { await model.refreshPrivateCloudCatalogs() }
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(model.veniceModels.prefix(20)) { item in
+                            Button {
+                                model.requestRouteChange(
+                                    .venice(modelID: item.id, modelName: item.name, tier: item.tier),
+                                    for: threadID
+                                )
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(item.name)
+                                                .font(.regentMedium(14))
+                                                .foregroundStyle(Color.regentText)
+                                            Text(item.tier.label)
+                                                .font(.regentMono(10, relativeTo: .caption2))
+                                                .foregroundStyle(item.tier == .tee ? Color.regentSuccess : Color.regentAccent)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background((item.tier == .tee ? Color.regentSuccess : Color.regentAccent).opacity(0.14))
+                                                .clipShape(Capsule())
+                                        }
+                                        Text("\(item.contextTokens / 1024)K ctx · \(item.inputUSDPerMillion.formatted(.currency(code: "USD")))/M in · \(item.outputUSDPerMillion.formatted(.currency(code: "USD")))/M out")
+                                            .font(.regentMono(11, relativeTo: .caption2))
+                                            .foregroundStyle(Color.regentTextMuted)
+                                    }
+                                    Spacer()
+                                    if case .venice(let activeID, _, _) = currentRoute, activeID == item.id {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(Color.regentAccent)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } header: {
+                    Text("Venice AI · Direct HTTPS (Private & TEE)")
+                } footer: {
+                    Text("Zero prompt retention + Privacy Shield. Authenticate with a Venice API key or your Base USDC wallet (x402) in Settings.")
+                }
+
+                // MARK: - Section 3: Boundless MPP
+                Section {
+                    if !model.allowedConnections.allowsRemoteAI {
+                        Label("Blocked by 'On this iPhone only' policy.", systemImage: "lock.iphone")
+                            .font(.regentBody(13))
+                            .foregroundStyle(Color.regentWarning)
+                    } else if model.boundlessModels.isEmpty {
+                        Text(model.isLoadingCloudCatalogs ? "Loading Boundless /mpp/v1/models…" : "No Boundless models fetched yet.")
+                            .font(.regentBody(13))
+                            .foregroundStyle(Color.regentTextMuted)
+                    } else {
+                        ForEach(model.boundlessModels.prefix(20)) { item in
+                            Button {
+                                model.requestRouteChange(
+                                    .boundless(modelID: item.id, modelName: item.displayName),
+                                    for: threadID
+                                )
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.displayName)
+                                            .font(.regentMedium(14))
+                                            .foregroundStyle(Color.regentText)
+                                        Text(String(format: "%@ · $%.2f/M in · $%.2f/M out", item.id, item.inputUSDPerMillion, item.outputUSDPerMillion))
+                                            .font(.regentMono(11, relativeTo: .caption2))
+                                            .foregroundStyle(Color.regentTextMuted)
+                                    }
+                                    Spacer()
+                                    if case .boundless(let activeID, _) = currentRoute, activeID == item.id {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(Color.regentAccent)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } header: {
+                    Text("Boundless · Direct HTTPS (Tempo USDC.e MPP)")
+                } footer: {
+                    Text("Accountless per-request inference. Configure your Boundless / Cloak gateway in Settings.")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.regentBg)
+            .navigationTitle("Select Model")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await model.refreshPrivateCloudCatalogs() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(model.isLoadingCloudCatalogs || !model.allowedConnections.allowsRemoteAI)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var checkpointStatusRow: some View {
+        switch model.modelInstallState {
+        case .installed(let totalBytes, let fileCount):
+            HStack {
+                Label(
+                    "Installed (\(ByteFormatters.formatBytes(totalBytes)) · \(fileCount) files)",
+                    systemImage: "checkmark.seal.fill"
+                )
+                .font(.regentMono(11, relativeTo: .caption2))
+                .foregroundStyle(Color.regentSuccess)
+                Spacer()
+                if model.engineSnapshot.phase != .ready {
+                    Button("Warm Up") {
+                        Task { await model.warmUpLocalModel() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+
+        case .checkingManifest:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Checking Hugging Face manifest…")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.regentTextMuted)
+            }
+
+        case .downloading(let progress):
+            VStack(alignment: .leading, spacing: 6) {
+                ProgressView(value: progress.fractionCompleted)
+                    .tint(Color.regentAccent)
+                HStack {
+                    Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes)) (\(progress.completedFiles)/\(progress.totalFiles))")
+                        .font(.regentMono(11, relativeTo: .caption2))
+                        .foregroundStyle(Color.regentTextMuted)
+                    Spacer()
+                    Button("Pause") {
+                        Task { await model.modelManager.pauseDownload() }
+                    }
+                    .font(.regentMedium(12))
+                }
+            }
+
+        case .verifying(let file, let completed, let total):
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Verifying SHA-256 (\(completed)/\(total)): \(file)")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.regentTextMuted)
+                    .lineLimit(1)
+            }
+
+        case .paused(let downloaded, _):
+            HStack {
+                Text("Paused (\(ByteFormatters.formatBytes(downloaded)) saved)")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.regentWarning)
+                Spacer()
+                Button("Resume") {
+                    Task { await model.modelManager.startDownload() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(message)
+                    .font(.regentBody(12))
+                    .foregroundStyle(Color.regentError)
+                Button("Retry Download") {
+                    Task { await model.modelManager.startDownload() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+        case .notInstalled:
+            HStack {
+                Text("9.45 GB checkpoint not downloaded")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.regentTextMuted)
+                Spacer()
+                Button("Download") {
+                    Task { await model.modelManager.startDownload() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!model.hardwareStatus.canRunOnDevice)
+            }
+        }
+    }
+}

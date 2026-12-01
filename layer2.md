@@ -13,9 +13,9 @@ Contracts:
 - `ios_mobile_services_api` (api, owner `ios`): `mobile-services-contract.openapiv3.yaml`
 
 Acceptance checks:
-- `ios`: `npm run check:app`
-- `ios`: `npm run test:app`
-- `ios/server`: `npm test`
+- `ios/Packages/RegentsKit`: `xcodebuild test -scheme RegentsKit-Package -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -only-testing:RegentsKitTests`
+- `ios`: `xcodebuild build -project RegentsMobile/RegentsMobile.xcodeproj -scheme RegentsMobile -destination 'platform=iOS Simulator,name=iPhone 18 Pro' CODE_SIGNING_ALLOWED=NO`
+- `ios/server`: `npm run typecheck && npm test`
 <!-- END REGENT META GENERATED -->
 # iOS Layer 2
 
@@ -23,91 +23,42 @@ This file is the repo contract for Regents Mobile.
 
 ## Purpose
 
-Regents Mobile is the iPhone entry path for Regent. It owns the iOS app, the mobile wallet experience, the mobile-only backend support needed for that wallet path, and the person's list of agents to fund.
+Regents Mobile is the native SwiftUI iPhone app for Regent. It owns the iOS app, local on-device Inkling-2-Mini inference, Cloak-aligned private remote inference (Venice `Private`/`TEE` and Boundless MPP), the Base USDC smart wallet experience, the mobile-only backend under `server/`, My Agents, and agent payment requests.
 
 ## Canonical Identity
 
 - Repo: `ios`
 - Product name: Regents Mobile
-- Runtime shape: Expo iOS app plus a repo-local Express backend
-- Main contracts: `api-contract.openapiv3.yaml` and `mobile-services-contract.openapiv3.yaml`
+- Runtime shape: Native Swift 6 / SwiftUI iOS 18+ app (`RegentsMobile/` + `Packages/RegentsKit/`) plus a repo-local Express backend (`server/`)
+- Main contracts: `api-contract.openapiv3.yaml` (26 operations) and `mobile-services-contract.openapiv3.yaml`
 
 ## Owned Surface
 
-- Mobile sign-in with Privy and wallet bootstrap into Coinbase
-- The live wallet flows: wallet opening, buy, cash-out, send, receive, and wallet history
-- Token balance reads, Coinbase proxy requests, and wallet support routes used by the app
-- Push-token registration, push delivery support, and Coinbase onramp webhook handling for the mobile wallet path
-- The "My agents" list, agent pairing codes, and the `POST /agent/pair` route agents call with a SIWA-signed request
-- Mobile-specific navigation, design system pieces, and device setup needed to run the app on iPhone or simulator
+- Mobile sign-in with Privy (Email/SMS OTP) and wallet bootstrap into Coinbase CDP Base Smart Account
+- Focused Base USDC wallet flows: hosted Coinbase Onramp (`ASWebAuthenticationSession`), gasless Base USDC send, QR receive, and Venice `x402` Base USDC top-up
+- Dual-mode Chat tab: on-device `Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB` MLX inference, Venice `Private`/`TEE`, Boundless MPP, encrypted ChaCha20-Poly1305 chat store, and opt-in local Regents Assistant tools (human-signed payment drafts only)
+- Base balance reads, hosted onramp proxy, native APNs push registration/delivery, and onramp webhooks
+- My Agents list, 10-minute SIWA pairing codes (`POST /agent/pair`), and agent payment requests (`/agent/payment-requests*`, `/mobile/payment-requests*`)
+
+## Removed Surfaces (Intentionally Out of Scope)
+
+- Autolaunch bidding, `$REGENT` staking (Earn), Nous Portal OAuth pairing, ChatGPT Codex OAuth loopback, Solana, Coinbase Offramp, Guest-Checkout WebView, Wallet History feed, Techtree, and Expo/React Native/CocoaPods.
 
 ## Source-Of-Truth Files
 
 - `/Users/sean/Documents/regent/repos/ios/api-contract.openapiv3.yaml`
 - `/Users/sean/Documents/regent/repos/ios/mobile-services-contract.openapiv3.yaml`
 - `/Users/sean/Documents/regent/repos/ios/README.md`
-- `/Users/sean/Documents/regent/repos/ios/IMPLEMENTATION_PLAN.md`
-
-## Inputs
-
-- Mobile sign-in actions, wallet actions, and screen navigation from the iPhone app
-- Privy access tokens and linked identity details
-- Coinbase wallet, onramp, offramp, and balance responses
-- Device push tokens and webhook payloads from Coinbase
-- Public mobile configuration for the app and secret-bearing server configuration for the backend
-
-## Outputs
-
-- Native mobile wallet screens and actions
-- Backend JSON for wallet support, the agents list with live Base USDC balances, pairing codes, push registration, and wallet support endpoints
-- Push notifications for supported wallet events
-- Mobile screens for listing, adding, pairing, renaming, removing, and funding agents
-
-## Persistent State
-
-- On-device sign-in and wallet state managed by the app's mobile auth and wallet libraries
-- App-side local state for flow progress, review sessions, wallet runtime state, and notification setup
-- Backend-side push token records stored in Redis when configured, or in memory for local development
-- Backend-side per-user agent lists and unspent pairing codes, stored in Redis when configured, or in memory for local development
-
-## Auth And Trust
-
-- Privy is the user sign-in authority for the mobile app
-- The backend verifies Privy access tokens before serving protected routes
-- The backend issues short-lived Coinbase custom sign-in tokens so the app can open the wallet path
-- Health, JWKS, webhook, and push debug ping routes are public by design. `POST /agent/pair` is public to bearer auth but requires a SIWA-signed request verified by the SIWA server for the `regents-mobile` audience. The rest of the backend assumes an authenticated mobile user
-
-## External Dependencies
-
-- Privy mobile auth
-- Coinbase CDP, onramp, offramp, and wallet services
-- The SIWA server (`SIWA_SERVER_URL`) for verifying signed agent pairing requests
-- A Base RPC endpoint (`BASE_RPC_URL`) for live USDC balance reads
-- Base, Ethereum, and Solana balance rails used by the wallet experience
-- APNs or Expo push delivery, depending on the environment
-- Redis when configured for production push-token storage
 
 ## Secret Boundary
 
-- The iPhone app should hold only public mobile configuration values
-- The backend may hold CDP API keys, Privy verification keys, JWT signing keys, webhook secrets, push delivery secrets, and Redis connection details
-- This repo must not own Platform billing secrets, Autolaunch deploy secrets, or shared SIWA signing keys
-
-## Boundary Lines
-
-- This repo owns the mobile wallet experience and the person's agents list
-- This repo does not own any agent's conversations, work records, or runtime. It keeps only the list entries a person adds and the pairing codes they create.
-- `api-contract.openapiv3.yaml` is the current formal mobile product contract and covers the portfolio, agents, staking, and pairing routes that the app exposes today
-- `mobile-services-contract.openapiv3.yaml` is empty on purpose for Phase 0 because this repo does not yet ship any shared mobile service routes
-- `vendor/happy-app/` is donor material for future mobile ideas. It is not the current product surface or source of truth
+- The iPhone app holds only public mobile configuration values (`RegentsAPIBaseURL`, `RegentsPrivyAppID`, `RegentsPrivyClientID`, `RegentsCDPProjectID`) and user-supplied private cloud keys in the device-only iOS Keychain (`AfterFirstUnlockThisDeviceOnly`).
+- The backend holds CDP API keys, Privy verification keys, JWT signing keys, webhook secrets, APNs credentials, and Redis connection details.
+- Every transfer and payment request requires explicit human signing on the phone.
 
 ## Acceptance Checks
 
-- `npm run test:app`
-- `npm run check:app`
-- `cd server && npm test`
-- The live wallet path works for sign-in, wallet opening, buy, cash-out, send, receive, and history
-- Wallet sends reject invalid amounts, missing token details, bad recipients, and unsupported networks with clear messages
-- Network-specific balances and funding choices refresh when the user changes networks
-- A pairing code works once, expires after ten minutes, and links only the SIWA-verified wallet to the person who created it
-- A person cannot list, rename, or remove another person's agents
+- `cd server && npm run typecheck && npm test` (including bidirectional `api-contract.openapiv3.yaml` parity)
+- `cd Packages/RegentsKit && xcodebuild test -scheme RegentsKit-Package -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -only-testing:RegentsKitTests`
+- `xcodebuild build -project RegentsMobile/RegentsMobile.xcodeproj -scheme RegentsMobile -destination 'platform=iOS Simulator,name=iPhone 18 Pro' CODE_SIGNING_ALLOWED=NO`
+- `xcodebuild build -project RegentsMobile/RegentsMobile.xcodeproj -scheme RegentsMobile -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO`

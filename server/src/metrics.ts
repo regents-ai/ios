@@ -1,13 +1,3 @@
-/**
- * Prometheus metrics for the mobile backend, served at GET /metrics and
- * scraped by Fly managed Prometheus (fly.toml [metrics]). Fly's scraper adds
- * the `app` label, so no app label is set here.
- *
- * Label discipline: every label is BOUNDED — HTTP method, the Express route
- * pattern (never the raw URL), the status class ("2xx"/"4xx"/"5xx"), and
- * result ("ok"/"failed"). Never put user ids, wallet addresses, device
- * tokens, or transaction hashes in labels.
- */
 import type { NextFunction, Request, Response } from 'express';
 import { collectDefaultMetrics, Counter, Histogram, Registry } from 'prom-client';
 
@@ -24,7 +14,7 @@ export const httpRequestDurationSeconds = new Histogram({
 
 export const mobileWalletOpenedTotal = new Counter({
   name: 'mobile_wallet_opened_total',
-  help: 'Wallet sessions opened: one Coinbase custom sign-in token was issued so a signed-in user could open their wallet.',
+  help: 'Wallet sessions opened via Coinbase custom sign-in token issuance.',
   registers: [metricsRegistry],
 });
 
@@ -35,30 +25,16 @@ export const mobileBuyTotal = new Counter({
   registers: [metricsRegistry],
 });
 
-export const mobileCashOutTotal = new Counter({
-  name: 'mobile_cash_out_total',
-  help: 'Offramp cash-out settlements observed from verified Coinbase transaction webhooks.',
-  labelNames: ['result'],
-  registers: [metricsRegistry],
-});
-
 export const mobilePushRegistrationsTotal = new Counter({
   name: 'mobile_push_registrations_total',
   help: 'Push tokens registered and stored for signed-in users.',
   registers: [metricsRegistry],
 });
 
-/** "2xx" / "4xx" / "5xx": status classes keep the label set bounded. */
 export function statusClass(statusCode: number) {
   return `${Math.floor(statusCode / 100)}xx`;
 }
 
-/**
- * Records one observation per finished response. The route label is the
- * matched Express route pattern (e.g. /mobile/agents/:agent_id), never the raw
- * URL; requests that match no route are bucketed as "unmatched" so hostile
- * path scans cannot explode label cardinality.
- */
 export function createHttpMetricsMiddleware() {
   return (req: Request, res: Response, next: NextFunction) => {
     const endTimer = httpRequestDurationSeconds.startTimer();
@@ -78,11 +54,6 @@ export function createHttpMetricsMiddleware() {
   };
 }
 
-/**
- * Counts buy and cash-out settlements from the canonical webhook event type.
- * Called exactly once per event, after the webhook is verified, claimed, and
- * marked processed (the dedupe claim guarantees redeliveries do not recount).
- */
 export function recordTransactionWebhookOutcome(eventType: string) {
   switch (eventType) {
     case 'onramp.transaction.success':
@@ -91,17 +62,15 @@ export function recordTransactionWebhookOutcome(eventType: string) {
     case 'onramp.transaction.failed':
       mobileBuyTotal.inc({ result: 'failed' });
       break;
-    case 'offramp.transaction.success':
-      mobileCashOutTotal.inc({ result: 'ok' });
-      break;
-    case 'offramp.transaction.failed':
-      mobileCashOutTotal.inc({ result: 'failed' });
-      break;
   }
 }
 
-/** GET /metrics: Prometheus text exposition from the app registry. */
-export async function metricsHandler(_req: Request, res: Response) {
+export async function metricsHandler(req: Request, res: Response) {
+  const requiredToken = process.env.METRICS_BEARER_TOKEN?.trim();
+  if (requiredToken && req.headers.authorization !== `Bearer ${requiredToken}`) {
+    res.status(401).json({ error: { code: 'Unauthorized', message: 'Metrics authorization required.' } });
+    return;
+  }
   res.setHeader('Content-Type', metricsRegistry.contentType);
   res.end(await metricsRegistry.metrics());
 }

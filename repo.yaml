@@ -18,9 +18,9 @@ source_of_truth:
 code_map: []
 local_path_dependencies: []
 acceptance_commands:
-  - cwd: ios
-    command: npm run check:app
-  - cwd: ios
-    command: npm run test:app
   - cwd: ios/server
-    command: npm test
+    command: npm run typecheck && npm test
+  - cwd: ios/Packages/RegentsKit
+    command: xcodebuild test -scheme RegentsKit-Package -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -only-testing:RegentsKitTests
+  - cwd: ios
+    command: xcodebuild build -project RegentsMobile/RegentsMobile.xcodeproj -scheme RegentsMobile -destination 'platform=iOS Simulator,name=iPhone 18 Pro' CODE_SIGNING_ALLOWED=NO

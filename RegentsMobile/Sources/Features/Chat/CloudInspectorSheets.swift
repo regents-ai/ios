@@ -1,0 +1,181 @@
+import RegentsCore
+import SwiftUI
+
+/// Cloak-ported pre-send gate ("Review cloud request"):
+/// lets the user inspect the exact shielded wire payload and alias map before anything leaves the iPhone.
+struct CloudRequestReviewSheet: View {
+    let prepared: PreparedCloudRequest
+    let onSend: () -> Void
+    let onCancel: () -> Void
+
+    @State private var showAliasMap = false
+    @State private var showWireMessages = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Destination") {
+                    LabeledContent("Provider", value: prepared.providerName)
+                    LabeledContent("Model", value: prepared.modelName)
+                    LabeledContent("Transport", value: prepared.transport)
+                }
+
+                Section("Exact Outgoing Message") {
+                    Text(prepared.outgoingText)
+                        .font(.regentBody(14))
+                        .foregroundStyle(Color.regentText)
+                        .textSelection(.enabled)
+                }
+
+                Section("Privacy Shield") {
+                    HStack {
+                        Image(systemName: prepared.replacementCount > 0 ? "checkmark.shield.fill" : "shield")
+                            .foregroundStyle(prepared.replacementCount > 0 ? Color.regentSuccess : Color.regentTextMuted)
+                        Text(prepared.replacementCount == 0
+                             ? "No personal details replaced"
+                             : "\(prepared.replacementCount) detail(s) shielded with reversible aliases")
+                            .font(.regentMedium(14))
+                    }
+
+                    if !prepared.replacements.isEmpty {
+                        DisclosureGroup("Local alias map (\(prepared.replacements.count))", isExpanded: $showAliasMap) {
+                            ForEach(prepared.replacements) { item in
+                                HStack {
+                                    Text(item.alias)
+                                        .font(.regentMono(12))
+                                        .foregroundStyle(Color.regentAccent)
+                                    Text("→")
+                                        .foregroundStyle(Color.regentTextMuted)
+                                    Text(item.original)
+                                        .font(.regentBody(13))
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+
+                    Label(prepared.localContextExcludedNote, systemImage: "lock.iphone")
+                        .font(.regentBody(12))
+                        .foregroundStyle(Color.regentTextMuted)
+                }
+
+                Section("Included Context") {
+                    Text(prepared.priorTurnCount == 0
+                         ? "Current message only (no earlier turns)."
+                         : "Current message plus \(prepared.priorTurnCount) earlier message(s).")
+                        .font(.regentBody(13))
+
+                    if prepared.wireMessages.count > 1 {
+                        DisclosureGroup("Inspect all \(prepared.wireMessages.count) wire messages", isExpanded: $showWireMessages) {
+                            ForEach(prepared.wireMessages) { msg in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(msg.role.uppercased())
+                                        .font(.regentMono(10, relativeTo: .caption2))
+                                        .foregroundStyle(Color.regentTextMuted)
+                                    Text(msg.content)
+                                        .font(.regentBody(12))
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    Button("Send to \(prepared.providerName)") {
+                        onSend()
+                    }
+                    .buttonStyle(RegentPrimaryButtonStyle())
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    .listRowBackground(Color.clear)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.regentBg)
+            .navigationTitle("Review Cloud Request")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", action: onCancel)
+                }
+            }
+        }
+    }
+}
+
+/// Cloak-ported immutable post-send receipt inspector ("What Regents Sent").
+struct SentCloudReceiptSheet: View {
+    let receipt: SentCloudReceipt
+    @Environment(\.dismiss) private var dismiss
+    @State private var showAliasMap = false
+    @State private var showWireMessages = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Sent Metadata") {
+                    LabeledContent("Provider", value: receipt.providerName)
+                    LabeledContent("Model", value: receipt.modelName)
+                    LabeledContent("Transport", value: receipt.transport)
+                    LabeledContent("Sent At", value: receipt.sentAt.formatted(date: .abbreviated, time: .shortened))
+                }
+
+                Section("Outgoing Text Sent") {
+                    Text(receipt.outgoingText)
+                        .font(.regentBody(14))
+                        .textSelection(.enabled)
+                }
+
+                Section("Privacy Shield & Restoration") {
+                    LabeledContent("Shielded Details", value: "\(receipt.replacementCount)")
+                    LabeledContent("Restored in Reply", value: "\(receipt.restoredPlaceholderCount)")
+                    Label(receipt.localContextExcludedNote, systemImage: "lock.iphone")
+                        .font(.regentBody(12))
+                        .foregroundStyle(Color.regentTextMuted)
+
+                    if !receipt.replacements.isEmpty {
+                        DisclosureGroup("Local alias map (\(receipt.replacements.count))", isExpanded: $showAliasMap) {
+                            ForEach(receipt.replacements) { item in
+                                HStack {
+                                    Text(item.alias)
+                                        .font(.regentMono(12))
+                                        .foregroundStyle(Color.regentAccent)
+                                    Text("→")
+                                        .foregroundStyle(Color.regentTextMuted)
+                                    Text(item.original)
+                                        .font(.regentBody(13))
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("Wire Payload (\(receipt.wireMessages.count) messages)") {
+                    DisclosureGroup("View exact wire messages", isExpanded: $showWireMessages) {
+                        ForEach(receipt.wireMessages) { msg in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(msg.role.uppercased())
+                                    .font(.regentMono(10, relativeTo: .caption2))
+                                    .foregroundStyle(Color.regentTextMuted)
+                                Text(msg.content)
+                                    .font(.regentBody(12))
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.regentBg)
+            .navigationTitle("What Regents Sent")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}

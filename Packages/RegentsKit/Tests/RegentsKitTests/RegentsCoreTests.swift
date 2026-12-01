@@ -1,0 +1,258 @@
+import CryptoKit
+import Foundation
+import RegentsCore
+import Testing
+
+@Suite("RegentsCore")
+struct RegentsCoreTests {
+    // MARK: - BaseUSDC & EVMAddress
+
+    @Test("BaseUSDC parses valid human amounts and rejects invalid inputs")
+    func baseUSDCParsing() {
+        #expect(BaseUSDC.parse("1")?.microUnits == 1_000_000)
+        #expect(BaseUSDC.parse("$12.50")?.microUnits == 12_500_000)
+        #expect(BaseUSDC.parse("0.000001")?.microUnits == 1)
+        #expect(BaseUSDC.parse("1,234.567890")?.microUnits == 1_234_567_890)
+        #expect(BaseUSDC.parse("0", allowZero: true)?.microUnits == 0)
+
+        #expect(BaseUSDC.parse("0") == nil)
+        #expect(BaseUSDC.parse("-5") == nil)
+        #expect(BaseUSDC.parse("1.0000001") == nil)
+        #expect(BaseUSDC.parse("abc") == nil)
+        #expect(BaseUSDC.parse("") == nil)
+        #expect(BaseUSDC.parse("1.2.3") == nil)
+        #expect(BaseUSDC.parse("9999999999999999999999999") == nil)
+    }
+
+    @Test("BaseUSDC formats exact decimal strings without floating-point drift")
+    func baseUSDCFormatting() {
+        #expect(BaseUSDC(microUnits: 0).decimalString == "0.00")
+        #expect(BaseUSDC(microUnits: 5_000_000).formattedUSD == "$5.00")
+        #expect(BaseUSDC(microUnits: 125_000).decimalString == "0.125")
+        #expect(BaseUSDC(microUnits: 1).decimalString == "0.000001")
+    }
+
+    @Test("EVMAddress validates 20-byte hex format")
+    func evmAddressValidation() {
+        let addr = EVMAddress("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913")
+        #expect(addr != nil)
+        #expect(addr?.shortDisplay == "0x8335…2913")
+        #expect(EVMAddress("833589fCD6eDb6E08f4c7C32D4f71b54bdA02913") == nil)
+        #expect(EVMAddress("0x1234") == nil)
+        #expect(EVMAddress("0xZZZZ89fCD6eDb6E08f4c7C32D4f71b54bdA02913") == nil)
+    }
+
+    @Test("PreparedUsdcTransfer validates Base mainnet USDC transfer calldata strictly")
+    func preparedTransferValidation() throws {
+        let signer = try #require(EVMAddress("0x1111111111111111111111111111111111111111"))
+        let validCalldata = "0xa9059cbb"
+            + "0000000000000000000000002222222222222222222222222222222222222222"
+            + "00000000000000000000000000000000000000000000000000000000004c4b40"
+
+        let json = """
+        {
+          "action": "pay",
+          "chain_id": 8453,
+          "request_id": "req_1",
+          "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "value": "0",
+          "data": "\(validCalldata)",
+          "expected_signer": "0x1111111111111111111111111111111111111111",
+          "recipient": "0x2222222222222222222222222222222222222222",
+          "amount_raw": "5000000"
+        }
+        """
+        let prepared = try JSONDecoder().decode(PreparedUsdcTransfer.self, from: Data(json.utf8))
+        #expect(prepared.validate(forSignedInWallet: signer))
+
+        let wrongSigner = try #require(EVMAddress("0x9999999999999999999999999999999999999999"))
+        #expect(!prepared.validate(forSignedInWallet: wrongSigner))
+
+        let wrongChainJSON = json.replacingOccurrences(of: "8453", with: "1")
+        let wrongChain = try JSONDecoder().decode(PreparedUsdcTransfer.self, from: Data(wrongChainJSON.utf8))
+        #expect(!wrongChain.validate(forSignedInWallet: signer))
+    }
+
+    // MARK: - Inkling Chat Template & Stream Parser
+
+    @Test("InklingChatTemplate emits exact Jinja effort levels and tool declarations")
+    func inklingPromptRendering() {
+        let prompt = InklingChatTemplate.renderPrompt(
+            messages: [
+                ChatMessage(role: .system, text: "Be brief."),
+                ChatMessage(role: .user, text: "What is my balance?"),
+            ],
+            reasoningEffort: .medium,
+            tools: RegentsToolSpec.assistantCatalog
+        )
+
+        #expect(prompt.contains("<|message_system|>tool_declare<|content_xml|>"))
+        #expect(prompt.contains("\"name\":\"draft_agent_payment\""))
+        #expect(prompt.contains("<|message_system|><|content_text|>Be brief.<|end_message|>"))
+        #expect(prompt.contains("<|message_system|><|content_text|>Thinking effort level: 0.7<|end_message|>"))
+        #expect(prompt.hasSuffix("<|message_user|><|content_text|>What is my balance?<|end_message|>"))
+    }
+
+    @Test("InklingStreamParser splits chunked thinking, text, and tool call blocks cleanly")
+    func inklingStreamParserChunked() {
+        let full = "<|message_model|><|content_thinking|>Need wallet balance.<|end_message|>"
+            + "<|message_model|>get_wallet_balance<|content_invoke_tool_json|>{\"name\":\"get_wallet_balance\",\"args\":{}}<|end_message|>"
+            + "<|message_model|><|content_text|>Checking now.<|end_message|><|content_model_end_sampling|>"
+
+        var parser = InklingStreamParser()
+        var thinking = ""
+        var text = ""
+        var calls: [ChatToolCall] = []
+
+        // Feed 3-character slices to stress tag boundary splitting.
+        var idx = full.startIndex
+        while idx < full.endIndex {
+            let next = full.index(idx, offsetBy: 3, limitedBy: full.endIndex) ?? full.endIndex
+            for event in parser.push(String(full[idx..<next])) {
+                switch event {
+                case .thinking(let s): thinking += s
+                case .text(let s): text += s
+                case .toolCall(let c): calls.append(c)
+                case .completed: break
+                }
+            }
+            idx = next
+        }
+        for event in parser.finish() {
+            switch event {
+            case .thinking(let s): thinking += s
+            case .text(let s): text += s
+            case .toolCall(let c): calls.append(c)
+            case .completed: break
+            }
+        }
+
+        #expect(thinking == "Need wallet balance.")
+        #expect(text == "Checking now.")
+        #expect(calls.count == 1)
+        #expect(calls.first?.name == "get_wallet_balance")
+    }
+
+    @Test("InklingStreamParser handles text before thinking in a single chunk without dropping text")
+    func inklingStreamParserEarliestTagOrdering() {
+        var parser = InklingStreamParser()
+        let singleChunk = "<|message_model|><|content_text|>Hello!<|end_message|><|message_model|><|content_thinking|>Follow-up<|end_message|>"
+        let events = parser.push(singleChunk) + parser.finish()
+        let texts = events.compactMap { if case .text(let s) = $0 { s } else { nil } }.joined()
+        let thoughts = events.compactMap { if case .thinking(let s) = $0 { s } else { nil } }.joined()
+        #expect(texts == "Hello!")
+        #expect(thoughts == "Follow-up")
+    }
+
+    // MARK: - Regents Tools (Human-Signed Payment Guard)
+
+    @Test("draft_agent_payment resolves named agent and always creates awaitingUser approval")
+    func draftAgentPaymentCreatesHumanApproval() {
+        let agent = MobileAgent(
+            id: "ag_1",
+            name: "Muse Alpha",
+            kind: .muse,
+            walletAddress: "0x2222222222222222222222222222222222222222",
+            trust: .paired,
+            addedAt: "2026-11-30T00:00:00Z",
+            usdcBalance: "14.25"
+        )
+        let ctx = RegentsToolContext(
+            walletAddress: "0x1111111111111111111111111111111111111111",
+            usdcBalance: "100.00",
+            ethBalance: "0.05",
+            agents: [agent],
+            paymentRequests: []
+        )
+
+        let call = ChatToolCall(
+            name: "draft_agent_payment",
+            argumentsJSON: #"{"recipient":"Muse Alpha","amount_usdc":"7.5","note":"API top-up"}"#
+        )
+        let result = RegentsToolExecutor.execute(call, context: ctx)
+        #expect(result.walletApproval?.state == .awaitingUser)
+        #expect(result.walletApproval?.recipientName == "Muse Alpha")
+        #expect(result.walletApproval?.recipientAddress == agent.walletAddress)
+        #expect(result.walletApproval?.amountUSDC == "7.50")
+        #expect(result.outputJSON.contains("awaiting_user_approval"))
+
+        let badCall = ChatToolCall(
+            name: "draft_agent_payment",
+            argumentsJSON: #"{"recipient":"Unknown","amount_usdc":"-5"}"#
+        )
+        let badResult = RegentsToolExecutor.execute(badCall, context: ctx)
+        #expect(badResult.walletApproval == nil)
+        #expect(badResult.outputJSON.contains("error"))
+    }
+
+    // MARK: - EncryptedChatStore
+
+    @Test("EncryptedChatStore seals threads with ChaCha20-Poly1305 and blocks wrong keys")
+    func encryptedChatStoreRoundTrip() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "regents-chat-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "threads.sealed")
+        let key = SymmetricKey(size: .bits256)
+        let store = EncryptedChatStore(fileURL: file, key: key)
+
+        let secretPhrase = "ultra-private-seed-phrase-canary-98765"
+        let thread = ChatThread(
+            title: "Private Note",
+            route: .onDeviceInkling(effort: .high),
+            toolsEnabled: true,
+            messages: [ChatMessage(role: .user, text: secretPhrase)]
+        )
+        try store.save([thread])
+
+        let rawDisk = try Data(contentsOf: file)
+        #expect(!String(decoding: rawDisk, as: UTF8.self).contains(secretPhrase))
+
+        let loaded = try store.load()
+        #expect(loaded.count == 1)
+        #expect(loaded.first?.messages.first?.text == secretPhrase)
+
+        let wrongStore = EncryptedChatStore(fileURL: file, key: SymmetricKey(size: .bits256))
+        #expect(throws: Error.self) {
+            _ = try wrongStore.load()
+        }
+    }
+
+    // MARK: - RegentsAPIClient
+
+    @Test("RegentsAPIClient sends Bearer auth and decodes hosted onramp and structured errors")
+    func apiClientRequestsAndErrorEnvelopes() async throws {
+        let wallet = try #require(EVMAddress("0x1111111111111111111111111111111111111111"))
+        let baseURL = try #require(URL(string: "https://api.regents.test"))
+
+        let client = RegentsAPIClient(
+            baseURL: baseURL,
+            tokenProvider: { "privy-jwt-123" },
+            dataLoader: { request in
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer privy-jwt-123")
+                let url = try #require(request.url)
+                if url.path == "/server/api" {
+                    let body = try #require(request.httpBody)
+                    let text = String(decoding: body, as: UTF8.self)
+                    #expect(text.contains("onramp_session"))
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                    return (Data(#"{"session":{"onrampUrl":"https://pay.coinbase.com/buy/select-asset?sessionToken=abc"}}"#.utf8), resp)
+                }
+                let resp = HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!
+                return (Data(#"{"error":{"code":"NOT_FOUND","message":"Agent missing"}}"#.utf8), resp)
+            }
+        )
+
+        let onrampURL = try await client.createHostedOnrampSession(
+            partnerUserRef: "did:privy:user1",
+            destinationAddress: wallet
+        )
+        #expect(onrampURL.host == "pay.coinbase.com")
+
+        do {
+            _ = try await client.getPaymentRequest(id: "req_missing")
+            Issue.record("Expected RegentsAPIError.http")
+        } catch let error as RegentsAPIError {
+            #expect(error == .http(status: 404, code: "NOT_FOUND", message: "Agent missing"))
+        }
+    }
+}

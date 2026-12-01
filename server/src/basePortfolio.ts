@@ -1,18 +1,11 @@
 import { createPublicClient, erc20Abi, formatUnits, http, multicall3Abi, type Address } from 'viem';
 import { base } from 'viem/chains';
 
-import {
-  BASE_USDC_ADDRESS,
-  REGENT_STAKING_ADDRESS,
-  REGENT_STAKING_CHAIN_ID,
-  REGENT_TOKEN_ADDRESS,
-  regentRevenueStakingAbi,
-} from './regentStaking.js';
+import { BASE_CHAIN_ID, BASE_USDC_ADDRESS } from './baseConstants.js';
 
 export const MAX_PORTFOLIO_WALLETS = 5;
 
 const ETH_DECIMALS = 18;
-const REGENT_DECIMALS = 18;
 const USDC_DECIMALS = 6;
 const MULTICALL3_ADDRESS = base.contracts.multicall3.address;
 
@@ -21,14 +14,10 @@ export type BaseWalletHoldings = {
   wallet_address: Address;
   eth_balance: string;
   usdc_balance: string;
-  regent_balance: string;
-  staked_regent: string;
-  claimable_usdc: string;
-  claimable_regent: string;
 };
 
 export type BasePortfolio = {
-  chain_id: typeof REGENT_STAKING_CHAIN_ID;
+  chain_id: typeof BASE_CHAIN_ID;
   block_number: number;
   wallets: BaseWalletHoldings[];
 };
@@ -52,19 +41,14 @@ function walletCalls(wallet: Address) {
   return [
     { address: MULTICALL3_ADDRESS, abi: multicall3Abi, functionName: 'getEthBalance', args: [wallet] },
     { address: BASE_USDC_ADDRESS, abi: erc20Abi, functionName: 'balanceOf', args: [wallet] },
-    { address: REGENT_TOKEN_ADDRESS, abi: erc20Abi, functionName: 'balanceOf', args: [wallet] },
-    { address: REGENT_STAKING_ADDRESS, abi: regentRevenueStakingAbi, functionName: 'stakedBalance', args: [wallet] },
-    { address: REGENT_STAKING_ADDRESS, abi: regentRevenueStakingAbi, functionName: 'previewClaimableUSDC', args: [wallet] },
-    { address: REGENT_STAKING_ADDRESS, abi: regentRevenueStakingAbi, functionName: 'previewClaimableRegent', args: [wallet] },
   ] as const;
 }
 
-const CALLS_PER_WALLET = walletCalls(REGENT_TOKEN_ADDRESS).length;
+const CALLS_PER_WALLET = walletCalls(BASE_USDC_ADDRESS).length;
 
 /**
- * ETH, USDC and REGENT balances plus the REGENT staking position for each
- * wallet, all read in one multicall at the same Base block. Claimable REGENT
- * is the figure the Earn tab shows, from the same staking contract.
+ * ETH and USDC balances on Base for each wallet, read in one multicall at the
+ * same Base block.
  */
 export async function readBasePortfolio(
   wallets: Address[],
@@ -88,10 +72,10 @@ export async function readBasePortfolio(
     return {
       kind: 'ok',
       portfolio: {
-        chain_id: REGENT_STAKING_CHAIN_ID,
+        chain_id: BASE_CHAIN_ID,
         block_number: Number(blockNumber),
         wallets: wallets.map((wallet, index) => {
-          const [eth, usdc, regent, staked, claimableUsdc, claimableRegent] = results.slice(
+          const [eth, usdc] = results.slice(
             index * CALLS_PER_WALLET,
             (index + 1) * CALLS_PER_WALLET,
           ) as bigint[];
@@ -99,10 +83,6 @@ export async function readBasePortfolio(
             wallet_address: wallet,
             eth_balance: formatUnits(eth!, ETH_DECIMALS),
             usdc_balance: formatUnits(usdc!, USDC_DECIMALS),
-            regent_balance: formatUnits(regent!, REGENT_DECIMALS),
-            staked_regent: formatUnits(staked!, REGENT_DECIMALS),
-            claimable_usdc: formatUnits(claimableUsdc!, USDC_DECIMALS),
-            claimable_regent: formatUnits(claimableRegent!, REGENT_DECIMALS),
           };
         }),
       },

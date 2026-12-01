@@ -1,0 +1,1301 @@
+import AuthenticationServices
+import CryptoKit
+import Foundation
+import Observation
+import OSLog
+import RegentsCore
+import RegentsInkling
+import RegentsPrivateCloud
+import RegentsWallet
+import SwiftUI
+import UIKit
+
+enum AppTab: String, CaseIterable, Identifiable {
+    case chat
+    case wallet
+    case agents
+    case requests
+
+    var id: String { rawValue }
+}
+
+struct PendingProviderSwitch: Identifiable, Equatable {
+    let id = UUID()
+    let threadID: UUID
+    let from: InferenceRoute
+    let to: InferenceRoute
+    let priorMessageCount: Int
+}
+
+@Observable
+@MainActor
+final class AppModel {
+    private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "AppModel")
+
+    // MARK: - Public Mobile Config (from Info.plist; zero secrets)
+
+    let walletConfig: RegentsWalletConfig?
+    let apiBaseURL: URL
+
+    // MARK: - Navigation & Global Banners
+
+    var selectedTab: AppTab = .chat
+    var deepLinkedPaymentRequestID: String?
+    var showingSignInSheet = false
+    var showingSettingsSheet = false
+    var showingControlDeckSheet = false
+    var errorMessage: String?
+    var statusMessage: String?
+
+    // MARK: - Auth & Base Smart Account Wallet
+
+    private let walletController: RegentsWalletController?
+    private(set) var session: SignedInWalletSession?
+    private(set) var isRestoringSession = false
+    private(set) var portfolio: BasePortfolio?
+    private(set) var isRefreshingWallet = false
+    private(set) var isOpeningOnramp = false
+
+    // MARK: - Agents & Payment Requests
+
+    private(set) var agents: [MobileAgent] = []
+    private(set) var agentBalancesAvailable = true
+    private(set) var paymentRequests: [MobilePaymentRequest] = []
+    private(set) var isRefreshingAgents = false
+    private(set) var isRefreshingRequests = false
+
+    var waitingPaymentRequestCount: Int {
+        paymentRequests.filter { $0.status == .waiting }.count
+    }
+
+    var primaryHoldings: BaseWalletHoldings? {
+        guard let addr = session?.smartAccountAddress?.lowercased else {
+            return portfolio?.wallets.first
+        }
+        return portfolio?.wallets.first { $0.walletAddress.lowercased() == addr } ?? portfolio?.wallets.first
+    }
+
+    var isSignedIn: Bool { session != nil }
+
+    // MARK: - On-Device Inkling-2-Mini & Live Telemetry
+
+    let hardwareStatus: InklingHardwareStatus = InklingHardwareGate.current()
+    let inklingEngine = InklingEngine()
+    let modelManager = InklingModelManager()
+    private(set) var modelInstallState: InklingModelInstallState = .notInstalled
+    private(set) var engineSnapshot: InklingRuntimeSnapshot = .initial()
+    private var modelStateTask: Task<Void, Never>?
+    private var telemetryTask: Task<Void, Never>?
+
+    // MARK: - Cloak Security Profile, Privacy Shield, Local Memory & Voice
+
+    var allowedConnections: AllowedConnectionsPolicy {
+        didSet {
+            UserDefaults.standard.set(allowedConnections.rawValue, forKey: "regents.security.allowedConnections")
+        }
+    }
+
+    var privacyShieldPolicy: PrivacyShieldPolicy {
+        didSet {
+            UserDefaults.standard.set(privacyShieldPolicy.blockSecrets, forKey: "regents.shield.blockSecrets")
+            UserDefaults.standard.set(privacyShieldPolicy.maskEntities, forKey: "regents.shield.maskEntities")
+        }
+    }
+
+    var privateTermsText: String {
+        didSet {
+            UserDefaults.standard.set(privateTermsText, forKey: "regents.shield.privateTerms")
+            privacyShieldPolicy.privateTerms = PrivacyShieldPolicy.parsePrivateTerms(privateTermsText)
+        }
+    }
+
+    var reviewBeforeCloudSend: Bool {
+        didSet {
+            UserDefaults.standard.set(reviewBeforeCloudSend, forKey: "regents.cloud.reviewBeforeSend")
+        }
+    }
+
+    let localMemoryStore = LocalMemoryStore()
+    var localMemory: LocalMemoryStore.Contents
+    let speechPlayer = LocalSpeechPlayer()
+
+    var pendingCloudReview: PreparedCloudRequest?
+    var pendingProviderSwitch: PendingProviderSwitch?
+    private var pendingReviewThreadID: UUID?
+    private var pendingReviewUserMessageText: String?
+
+    // MARK: - Cloak Private Remote Models (Venice & Boundless)
+
+    let veniceClient = VeniceClient()
+    let boundlessClient = BoundlessClient()
+
+    private(set) var veniceModels: [VeniceModel] = []
+    private(set) var boundlessModels: [BoundlessModel] = []
+    private(set) var isLoadingCloudCatalogs = false
+    private(set) var veniceBalance: VeniceAccountBalance?
+
+    var veniceAPIKey: String {
+        didSet {
+            let trimmed = veniceAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                PrivateCloudKeychain.delete(.veniceAPIKey)
+            } else {
+                PrivateCloudKeychain.saveString(trimmed, for: .veniceAPIKey)
+            }
+        }
+    }
+
+    var useVeniceWalletX402: Bool {
+        didSet {
+            UserDefaults.standard.set(useVeniceWalletX402, forKey: "regents.venice.useX402")
+        }
+    }
+
+    var boundlessGatewayURL: String {
+        didSet {
+            let trimmed = boundlessGatewayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                PrivateCloudKeychain.delete(.boundlessGatewayURL)
+            } else {
+                PrivateCloudKeychain.saveString(trimmed, for: .boundlessGatewayURL)
+            }
+        }
+    }
+
+    var boundlessGatewayKey: String {
+        didSet {
+            let trimmed = boundlessGatewayKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                PrivateCloudKeychain.delete(.boundlessGatewayKey)
+            } else {
+                PrivateCloudKeychain.saveString(trimmed, for: .boundlessGatewayKey)
+            }
+        }
+    }
+
+    // MARK: - Encrypted Dual-Mode Chat
+
+    private let chatStore: EncryptedChatStore
+    private(set) var threads: [ChatThread] = []
+    var selectedThreadID: UUID?
+    private(set) var isStreaming = false
+    private var streamingTask: Task<Void, Never>?
+    private var pendingDeviceTokenHex: String?
+
+    var sortedThreads: [ChatThread] {
+        threads.sorted { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+    }
+
+    var activeThread: ChatThread? {
+        get {
+            guard let id = selectedThreadID else { return sortedThreads.first }
+            return threads.first { $0.id == id }
+        }
+        set {
+            guard let updated = newValue,
+                  let idx = threads.firstIndex(where: { $0.id == updated.id })
+            else { return }
+            threads[idx] = updated
+            persistThreads()
+        }
+    }
+
+    // MARK: - Init
+
+    init() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let apiURLString = (info["RegentsAPIBaseURL"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedBase = URL(string: apiURLString).flatMap { $0.scheme != nil ? $0 : nil }
+            ?? URL(string: "https://api.regents.sh")!
+        self.apiBaseURL = resolvedBase
+
+        let privyAppID = (info["RegentsPrivyAppID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let privyClientID = (info["RegentsPrivyClientID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cdpProjectID = (info["RegentsCDPProjectID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        if !privyAppID.isEmpty && !privyClientID.isEmpty && !cdpProjectID.isEmpty {
+            let cfg = RegentsWalletConfig(
+                apiBaseURL: resolvedBase,
+                privyAppID: privyAppID,
+                privyClientID: privyClientID,
+                cdpProjectID: cdpProjectID
+            )
+            self.walletConfig = cfg
+            self.walletController = RegentsWalletController(config: cfg)
+        } else {
+            self.walletConfig = nil
+            self.walletController = nil
+        }
+
+        let defaults = UserDefaults.standard
+        let savedPolicy = defaults.string(forKey: "regents.security.allowedConnections")
+            .flatMap(AllowedConnectionsPolicy.init(rawValue:)) ?? .cloudAllowed
+        self.allowedConnections = savedPolicy
+
+        let blockSecrets = defaults.object(forKey: "regents.shield.blockSecrets") as? Bool ?? true
+        let maskEntities = defaults.object(forKey: "regents.shield.maskEntities") as? Bool ?? true
+        let savedTerms = defaults.string(forKey: "regents.shield.privateTerms") ?? ""
+        self.privateTermsText = savedTerms
+        self.privacyShieldPolicy = PrivacyShieldPolicy(
+            blockSecrets: blockSecrets,
+            maskEntities: maskEntities,
+            privateTerms: PrivacyShieldPolicy.parsePrivateTerms(savedTerms)
+        )
+        self.reviewBeforeCloudSend = defaults.bool(forKey: "regents.cloud.reviewBeforeSend")
+        self.localMemory = LocalMemoryStore().load()
+
+        self.veniceAPIKey = PrivateCloudKeychain.loadString(for: .veniceAPIKey) ?? ""
+        self.useVeniceWalletX402 = defaults.bool(forKey: "regents.venice.useX402")
+        self.boundlessGatewayURL = PrivateCloudKeychain.loadString(for: .boundlessGatewayURL) ?? ""
+        self.boundlessGatewayKey = PrivateCloudKeychain.loadString(for: .boundlessGatewayKey) ?? ""
+
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let threadsURL = appSupport.appending(path: "RegentsChat/threads.sealed")
+        let key = PrivateCloudKeychain.loadOrCreateChatKey()
+        self.chatStore = EncryptedChatStore(fileURL: threadsURL, key: key)
+
+        if let loaded = try? chatStore.load(), !loaded.isEmpty {
+            self.threads = loaded.sorted { $0.updatedAt > $1.updatedAt }
+        } else {
+            let defaultRoute: InferenceRoute = hardwareStatus.canRunOnDevice || hardwareStatus.isSimulatorMock
+                ? .onDeviceInkling(effort: .medium)
+                : .venice(modelID: "llama-3.3-70b", modelName: "Llama 3.3 70B", tier: .private)
+            let starter = ChatThread(title: "New Chat", route: defaultRoute, toolsEnabled: false)
+            self.threads = [starter]
+        }
+        self.selectedThreadID = self.sortedThreads.first?.id
+
+        startObservingModelState()
+        startObservingTelemetry()
+    }
+
+    // MARK: - Startup & Lifecycle
+
+    func bootstrap() async {
+        await restoreSessionIfConfigured()
+        if allowedConnections.allowsRemoteAI {
+            await refreshPrivateCloudCatalogs()
+        }
+    }
+
+    private func startObservingModelState() {
+        modelStateTask?.cancel()
+        modelStateTask = Task { [weak self] in
+            guard let self else { return }
+            let stream = await self.modelManager.stateStream()
+            for await nextState in stream {
+                if Task.isCancelled { break }
+                self.modelInstallState = nextState
+            }
+        }
+    }
+
+    private func startObservingTelemetry() {
+        telemetryTask?.cancel()
+        telemetryTask = Task { [weak self] in
+            guard let self else { return }
+            let stream = await self.inklingEngine.telemetryStream()
+            for await nextSnap in stream {
+                if Task.isCancelled { break }
+                self.engineSnapshot = nextSnap
+            }
+        }
+    }
+
+    func handleBackgroundTransition() async {
+        stopStreaming()
+        speechPlayer.stop()
+        await inklingEngine.unload()
+    }
+
+    func handleMemoryWarning() async {
+        Self.logger.warning("Received iOS memory warning — evicting on-device Inkling weights")
+        stopStreaming()
+        await inklingEngine.unload()
+    }
+
+    // MARK: - Local Engine & Checkpoint Controls (LM Studio + Cloak Control Deck)
+
+    func warmUpLocalModel() async {
+        do {
+            try await inklingEngine.prepare(modelDirectory: modelManager.storage.modelDirectory)
+            statusMessage = "Inkling 2 Mini loaded into RAM."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func ejectLocalModel() async {
+        stopStreaming()
+        await inklingEngine.unload()
+        statusMessage = "Ejected Inkling 2 Mini from RAM."
+    }
+
+    func clearLocalKVCache() async {
+        await inklingEngine.clearKVCache()
+        statusMessage = "Cleared KV prefix cache."
+    }
+
+    func importLocalCheckpointFolder(_ folderURL: URL) async {
+        do {
+            try await modelManager.importLocalDirectory(from: folderURL)
+            statusMessage = "Imported Inkling 2 Mini checkpoint folder."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func verifyInstalledCheckpoint() async {
+        do {
+            let count = try await modelManager.verifyInstalledCheckpoint()
+            statusMessage = "Verified SHA-256 across all \(count) checkpoint files."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveLocalMemory(_ updated: LocalMemoryStore.Contents) {
+        localMemory = updated
+        do {
+            try localMemoryStore.save(updated)
+            statusMessage = "Saved local-only USER.md & MEMORY.md."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Privy + CDP Wallet Auth
+
+    func restoreSessionIfConfigured() async {
+        guard let walletController else { return }
+        isRestoringSession = true
+        defer { isRestoringSession = false }
+        do {
+            session = try await walletController.restoreSession()
+            if session != nil {
+                await refreshAllRegentsData()
+                await flushPendingPushToken()
+            }
+        } catch {
+            Self.logger.error("Session restore failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func sendEmailOTP(to email: String) async throws {
+        guard let walletController else { throw RegentsWalletError.notConfigured }
+        try await walletController.sendEmailCode(to: email)
+    }
+
+    func verifyEmailOTP(_ code: String, email: String) async throws {
+        guard let walletController else { throw RegentsWalletError.notConfigured }
+        session = try await walletController.verifyEmailCode(code, email: email)
+        showingSignInSheet = false
+        await refreshAllRegentsData()
+        await flushPendingPushToken()
+    }
+
+    func sendSMSOTP(to phone: String) async throws {
+        guard let walletController else { throw RegentsWalletError.notConfigured }
+        try await walletController.sendSMSCode(to: phone)
+    }
+
+    func verifySMSOTP(_ code: String, phone: String) async throws {
+        guard let walletController else { throw RegentsWalletError.notConfigured }
+        session = try await walletController.verifySMSCode(code, phoneE164: phone)
+        showingSignInSheet = false
+        await refreshAllRegentsData()
+        await flushPendingPushToken()
+    }
+
+    func signOut() async {
+        stopStreaming()
+        if let walletController {
+            await walletController.signOut()
+        }
+        session = nil
+        portfolio = nil
+        agents = []
+        paymentRequests = []
+        veniceBalance = nil
+        statusMessage = "Signed out."
+    }
+
+    // MARK: - Regents Backend Sync
+
+    private var apiClient: RegentsAPIClient? {
+        walletController?.makeAPIClient()
+    }
+
+    func refreshAllRegentsData() async {
+        guard isSignedIn else { return }
+        async let w: Void = refreshPortfolio()
+        async let a: Void = refreshAgents()
+        async let r: Void = refreshPaymentRequests()
+        _ = await (w, a, r)
+    }
+
+    func refreshPortfolio() async {
+        guard let api = apiClient, let smart = session?.smartAccountAddress else { return }
+        isRefreshingWallet = true
+        defer { isRefreshingWallet = false }
+        do {
+            var wallets = [smart]
+            if let eoa = session?.ownerEOAAddress, eoa.lowercased != smart.lowercased {
+                wallets.append(eoa)
+            }
+            portfolio = try await api.fetchPortfolio(wallets: wallets)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func refreshAgents() async {
+        guard let api = apiClient else { return }
+        isRefreshingAgents = true
+        defer { isRefreshingAgents = false }
+        do {
+            let response = try await api.listAgents()
+            agents = response.agents
+            agentBalancesAvailable = response.balancesAvailable
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func refreshPaymentRequests() async {
+        guard let api = apiClient else { return }
+        isRefreshingRequests = true
+        defer { isRefreshingRequests = false }
+        do {
+            paymentRequests = try await api.listPaymentRequests()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Wallet Actions (Base USDC Send + Hosted Coinbase Onramp)
+
+    func sendBaseUSDC(to recipient: EVMAddress, amount: BaseUSDC) async throws -> TransferExecutionResult {
+        guard let walletController else { throw RegentsWalletError.notConfigured }
+        let result = try await walletController.sendBaseUSDC(to: recipient, amount: amount)
+        statusMessage = "Sent \(amount.formattedUSD) USDC on Base."
+        await refreshPortfolio()
+        await refreshAgents()
+        return result
+    }
+
+    func openHostedOnramp() async {
+        guard let api = apiClient,
+              let session,
+              let smartAccount = session.smartAccountAddress
+        else {
+            showingSignInSheet = true
+            return
+        }
+        isOpeningOnramp = true
+        defer { isOpeningOnramp = false }
+
+        await inklingEngine.unload()
+
+        do {
+            let onrampURL = try await api.createHostedOnrampSession(
+                partnerUserRef: session.privyUserID,
+                destinationAddress: smartAccount
+            )
+            try await presentWebAuthSession(url: onrampURL, callbackScheme: "regentsmobile")
+            await refreshPortfolio()
+        } catch let authError as ASWebAuthenticationSessionError where authError.code == .canceledLogin {
+            await refreshPortfolio()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func presentWebAuthSession(url: URL, callbackScheme: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let authSession = ASWebAuthenticationSession(
+                url: url,
+                callbackURLScheme: callbackScheme
+            ) { _, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: ())
+                }
+            }
+            let provider = WindowPresentationContextProvider()
+            authSession.presentationContextProvider = provider
+            authSession.prefersEphemeralWebBrowserSession = false
+            objc_setAssociatedObject(authSession, "provider", provider, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            authSession.start()
+        }
+    }
+
+    // MARK: - Agents CRUD & SIWA Pairing
+
+    func addAgent(name: String, kind: AgentKind, address: EVMAddress) async throws -> MobileAgent {
+        guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        let added = try await api.addAgent(name: name, kind: kind, walletAddress: address)
+        await refreshAgents()
+        return added
+    }
+
+    func renameAgent(id: String, name: String) async throws {
+        guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        _ = try await api.renameAgent(id: id, name: name)
+        await refreshAgents()
+    }
+
+    func removeAgent(id: String) async throws {
+        guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        try await api.removeAgent(id: id)
+        await refreshAgents()
+    }
+
+    func startAgentPairing(name: String, kind: AgentKind) async throws -> PairingCodeIssued {
+        guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        return try await api.createPairingCode(name: name, kind: kind)
+    }
+
+    func pollAgentPairing(code: String) async throws -> PairingCodeStatus {
+        guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        return try await api.pairingCodeStatus(code: code)
+    }
+
+    func confirmAgentPairing(code: String) async throws -> MobileAgent {
+        guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        let agent = try await api.confirmPairing(code: code)
+        await refreshAgents()
+        return agent
+    }
+
+    func discardAgentPairing(code: String) async {
+        guard let api = apiClient else { return }
+        try? await api.discardPairing(code: code)
+    }
+
+    // MARK: - Payment Request Settlement (Human-Signed)
+
+    func payPaymentRequest(_ request: MobilePaymentRequest) async throws -> MobilePaymentRequest {
+        guard let api = apiClient,
+              let walletController,
+              let smartAccount = session?.smartAccountAddress
+        else {
+            throw RegentsWalletError.walletNotReady
+        }
+
+        let prepared = try await api.preparePaymentRequest(id: request.id, walletAddress: smartAccount)
+        let execution = try await walletController.executePreparedPaymentRequest(prepared)
+        let txHash = execution.transactionHash ?? execution.userOperationHash
+        let cdpToken = try await walletController.cdpAccessToken()
+        let updated = try await api.confirmPaymentRequestPaid(
+            id: request.id,
+            txHash: txHash,
+            walletAccessToken: cdpToken
+        )
+        statusMessage = "Paid \(request.amount) USDC to \(request.agentName)."
+        await refreshPaymentRequests()
+        await refreshPortfolio()
+        return updated
+    }
+
+    func declinePaymentRequest(id: String) async throws {
+        guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        _ = try await api.declinePaymentRequest(id: id)
+        statusMessage = "Payment request declined."
+        await refreshPaymentRequests()
+    }
+
+    // MARK: - APNs & Deep Links
+
+    func registerDeviceToken(_ tokenData: Data) {
+        let hex = tokenData.map { String(format: "%02x", $0) }.joined()
+        pendingDeviceTokenHex = hex
+        Task { await flushPendingPushToken() }
+    }
+
+    private func flushPendingPushToken() async {
+        guard let tokenHex = pendingDeviceTokenHex,
+              let api = apiClient,
+              let userId = session?.privyUserID
+        else { return }
+        do {
+            try await api.registerNativePushToken(userId: userId, deviceTokenHex: tokenHex)
+            Self.logger.info("Registered native APNs token")
+        } catch {
+            Self.logger.error("APNs token registration failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "regentsmobile" else { return }
+        let host = url.host?.lowercased() ?? ""
+        let parts = url.pathComponents.filter { $0 != "/" }
+
+        switch host {
+        case "requests":
+            selectedTab = .requests
+            if let reqID = parts.first {
+                deepLinkedPaymentRequestID = reqID
+                Task { await refreshPaymentRequests() }
+            }
+        case "agents":
+            selectedTab = .agents
+        case "wallet", "onramp-return":
+            selectedTab = .wallet
+            Task { await refreshPortfolio() }
+        case "chat":
+            selectedTab = .chat
+        default:
+            break
+        }
+    }
+
+    func handleNotificationRoute(requestID: String, declineImmediately: Bool) async {
+        selectedTab = .requests
+        if declineImmediately {
+            try? await declinePaymentRequest(id: requestID)
+        } else {
+            deepLinkedPaymentRequestID = requestID
+            await refreshPaymentRequests()
+        }
+    }
+
+    // MARK: - Private Cloud (Venice & Boundless)
+
+    func refreshPrivateCloudCatalogs() async {
+        guard allowedConnections.allowsRemoteAI else { return }
+        isLoadingCloudCatalogs = true
+        defer { isLoadingCloudCatalogs = false }
+
+        async let veniceTask: [VeniceModel]? = try? await veniceClient.fetchModels(includeAnonymous: false)
+        async let boundlessTask: [BoundlessModel]? = try? await boundlessClient.fetchModels()
+
+        if let fetchedVenice = await veniceTask {
+            veniceModels = fetchedVenice
+        }
+        if let fetchedBoundless = await boundlessTask {
+            boundlessModels = fetchedBoundless
+        }
+
+        await refreshVeniceBalance()
+    }
+
+    func resolveVeniceAuth() async throws -> VeniceAuth {
+        let key = veniceAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !useVeniceWalletX402, !key.isEmpty {
+            return .apiKey(key)
+        }
+        if let walletController, isSignedIn {
+            let signer = try await walletController.makeVeniceWalletSigner()
+            return .wallet(signer)
+        }
+        if !key.isEmpty {
+            return .apiKey(key)
+        }
+        throw VeniceError.invalidCredentials
+    }
+
+    func refreshVeniceBalance() async {
+        guard allowedConnections.allowsRemoteAI,
+              let auth = try? await resolveVeniceAuth()
+        else {
+            veniceBalance = nil
+            return
+        }
+        veniceBalance = try? await veniceClient.fetchBalance(auth: auth)
+    }
+
+    func topUpVeniceWithBaseUSDC(amount: BaseUSDC) async throws -> VeniceTopUpReceipt {
+        guard let walletController else { throw RegentsWalletError.notConfigured }
+        let signer = try await walletController.makeVeniceWalletSigner()
+        let terms = try await veniceClient.fetchTopUpTerms()
+        let receipt = try await veniceClient.topUpWithBaseUSDC(amount: amount, terms: terms, signer: signer)
+        await refreshVeniceBalance()
+        await refreshPortfolio()
+        statusMessage = "Credited \(receipt.creditedUSD.formatted(.currency(code: "USD"))) to Venice via Base USDC x402."
+        return receipt
+    }
+
+    // MARK: - Dual-Mode Chat, Cloak Provider Lock, & LM Studio Thread Actions
+
+    func createNewThread(route: InferenceRoute? = nil, toolsEnabled: Bool = false) -> ChatThread {
+        let fallbackRoute: InferenceRoute = allowedConnections.allowsRemoteAI
+            ? (activeThread?.route ?? .onDeviceInkling(effort: .medium))
+            : .onDeviceInkling(effort: .medium)
+        let chosen = route ?? fallbackRoute
+        let thread = ChatThread(
+            title: "New Chat",
+            route: chosen,
+            toolsEnabled: toolsEnabled,
+            systemPrompt: activeThread?.systemPrompt ?? "",
+            parameters: activeThread?.parameters ?? .balanced
+        )
+        threads.insert(thread, at: 0)
+        selectedThreadID = thread.id
+        persistThreads()
+        return thread
+    }
+
+    func deleteThread(id: UUID) {
+        threads.removeAll { $0.id == id }
+        if threads.isEmpty {
+            _ = createNewThread()
+        } else if selectedThreadID == id {
+            selectedThreadID = sortedThreads.first?.id
+        }
+        persistThreads()
+    }
+
+    func togglePinThread(id: UUID) {
+        guard let idx = threads.firstIndex(where: { $0.id == id }) else { return }
+        threads[idx].isPinned.toggle()
+        persistThreads()
+    }
+
+    func requestRouteChange(_ newRoute: InferenceRoute, for threadID: UUID) {
+        guard let idx = threads.firstIndex(where: { $0.id == threadID }) else { return }
+        if newRoute.privacyBoundary.leavesDevice && !allowedConnections.allowsRemoteAI {
+            errorMessage = allowedConnections.refusalMessage(for: newRoute.shortProviderName)
+            return
+        }
+
+        let current = threads[idx].route
+        let crossesPrivacyBoundary = (current.shortProviderName != newRoute.shortProviderName)
+            && !threads[idx].messages.isEmpty
+            && newRoute.privacyBoundary.leavesDevice
+
+        if crossesPrivacyBoundary {
+            pendingProviderSwitch = PendingProviderSwitch(
+                threadID: threadID,
+                from: current,
+                to: newRoute,
+                priorMessageCount: threads[idx].messages.filter { $0.role == .user || $0.role == .assistant }.count
+            )
+            return
+        }
+
+        updateRoute(newRoute, for: threadID)
+    }
+
+    func confirmProviderSwitchNewThread() {
+        guard let pending = pendingProviderSwitch else { return }
+        pendingProviderSwitch = nil
+        _ = createNewThread(route: pending.to, toolsEnabled: activeThread?.toolsEnabled ?? false)
+    }
+
+    func confirmProviderSwitchSendContext() {
+        guard let pending = pendingProviderSwitch else { return }
+        pendingProviderSwitch = nil
+        updateRoute(pending.to, for: pending.threadID)
+    }
+
+    func cancelProviderSwitch() {
+        pendingProviderSwitch = nil
+    }
+
+    func updateRoute(_ route: InferenceRoute, for threadID: UUID) {
+        guard let idx = threads.firstIndex(where: { $0.id == threadID }) else { return }
+        if route.privacyBoundary.leavesDevice && !allowedConnections.allowsRemoteAI {
+            errorMessage = allowedConnections.refusalMessage(for: route.shortProviderName)
+            return
+        }
+        threads[idx].route = route
+        threads[idx].updatedAt = Date()
+        persistThreads()
+    }
+
+    func setToolsEnabled(_ enabled: Bool, for threadID: UUID) {
+        guard let idx = threads.firstIndex(where: { $0.id == threadID }) else { return }
+        threads[idx].toolsEnabled = enabled
+        threads[idx].updatedAt = Date()
+        persistThreads()
+        Task { await inklingEngine.clearKVCache() }
+    }
+
+    func updateThreadParameters(
+        _ parameters: InferenceParameters,
+        systemPrompt: String,
+        effortOverride: ReasoningEffort?,
+        for threadID: UUID
+    ) {
+        guard let idx = threads.firstIndex(where: { $0.id == threadID }) else { return }
+        let promptChanged = threads[idx].systemPrompt != systemPrompt
+        threads[idx].parameters = parameters
+        threads[idx].systemPrompt = systemPrompt
+        if let effortOverride, case .onDeviceInkling = threads[idx].route {
+            threads[idx].route = .onDeviceInkling(effort: effortOverride)
+        }
+        threads[idx].updatedAt = Date()
+        persistThreads()
+        if promptChanged {
+            Task { await inklingEngine.clearKVCache() }
+        }
+    }
+
+    /// Forks the conversation up to and including `messageID` into a fresh encrypted thread.
+    func forkThread(atMessageID messageID: UUID, in threadID: UUID) {
+        guard let source = threads.first(where: { $0.id == threadID }),
+              let pos = source.messages.firstIndex(where: { $0.id == messageID })
+        else { return }
+        let sliced = Array(source.messages[...pos])
+        let forked = ChatThread(
+            title: "\(source.title) (Fork)",
+            route: source.route,
+            toolsEnabled: source.toolsEnabled,
+            systemPrompt: source.systemPrompt,
+            parameters: source.parameters,
+            messages: sliced
+        )
+        threads.insert(forked, at: 0)
+        selectedThreadID = forked.id
+        persistThreads()
+        statusMessage = "Forked chat at selected message."
+    }
+
+    /// Cloak's "Try a cloud model…" linked continuation: takes the user's question from a local
+    /// thread and opens a brand-new cloud thread ready to send (respecting Privacy Shield & review).
+    func tryMessageInCloud(promptText: String, route: InferenceRoute) {
+        guard allowedConnections.allowsRemoteAI else {
+            errorMessage = allowedConnections.refusalMessage(for: route.shortProviderName)
+            return
+        }
+        let fresh = createNewThread(route: route, toolsEnabled: false)
+        sendUserMessage(promptText, attachments: [], in: fresh.id)
+    }
+
+    func regenerateAssistantMessage(messageID: UUID, in threadID: UUID) {
+        guard let idx = threads.firstIndex(where: { $0.id == threadID }),
+              let mIdx = threads[idx].messages.firstIndex(where: { $0.id == messageID })
+        else { return }
+        stopStreaming()
+        threads[idx].messages.removeSubrange(mIdx...)
+        threads[idx].updatedAt = Date()
+        persistThreads()
+        Task { await inklingEngine.clearKVCache() }
+        dispatchCurrentTurn(threadID: threadID)
+    }
+
+    func editAndResendUserMessage(messageID: UUID, newText: String, in threadID: UUID) {
+        let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = threads.firstIndex(where: { $0.id == threadID }),
+              let mIdx = threads[idx].messages.firstIndex(where: { $0.id == messageID })
+        else { return }
+        stopStreaming()
+        threads[idx].messages[mIdx].text = trimmed
+        if mIdx + 1 < threads[idx].messages.count {
+            threads[idx].messages.removeSubrange((mIdx + 1)...)
+        }
+        threads[idx].updatedAt = Date()
+        persistThreads()
+        Task { await inklingEngine.clearKVCache() }
+        dispatchCurrentTurn(threadID: threadID)
+    }
+
+    func stopStreaming() {
+        streamingTask?.cancel()
+        streamingTask = nil
+        isStreaming = false
+    }
+
+    func sendUserMessage(_ text: String, attachments: [LocalAttachment] = [], in threadID: UUID) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (!trimmed.isEmpty || !attachments.isEmpty),
+              let idx = threads.firstIndex(where: { $0.id == threadID })
+        else { return }
+
+        let thread = threads[idx]
+        if thread.route.privacyBoundary.leavesDevice && !allowedConnections.allowsRemoteAI {
+            errorMessage = allowedConnections.refusalMessage(for: thread.route.shortProviderName)
+            return
+        }
+
+        // Cloak Secret Tripwire: block private keys / seed phrases / API keys BEFORE leaving device.
+        if thread.route.privacyBoundary.leavesDevice && privacyShieldPolicy.blockSecrets {
+            let findings = SecretTripwire.scan(trimmed)
+            if !findings.isEmpty {
+                errorMessage = PrivacyShieldError.secretBlocked(findings).localizedDescription
+                return
+            }
+        }
+
+        stopStreaming()
+
+        let userMsg = ChatMessage(
+            role: .user,
+            text: trimmed,
+            attachments: thread.route.privacyBoundary.leavesDevice ? [] : attachments
+        )
+        threads[idx].messages.append(userMsg)
+        if threads[idx].title == "New Chat" {
+            let titleSource = trimmed.isEmpty ? (attachments.first?.name ?? "Attachment") : trimmed
+            threads[idx].title = String(titleSource.prefix(42))
+        }
+        threads[idx].updatedAt = Date()
+        persistThreads()
+
+        dispatchCurrentTurn(threadID: threadID)
+    }
+
+    private func dispatchCurrentTurn(threadID: UUID) {
+        guard let thread = threads.first(where: { $0.id == threadID }) else { return }
+
+        if thread.route.privacyBoundary.leavesDevice {
+            do {
+                let prepared = try prepareCloudRequest(for: thread)
+                if reviewBeforeCloudSend {
+                    pendingCloudReview = prepared
+                    pendingReviewThreadID = threadID
+                    return
+                }
+                startAssistantStreaming(threadID: threadID, cloudPrepared: prepared)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        } else {
+            startAssistantStreaming(threadID: threadID, cloudPrepared: nil)
+        }
+    }
+
+    func approvePendingCloudReview() {
+        guard let prepared = pendingCloudReview, let threadID = pendingReviewThreadID else { return }
+        pendingCloudReview = nil
+        pendingReviewThreadID = nil
+        startAssistantStreaming(threadID: threadID, cloudPrepared: prepared)
+    }
+
+    func cancelPendingCloudReview() {
+        pendingCloudReview = nil
+        pendingReviewThreadID = nil
+    }
+
+    private func prepareCloudRequest(for thread: ChatThread) throws -> PreparedCloudRequest {
+        var redaction = RedactionMap()
+        var totalReplacements = 0
+        var wireMessages: [CloudWireMessage] = []
+
+        let combinedSystem = buildSystemPrompt(for: thread, includeLocalMemory: false)
+        if !combinedSystem.isEmpty {
+            wireMessages.append(CloudWireMessage(index: wireMessages.count, role: "system", content: combinedSystem))
+        }
+
+        for msg in thread.messages where msg.role == .user || msg.role == .assistant {
+            var content = msg.text
+            if privacyShieldPolicy.blockSecrets && msg.role == .user {
+                let findings = SecretTripwire.scan(content)
+                if !findings.isEmpty {
+                    throw PrivacyShieldError.secretBlocked(findings)
+                }
+            }
+            if privacyShieldPolicy.maskEntities {
+                let (masked, count) = redaction.mask(content, privateTerms: privacyShieldPolicy.privateTerms)
+                content = masked
+                totalReplacements += count
+            }
+            wireMessages.append(CloudWireMessage(
+                index: wireMessages.count,
+                role: msg.role.rawValue,
+                content: content
+            ))
+        }
+
+        let outgoingText = wireMessages.last(where: { $0.role == "user" })?.content ?? ""
+        let priorTurns = max(0, wireMessages.filter { $0.role == "user" || $0.role == "assistant" }.count - 1)
+        return PreparedCloudRequest(
+            threadID: thread.id,
+            route: thread.route,
+            wireMessages: wireMessages,
+            outgoingText: outgoingText,
+            redactionMap: redaction,
+            replacementCount: totalReplacements,
+            priorTurnCount: priorTurns
+        )
+    }
+
+    private func buildSystemPrompt(for thread: ChatThread, includeLocalMemory: Bool) -> String {
+        var parts: [String] = []
+        let custom = thread.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !custom.isEmpty { parts.append(custom) }
+        if thread.toolsEnabled {
+            parts.append(RegentsToolSpec.assistantSystemPrompt)
+        }
+        // Cloak Local Access boundary: USER.md / MEMORY.md ONLY ever enter local on-device mode.
+        if includeLocalMemory, let memBlock = localMemory.localPromptBlock {
+            parts.append(memBlock)
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
+    private func startAssistantStreaming(threadID: UUID, cloudPrepared: PreparedCloudRequest?) {
+        isStreaming = true
+        streamingTask = Task { [weak self] in
+            guard let self else { return }
+            await self.runAssistantLoop(threadID: threadID, initialCloudPrepared: cloudPrepared, maxToolRounds: 3)
+            self.isStreaming = false
+            self.streamingTask = nil
+        }
+    }
+
+    private func runAssistantLoop(
+        threadID: UUID,
+        initialCloudPrepared: PreparedCloudRequest?,
+        maxToolRounds: Int
+    ) async {
+        var cloudPrepared = initialCloudPrepared
+
+        for round in 0 ..< maxToolRounds {
+            guard !Task.isCancelled,
+                  let idx = threads.firstIndex(where: { $0.id == threadID })
+            else { return }
+
+            let thread = threads[idx]
+            let isCloud = thread.route.privacyBoundary.leavesDevice
+            let tools = thread.toolsEnabled ? RegentsToolSpec.assistantCatalog : []
+
+            let promptMessages: [ChatMessage]
+            var activeRedaction = RedactionMap()
+            var receipt: SentCloudReceipt?
+
+            if isCloud {
+                let prepared: PreparedCloudRequest
+                if round == 0, let initial = cloudPrepared {
+                    prepared = initial
+                    cloudPrepared = nil
+                } else {
+                    do {
+                        prepared = try prepareCloudRequest(for: thread)
+                    } catch {
+                        errorMessage = error.localizedDescription
+                        return
+                    }
+                }
+                activeRedaction = prepared.redactionMap
+                receipt = SentCloudReceipt(from: prepared)
+                promptMessages = prepared.wireMessages.map { wire in
+                    ChatMessage(role: ChatRole(rawValue: wire.role) ?? .user, text: wire.content)
+                }
+            } else {
+                var msgs = thread.messages
+                let sys = buildSystemPrompt(for: thread, includeLocalMemory: true)
+                if !sys.isEmpty {
+                    msgs.insert(ChatMessage(role: .system, text: sys), at: 0)
+                }
+                promptMessages = msgs
+            }
+
+            let assistantID = UUID()
+            threads[idx].messages.append(ChatMessage(
+                id: assistantID,
+                role: .assistant,
+                text: "",
+                cloudReceipt: receipt
+            ))
+
+            var emittedToolCalls: [ChatToolCall] = []
+
+            do {
+                let stream = try await makeInferenceStream(
+                    threadID: threadID,
+                    route: thread.route,
+                    messages: promptMessages,
+                    tools: tools,
+                    parameters: thread.parameters
+                )
+
+                for try await event in stream {
+                    try Task.checkCancellation()
+                    guard let tIdx = threads.firstIndex(where: { $0.id == threadID }),
+                          let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == assistantID })
+                    else { break }
+
+                    switch event {
+                    case .thinking(let chunk):
+                        let existing = threads[tIdx].messages[mIdx].thinking ?? ""
+                        threads[tIdx].messages[mIdx].thinking = existing + chunk
+                    case .text(let chunk):
+                        threads[tIdx].messages[mIdx].text += chunk
+                    case .toolCall(let call):
+                        emittedToolCalls.append(call)
+                        threads[tIdx].messages[mIdx].toolCalls.append(call)
+                    case .completed(let metrics):
+                        threads[tIdx].messages[mIdx].metrics = metrics
+                    }
+                }
+
+                // Restore any shielded aliases cleanly in the final cloud reply on-device.
+                if isCloud, !activeRedaction.isEmpty,
+                   let tIdx = threads.firstIndex(where: { $0.id == threadID }),
+                   let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == assistantID })
+                {
+                    let (restoredText, count) = activeRedaction.restore(threads[tIdx].messages[mIdx].text)
+                    threads[tIdx].messages[mIdx].text = restoredText
+                    threads[tIdx].messages[mIdx].cloudReceipt?.restoredPlaceholderCount = count
+                }
+            } catch is CancellationError {
+                persistThreads()
+                return
+            } catch {
+                if let tIdx = threads.firstIndex(where: { $0.id == threadID }),
+                   let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == assistantID })
+                {
+                    if threads[tIdx].messages[mIdx].text.isEmpty {
+                        threads[tIdx].messages[mIdx].text = "Unable to complete response: \(error.localizedDescription)"
+                    }
+                }
+                errorMessage = error.localizedDescription
+                persistThreads()
+                return
+            }
+
+            persistThreads()
+
+            guard thread.toolsEnabled, !emittedToolCalls.isEmpty else {
+                return
+            }
+
+            let toolContext = RegentsToolContext(
+                walletAddress: session?.smartAccountAddress?.rawValue,
+                usdcBalance: primaryHoldings?.usdcBalance,
+                ethBalance: primaryHoldings?.ethBalance,
+                agents: agents,
+                paymentRequests: paymentRequests
+            )
+
+            var needsHumanApproval = false
+            for call in emittedToolCalls {
+                let result = RegentsToolExecutor.execute(call, context: toolContext)
+                if result.walletApproval != nil {
+                    needsHumanApproval = true
+                }
+                if let tIdx = threads.firstIndex(where: { $0.id == threadID }) {
+                    threads[tIdx].messages.append(ChatMessage(
+                        role: .tool,
+                        text: result.outputJSON,
+                        toolName: call.name,
+                        toolCalls: [call],
+                        walletApproval: result.walletApproval
+                    ))
+                    threads[tIdx].updatedAt = Date()
+                }
+            }
+            persistThreads()
+
+            if needsHumanApproval {
+                return
+            }
+        }
+    }
+
+    private func makeInferenceStream(
+        threadID: UUID,
+        route: InferenceRoute,
+        messages: [ChatMessage],
+        tools: [RegentsToolSpec],
+        parameters: InferenceParameters
+    ) async throws -> AsyncThrowingStream<StreamEvent, any Error> {
+        switch route {
+        case .onDeviceInkling(let effort):
+            let modelDir = modelManager.storage.modelDirectory
+            return inklingEngine.streamChat(
+                threadID: threadID,
+                messages: messages,
+                effort: effort,
+                tools: tools,
+                modelDirectory: modelDir,
+                parameters: parameters
+            )
+
+        case .venice(let modelID, _, _):
+            guard allowedConnections.allowsRemoteAI else {
+                throw RegentsAPIError.transport(allowedConnections.refusalMessage(for: "Venice"))
+            }
+            let auth = try await resolveVeniceAuth()
+            return veniceClient.streamChat(
+                modelID: modelID,
+                messages: messages,
+                tools: tools,
+                auth: auth,
+                parameters: parameters
+            )
+
+        case .boundless(let modelID, _):
+            guard allowedConnections.allowsRemoteAI else {
+                throw RegentsAPIError.transport(allowedConnections.refusalMessage(for: "Boundless"))
+            }
+            let rawURL = boundlessGatewayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = boundlessGatewayKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let endpoint = URL(string: rawURL), !key.isEmpty else {
+                throw BoundlessError.notConfigured
+            }
+            return boundlessClient.streamChat(
+                modelID: modelID,
+                messages: messages,
+                tools: tools,
+                auth: .bearerGateway(endpointURL: endpoint, apiKey: key),
+                parameters: parameters
+            )
+        }
+    }
+
+    // MARK: - Human Approval Card Actions (Chat Tool Drafts)
+
+    func approveWalletDraft(threadID: UUID, messageID: UUID) async {
+        guard let tIdx = threads.firstIndex(where: { $0.id == threadID }),
+              let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == messageID }),
+              let approval = threads[tIdx].messages[mIdx].walletApproval,
+              approval.state == .awaitingUser
+        else { return }
+
+        guard let recipient = EVMAddress(approval.recipientAddress),
+              let amount = BaseUSDC.parse(approval.amountUSDC)
+        else {
+            errorMessage = "Draft transfer parameters are invalid."
+            return
+        }
+
+        do {
+            let result = try await sendBaseUSDC(to: recipient, amount: amount)
+            threads[tIdx].messages[mIdx].walletApproval?.state = .signed
+            threads[tIdx].messages[mIdx].walletApproval?.txHash = result.transactionHash ?? result.userOperationHash
+            persistThreads()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func dismissWalletDraft(threadID: UUID, messageID: UUID) {
+        guard let tIdx = threads.firstIndex(where: { $0.id == threadID }),
+              let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == messageID })
+        else { return }
+        threads[tIdx].messages[mIdx].walletApproval?.state = .dismissed
+        persistThreads()
+    }
+
+    private func persistThreads() {
+        do {
+            try chatStore.save(threads)
+        } catch {
+            Self.logger.error("Failed to persist encrypted chat store: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+}
+
+// MARK: - ASWebAuthenticationSession Window Anchor
+
+private final class WindowPresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let keyWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow) {
+            return keyWindow
+        }
+        if let firstScene = scenes.first {
+            return ASPresentationAnchor(windowScene: firstScene)
+        }
+        return ASPresentationAnchor()
+    }
+}

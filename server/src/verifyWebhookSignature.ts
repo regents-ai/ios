@@ -1,12 +1,3 @@
-/**
- * Webhook Signature Verification
- *
- * Verifies webhooks from Coinbase using HMAC-SHA256 signature
- * Prevents replay attacks and ensures webhook authenticity
- *
- * Based on: https://docs.cdp.coinbase.com/onramp-&-offramp/webhooks#webhook-signature-verification
- */
-
 import crypto from 'crypto';
 
 import { summarizeErrorLog } from './security.js';
@@ -17,25 +8,20 @@ interface SignatureComponents {
   signature: string;
 }
 
-/**
- * Parse the X-Hook0-Signature header
- * Format: "t=1234567890,h=header1:header2,v1=signature_hash"
- */
 function parseSignatureHeader(signatureHeader: string): SignatureComponents | null {
   try {
     const parts = signatureHeader.split(',');
     const components: Partial<SignatureComponents> = {
-      headerNames: []
+      headerNames: [],
     };
 
     for (const part of parts) {
       const [key, value] = part.split('=');
-      if (!value) continue; // Skip if value is undefined
+      if (!value) continue;
 
       if (key === 't') {
         components.timestamp = value;
       } else if (key === 'h') {
-        // Header names are space-separated, not colon-separated
         components.headerNames = value.split(' ');
       } else if (key === 'v1') {
         components.signature = value;
@@ -53,120 +39,76 @@ function parseSignatureHeader(signatureHeader: string): SignatureComponents | nu
   }
 }
 
-/**
- * Construct the signed payload string
- * Format: timestamp.headerNames.headerValues.rawBody
- * Example: "1234567890.content-type x-event-id.application/json abc123.{\"data\":\"value\"}"
- */
 function constructSignedPayload(
   timestamp: string,
   headerNames: string[],
   headers: Record<string, string | string[] | undefined>,
-  rawBody: string
+  rawBody: string,
 ): string {
-  // 1. Timestamp
-  const parts = [timestamp];
-
-  // 2. Header names (space-separated)
-  parts.push(headerNames.join(' '));
-
-  // 3. Header values (period-separated)
+  const parts = [timestamp, headerNames.join(' ')];
   const headerValues: string[] = [];
+
   for (const headerName of headerNames) {
     const headerValue = headers[headerName.toLowerCase()];
     if (headerValue) {
-      // Handle array or string
       const value = Array.isArray(headerValue) ? headerValue[0] : headerValue;
-      // Only push if value is a string (not undefined)
       if (typeof value === 'string') {
         headerValues.push(value);
       }
     }
   }
+
   parts.push(headerValues.join('.'));
-
-  // 4. Raw body
   parts.push(rawBody);
-
-  // Join all parts with periods
-  const payload = parts.join('.');
-
-  return payload;
+  return parts.join('.');
 }
 
-/**
- * Verify webhook signature
- *
- * @param signatureHeader - X-Hook0-Signature header value
- * @param headers - All request headers
- * @param rawBody - Raw request body string
- * @param secret - Webhook signing secret from Coinbase
- * @param maxAge - Maximum age of webhook in seconds (default: 300 = 5 minutes)
- * @returns true if signature is valid, false otherwise
- */
 export function verifyWebhookSignature(
   signatureHeader: string,
   headers: Record<string, string | string[] | undefined>,
   rawBody: string,
   secret: string,
-  maxAge: number = 300
+  maxAge: number = 300,
 ): boolean {
   try {
-    // Parse signature header
     const components = parseSignatureHeader(signatureHeader);
-    if (!components) {
+    if (!components || !/^\d+$/.test(components.timestamp) || !/^[0-9a-fA-F]+$/.test(components.signature)) {
       console.error('❌ [WEBHOOK] Invalid signature header format');
       return false;
     }
 
-    // Check timestamp to prevent replay attacks
-    const webhookTimestamp = parseInt(components.timestamp, 10);
+    const webhookTimestamp = Number.parseInt(components.timestamp, 10);
+    if (!Number.isFinite(webhookTimestamp)) {
+      return false;
+    }
+
     const currentTimestamp = Math.floor(Date.now() / 1000);
     const age = currentTimestamp - webhookTimestamp;
 
-    if (age > maxAge) {
-      console.error('❌ [WEBHOOK] Webhook too old:', {
-        age,
-        maxAge,
-        webhookTime: new Date(webhookTimestamp * 1000).toISOString(),
-        currentTime: new Date(currentTimestamp * 1000).toISOString()
-      });
+    if (age > maxAge || age < -60) {
+      console.error('❌ [WEBHOOK] Webhook timestamp out of replay window:', { age, maxAge });
       return false;
     }
 
-    if (age < -60) {
-      console.error('❌ [WEBHOOK] Webhook timestamp is in the future');
-      return false;
-    }
-
-    // Construct the signed payload
     const signedPayload = constructSignedPayload(
       components.timestamp,
       components.headerNames,
       headers,
-      rawBody
+      rawBody,
     );
 
-    // Compute HMAC-SHA256 signature
     const expectedSignature = crypto
       .createHmac('sha256', secret)
       .update(signedPayload)
       .digest('hex');
 
-    // Timing-safe comparison to prevent timing attacks
-    const isValid = crypto.timingSafeEqual(
-      Buffer.from(components.signature, 'hex'),
-      Buffer.from(expectedSignature, 'hex')
-    );
-
-    if (!isValid) {
-      console.error('❌ [WEBHOOK] Signature mismatch', {
-        expectedLength: expectedSignature.length,
-        receivedLength: components.signature.length
-      });
+    const receivedBytes = Buffer.from(components.signature, 'hex');
+    const expectedBytes = Buffer.from(expectedSignature, 'hex');
+    if (receivedBytes.length !== expectedBytes.length) {
+      return false;
     }
 
-    return isValid;
+    return crypto.timingSafeEqual(receivedBytes, expectedBytes);
   } catch (error) {
     console.error('❌ [WEBHOOK] Signature verification error:', summarizeErrorLog(error));
     return false;

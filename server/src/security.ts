@@ -1,17 +1,8 @@
 import { createHash } from 'node:crypto';
 
-export const COINBASE_PROXY_OPERATIONS = [
-  'buy_config',
-  'buy_options',
-  'buy_transactions',
-  'sell_transactions',
-  'onramp_session',
-  'onramp_order',
-  'onramp_limits',
-  'offramp_token',
-] as const;
+export const COINBASE_PROXY_OPERATIONS = ['onramp_session'] as const;
 
-export type CoinbaseProxyOperation = typeof COINBASE_PROXY_OPERATIONS[number];
+export type CoinbaseProxyOperation = (typeof COINBASE_PROXY_OPERATIONS)[number];
 
 type ProxyParams = Record<string, string | number | boolean>;
 
@@ -27,18 +18,13 @@ export type CoinbaseProxyBuildInput = {
 export type BuiltCoinbaseProxyRequest = {
   body?: Record<string, unknown> | undefined;
   idempotencyRequired: boolean;
-  method: 'GET' | 'POST';
+  method: 'POST';
   operation: CoinbaseProxyOperation;
   url: URL;
 };
 
-const IDEMPOTENT_COINBASE_PROXY_OPERATIONS = new Set<CoinbaseProxyOperation>([
-  'onramp_order',
-  'onramp_session',
-]);
-
-const DEVELOPER_HOST = 'api.developer.coinbase.com';
 const CDP_HOST = 'api.cdp.coinbase.com';
+const SAFE_SPOT_SYMBOL = /^[A-Z0-9]{1,12}$/;
 
 export class CoinbaseConfigurationError extends Error {
   statusCode = 503;
@@ -60,13 +46,19 @@ export function requireCoinbaseApiCredentials(env: Record<string, string | undef
   return { apiKeyId, apiKeySecret };
 }
 
-function readUserScopedRef(url: URL) {
-  const match = url.pathname.match(/^\/onramp\/v1\/(?:buy|sell)\/user\/([^/]+)\/transactions$/);
-  if (match?.[1]) {
-    return decodeURIComponent(match[1]);
+/**
+ * Allowlists token symbols before interpolating into Coinbase spot-price URLs
+ * so malicious ERC-20 symbols containing '/', '?', or '#' cannot alter the path.
+ */
+export function sanitizeSpotPriceSymbol(rawSymbol: unknown): string | null {
+  if (typeof rawSymbol !== 'string') {
+    return null;
   }
-
-  return null;
+  const normalized = rawSymbol.trim().toUpperCase();
+  if (!normalized || normalized === 'UNKNOWN' || !SAFE_SPOT_SYMBOL.test(normalized)) {
+    return null;
+  }
+  return normalized;
 }
 
 function requireCurrentUser(currentUserId: string | undefined) {
@@ -102,27 +94,6 @@ function assertBodyUserRefMatchesCurrentUser(body: Record<string, unknown> | und
   }
 }
 
-function appendAllowedParams(
-  url: URL,
-  params: ProxyParams | undefined,
-  allowedKeys: readonly string[],
-  defaults?: ProxyParams
-) {
-  const merged = {
-    ...(defaults || {}),
-    ...(params || {}),
-  };
-  const allowed = new Set(allowedKeys);
-
-  for (const [key, value] of Object.entries(merged)) {
-    if (!allowed.has(key)) {
-      throw new Error(`Coinbase proxy parameter is not allowed: ${key}`);
-    }
-
-    url.searchParams.set(key, String(value));
-  }
-}
-
 function postBody(body: Record<string, unknown> | undefined, clientIp: string | undefined) {
   return {
     ...(body || {}),
@@ -132,95 +103,15 @@ function postBody(body: Record<string, unknown> | undefined, clientIp: string | 
 
 export function buildCoinbaseProxyRequest(input: CoinbaseProxyBuildInput): BuiltCoinbaseProxyRequest {
   switch (input.operation) {
-    case 'buy_config':
-      return {
-        idempotencyRequired: false,
-        method: 'GET',
-        operation: input.operation,
-        url: new URL(`https://${DEVELOPER_HOST}/onramp/v1/buy/config`),
-      };
-
-    case 'buy_options': {
-      const url = new URL(`https://${DEVELOPER_HOST}/onramp/v1/buy/options`);
-      appendAllowedParams(url, input.params, ['country', 'subdivision']);
-      return {
-        idempotencyRequired: false,
-        method: 'GET',
-        operation: input.operation,
-        url,
-      };
-    }
-
-    case 'buy_transactions': {
-      const partnerUserRef = requireMatchingPartnerUserRef(input);
-      const url = new URL(`https://${DEVELOPER_HOST}/onramp/v1/buy/user/${encodeURIComponent(partnerUserRef)}/transactions`);
-      appendAllowedParams(url, input.params, ['pageKey', 'pageSize'], { pageSize: 10 });
-      return {
-        idempotencyRequired: false,
-        method: 'GET',
-        operation: input.operation,
-        url,
-      };
-    }
-
-    case 'sell_transactions': {
-      const partnerUserRef = requireMatchingPartnerUserRef(input);
-      const url = new URL(`https://${DEVELOPER_HOST}/onramp/v1/sell/user/${encodeURIComponent(partnerUserRef)}/transactions`);
-      appendAllowedParams(url, input.params, ['pageKey', 'pageSize']);
-      return {
-        idempotencyRequired: false,
-        method: 'GET',
-        operation: input.operation,
-        url,
-      };
-    }
-
     case 'onramp_session': {
       const currentUserId = requireMatchingPartnerUserRef(input);
       assertBodyUserRefMatchesCurrentUser(input.body, currentUserId);
       return {
-        // The server stamps the authenticated user into the Coinbase body so
-        // webhook events always map back to a user, whatever the client sent.
         body: postBody({ ...(input.body || {}), partnerUserRef: currentUserId }, input.clientIp),
         idempotencyRequired: true,
         method: 'POST',
         operation: input.operation,
         url: new URL(`https://${CDP_HOST}/platform/v2/onramp/sessions`),
-      };
-    }
-
-    case 'onramp_order': {
-      const currentUserId = requireMatchingPartnerUserRef(input);
-      assertBodyUserRefMatchesCurrentUser(input.body, currentUserId);
-      return {
-        // The server stamps the authenticated user into the Coinbase body so
-        // webhook events always map back to a user, whatever the client sent.
-        body: postBody({ ...(input.body || {}), partnerUserRef: currentUserId }, input.clientIp),
-        idempotencyRequired: true,
-        method: 'POST',
-        operation: input.operation,
-        url: new URL(`https://${CDP_HOST}/platform/v2/onramp/orders`),
-      };
-    }
-
-    case 'onramp_limits':
-      return {
-        body: postBody(input.body, input.clientIp),
-        idempotencyRequired: false,
-        method: 'POST',
-        operation: input.operation,
-        url: new URL(`https://${CDP_HOST}/platform/v2/onramp/limits`),
-      };
-
-    case 'offramp_token': {
-      const currentUserId = requireMatchingPartnerUserRef(input);
-      assertBodyUserRefMatchesCurrentUser(input.body, currentUserId);
-      return {
-        body: postBody(input.body, input.clientIp),
-        idempotencyRequired: false,
-        method: 'POST',
-        operation: input.operation,
-        url: new URL(`https://${DEVELOPER_HOST}/onramp/v1/token`),
       };
     }
   }
@@ -234,14 +125,8 @@ export function validateBuiltProxyTarget(input: BuiltCoinbaseProxyRequest) {
     throw new Error('Only HTTPS proxy targets are allowed.');
   }
 
-  if (input.url.hostname !== CDP_HOST && input.url.hostname !== DEVELOPER_HOST) {
+  if (input.url.hostname !== CDP_HOST) {
     throw new Error(`Proxy target host is not allowed: ${input.url.hostname}`);
-  }
-
-  const scopedRef = readUserScopedRef(input.url);
-  const encodedScopedRef = input.url.pathname.split('/')[5];
-  if (scopedRef && encodedScopedRef && scopedRef !== decodeURIComponent(encodedScopedRef)) {
-    throw new Error('Coinbase user-scoped path is malformed.');
   }
 
   return input.url;
@@ -270,7 +155,7 @@ export function summarizeProxyRequestLog(input: BuiltCoinbaseProxyRequest) {
 }
 
 export function requiresCoinbaseProxyIdempotency(operation: CoinbaseProxyOperation) {
-  return IDEMPOTENT_COINBASE_PROXY_OPERATIONS.has(operation);
+  return operation === 'onramp_session';
 }
 
 export function summarizeProxyResponseLog(data: unknown) {
@@ -289,29 +174,11 @@ export function summarizeProxyResponseLog(data: unknown) {
 
   const record = data as Record<string, unknown>;
   const keys = Object.keys(record).sort();
-  const summary: Record<string, unknown> = {
+  return {
     kind: 'object',
     keyCount: keys.length,
     keys,
   };
-
-  if (Array.isArray(record.transactions)) {
-    summary.transactionCount = record.transactions.length;
-  }
-
-  if (Array.isArray(record.limits)) {
-    summary.limitCount = record.limits.length;
-  }
-
-  if (Array.isArray(record.countries)) {
-    summary.countryCount = record.countries.length;
-  }
-
-  if (record.quote && typeof record.quote === 'object') {
-    summary.quoteKeys = Object.keys(record.quote as Record<string, unknown>).sort();
-  }
-
-  return summary;
 }
 
 export function summarizeCoinbaseErrorResponse(input: {
@@ -374,25 +241,6 @@ export function summarizeWebhookLog(data: Record<string, unknown>) {
     partnerUserRefHash: typeof data.partnerUserRef === 'string' ? hashLogIdentifier(data.partnerUserRef) : null,
     keyCount: keys.length,
     keys,
-  };
-}
-
-export function summarizePushRegistrationAttemptLog(data: unknown) {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    return {
-      kind: typeof data,
-    };
-  }
-
-  const record = data as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-
-  return {
-    kind: 'object',
-    keyCount: keys.length,
-    keys,
-    hasPushToken: typeof record.pushToken === 'string' && record.pushToken.length > 0,
-    hasUserId: typeof record.userId === 'string' && record.userId.length > 0,
   };
 }
 

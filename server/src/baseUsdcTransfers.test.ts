@@ -10,7 +10,7 @@ import {
 } from 'viem';
 
 import { prepareUsdcTransfer, receiptPaysExactly, type TransferReceipt } from './baseUsdcTransfers.js';
-import { BASE_USDC_ADDRESS } from './regentStaking.js';
+import { BASE_USDC_ADDRESS } from './baseConstants.js';
 
 const PAYER: Address = '0x4B0897b0513fdC7C541B6d9D7E929C4e5364D2dB';
 const AGENT: Address = '0x9fa152B0EAdbFe9A7c5C0a8e1D11784f22669a3e';

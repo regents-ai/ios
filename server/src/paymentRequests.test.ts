@@ -13,7 +13,7 @@ import {
 import type { TransferReceiptReadResult } from './baseUsdcTransfers.js';
 import { localMobileAgentsKv } from './mobileAgents.js';
 import { MAX_REQUESTS_PER_USER, markPaymentRequestPaid } from './paymentRequests.js';
-import { BASE_USDC_ADDRESS } from './regentStaking.js';
+import { BASE_USDC_ADDRESS } from './baseConstants.js';
 import { AGENT_WALLET, memoryEntriesStore, PROOF_HEADERS, routeRequester } from './routeHarness.testing.js';
 import { createMobileAgentRoutes } from './routes/mobileAgents.js';
 import { createPaymentRequestRoutes, type PaymentRequestNotification } from './routes/paymentRequests.js';

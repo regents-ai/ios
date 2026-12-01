@@ -1,0 +1,414 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1349F6B1D4EA3F50A38F6CB3 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100AC53164E0491E5848643A /* AppModel.swift */; };
+		686EB26B9E27B1B2CB115AA7 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E405F68467772FDE26443DE8 /* DesignSystem.swift */; };
+		6BC26F68EA3B1DD0D5DDDD99 /* AgentsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */; };
+		F426668AB0E155D162A6B7A7 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */; };
+		01AAE159310DE703B6158BC9 /* AnswerTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */; };
+		1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0138655FC703BEACF520FDDC /* ChatDetailView.swift */; };
+		67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A439831FBB07EB6756DDE /* ChatTabView.swift */; };
+		B996A30F87425EF55D5DFD04 /* CloakControlDeckSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */; };
+		5BA28FF95C552E5048F01762 /* CloudInspectorSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */; };
+		33EFEC4DA69DC6C38C9C476D /* InferenceInspectorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC2A1ED4C1F89A404139F489 /* InferenceInspectorSheet.swift */; };
+		CEDB99D104ECF6302572B6A4 /* LocalDocumentExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C21E8841694CA45CFA17D15 /* LocalDocumentExtractor.swift */; };
+		C9B89BA447567D8D7231484B /* LocalSpeechPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53DF3D6095F7065F838C0AF3 /* LocalSpeechPlayer.swift */; };
+		46DA3DC924EC3581893A1261 /* ModelPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C2D5A531349FA2886706F39 /* ModelPickerSheet.swift */; };
+		5F493CC8AE298DD93BC71D37 /* RequestsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */; };
+		2ADF547731E89E8B6CA358DA /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 619ABC5E44D96735E604CACA /* SettingsView.swift */; };
+		A73961A9A2F0A47F87A238AA /* WalletTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1D5B0B79C07E86F05978405 /* WalletTabView.swift */; };
+		8A90740AF11B1387B8D37D5E /* RegentsMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */; };
+		1029A0BE8FBD5986A9935B4D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5B15DB5AF2A709DD87F02198 /* Assets.xcassets */; };
+		C7671E47670F9A9582FCFAB4 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 9931E363DE1366E8771C8468 /* PrivacyInfo.xcprivacy */; };
+		A23D91A84929845DBB28E48F /* Geist-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 56F99B971ACF559A721BA009 /* Geist-Medium.ttf */; };
+		920789D117C014D794F2C13C /* Geist-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5C1E342EB0061822C7AA7CC8 /* Geist-Regular.ttf */; };
+		2756DA7D463EF1CFEB79B65F /* Geist-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 9A90047D693C74DA1D35F286 /* Geist-SemiBold.ttf */; };
+		F988CAD6B18D577F7B8514A1 /* GeistMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4D0D8D28BC4EFA8068C74B17 /* GeistMono-Regular.ttf */; };
+		88AE1CB824A9B82FE0690E35 /* GeistPixel-Circle.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 29F66B6CCEE320A6237A42E8 /* GeistPixel-Circle.ttf */; };
+		D24DCD958DFDBC40AE7C9528 /* RegentsCore in Frameworks */ = {isa = PBXBuildFile; productRef = DE05FD60EED198775EAD54F3 /* RegentsCore */; };
+		7318705950ADFADB2B818DF0 /* RegentsPrivateCloud in Frameworks */ = {isa = PBXBuildFile; productRef = 61393E350A58F90B606C056D /* RegentsPrivateCloud */; };
+		989F97DC9327450E7AE8484A /* RegentsWallet in Frameworks */ = {isa = PBXBuildFile; productRef = 7129319F9E51D47947129BB5 /* RegentsWallet */; };
+		96A572775A56C6D68715C534 /* RegentsInkling in Frameworks */ = {isa = PBXBuildFile; productRef = E04276366D4FCA355DF4B07C /* RegentsInkling */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		03B9AF5F3303904BF092A7DF /* RegentsMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RegentsMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		FF5B1FB86C68641CC591A516 /* RegentsMobile.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/RegentsMobile.xcconfig; sourceTree = "<group>"; };
+		3FB6BD64A997C517BC11CC6E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		3C49DCBFFC3B2BBDC66999CE /* RegentsMobile.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RegentsMobile.entitlements; sourceTree = "<group>"; };
+		100AC53164E0491E5848643A /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/AppModel.swift"; sourceTree = "<group>"; };
+		E405F68467772FDE26443DE8 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/DesignSystem.swift"; sourceTree = "<group>"; };
+		FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Agents/AgentsTabView.swift"; sourceTree = "<group>"; };
+		CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Auth/SignInView.swift"; sourceTree = "<group>"; };
+		0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/AnswerTextView.swift"; sourceTree = "<group>"; };
+		0138655FC703BEACF520FDDC /* ChatDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatDetailView.swift"; sourceTree = "<group>"; };
+		4C5A439831FBB07EB6756DDE /* ChatTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatTabView.swift"; sourceTree = "<group>"; };
+		6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloakControlDeckSheet.swift"; sourceTree = "<group>"; };
+		585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloudInspectorSheets.swift"; sourceTree = "<group>"; };
+		FC2A1ED4C1F89A404139F489 /* InferenceInspectorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/InferenceInspectorSheet.swift"; sourceTree = "<group>"; };
+		6C21E8841694CA45CFA17D15 /* LocalDocumentExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/LocalDocumentExtractor.swift"; sourceTree = "<group>"; };
+		53DF3D6095F7065F838C0AF3 /* LocalSpeechPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/LocalSpeechPlayer.swift"; sourceTree = "<group>"; };
+		6C2D5A531349FA2886706F39 /* ModelPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ModelPickerSheet.swift"; sourceTree = "<group>"; };
+		BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Requests/RequestsTabView.swift"; sourceTree = "<group>"; };
+		619ABC5E44D96735E604CACA /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Settings/SettingsView.swift"; sourceTree = "<group>"; };
+		F1D5B0B79C07E86F05978405 /* WalletTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/WalletTabView.swift"; sourceTree = "<group>"; };
+		1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentsMobileApp.swift"; sourceTree = "<group>"; };
+		5B15DB5AF2A709DD87F02198 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Resources/Assets.xcassets"; sourceTree = "<group>"; };
+		9931E363DE1366E8771C8468 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = "PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
+		56F99B971ACF559A721BA009 /* Geist-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/Geist-Medium.ttf"; sourceTree = "<group>"; };
+		5C1E342EB0061822C7AA7CC8 /* Geist-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/Geist-Regular.ttf"; sourceTree = "<group>"; };
+		9A90047D693C74DA1D35F286 /* Geist-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/Geist-SemiBold.ttf"; sourceTree = "<group>"; };
+		4D0D8D28BC4EFA8068C74B17 /* GeistMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/GeistMono-Regular.ttf"; sourceTree = "<group>"; };
+		29F66B6CCEE320A6237A42E8 /* GeistPixel-Circle.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/GeistPixel-Circle.ttf"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CF5BDB0BEAFE176F9629192A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D24DCD958DFDBC40AE7C9528 /* RegentsCore in Frameworks */,
+				7318705950ADFADB2B818DF0 /* RegentsPrivateCloud in Frameworks */,
+				989F97DC9327450E7AE8484A /* RegentsWallet in Frameworks */,
+				96A572775A56C6D68715C534 /* RegentsInkling in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		ADCF10F76EBF2A74473E9DC4 = {
+			isa = PBXGroup;
+			children = (
+				A9012353AFD6A66EB75D4BE2 /* Sources */,
+				A024F06580C79B7582C3806A /* Resources */,
+				5619E268CFFE28118C19FC6A /* Config */,
+				3FB6BD64A997C517BC11CC6E /* Info.plist */,
+				3C49DCBFFC3B2BBDC66999CE /* RegentsMobile.entitlements */,
+				5151B46607EBC8890D8DFCC2 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5151B46607EBC8890D8DFCC2 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				03B9AF5F3303904BF092A7DF /* RegentsMobile.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A9012353AFD6A66EB75D4BE2 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				100AC53164E0491E5848643A /* AppModel.swift */,
+				E405F68467772FDE26443DE8 /* DesignSystem.swift */,
+				FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */,
+				CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */,
+				0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */,
+				0138655FC703BEACF520FDDC /* ChatDetailView.swift */,
+				4C5A439831FBB07EB6756DDE /* ChatTabView.swift */,
+				6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */,
+				585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */,
+				FC2A1ED4C1F89A404139F489 /* InferenceInspectorSheet.swift */,
+				6C21E8841694CA45CFA17D15 /* LocalDocumentExtractor.swift */,
+				53DF3D6095F7065F838C0AF3 /* LocalSpeechPlayer.swift */,
+				6C2D5A531349FA2886706F39 /* ModelPickerSheet.swift */,
+				BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */,
+				619ABC5E44D96735E604CACA /* SettingsView.swift */,
+				F1D5B0B79C07E86F05978405 /* WalletTabView.swift */,
+				1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */,
+			);
+			name = Sources;
+			sourceTree = "<group>";
+		};
+		A024F06580C79B7582C3806A /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				5B15DB5AF2A709DD87F02198 /* Assets.xcassets */,
+				9931E363DE1366E8771C8468 /* PrivacyInfo.xcprivacy */,
+				56F99B971ACF559A721BA009 /* Geist-Medium.ttf */,
+				5C1E342EB0061822C7AA7CC8 /* Geist-Regular.ttf */,
+				9A90047D693C74DA1D35F286 /* Geist-SemiBold.ttf */,
+				4D0D8D28BC4EFA8068C74B17 /* GeistMono-Regular.ttf */,
+				29F66B6CCEE320A6237A42E8 /* GeistPixel-Circle.ttf */,
+			);
+			name = Resources;
+			sourceTree = "<group>";
+		};
+		5619E268CFFE28118C19FC6A /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				FF5B1FB86C68641CC591A516 /* RegentsMobile.xcconfig */,
+			);
+			name = Config;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B96F73E8DAA46CC989FF8233 /* RegentsMobile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D28A2B497FA98060CD1B56AC /* Build configuration list for PBXNativeTarget "RegentsMobile" */;
+			buildPhases = (
+				1CDF2F71A52B082132B04DFF /* Sources */,
+				CF5BDB0BEAFE176F9629192A /* Frameworks */,
+				C02F1309AF4906C92F1EAD44 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = RegentsMobile;
+			packageProductDependencies = (
+				DE05FD60EED198775EAD54F3 /* RegentsCore */,
+				61393E350A58F90B606C056D /* RegentsPrivateCloud */,
+				7129319F9E51D47947129BB5 /* RegentsWallet */,
+				E04276366D4FCA355DF4B07C /* RegentsInkling */,
+			);
+			productName = RegentsMobile;
+			productReference = 03B9AF5F3303904BF092A7DF /* RegentsMobile.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		BC239E3BFDFC1F85571D92C0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					B96F73E8DAA46CC989FF8233 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = 3D29D9F3A882C4202964FB56 /* Build configuration list for PBXProject "RegentsMobile" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = ADCF10F76EBF2A74473E9DC4;
+			packageReferences = (
+				E246EB3FE6DD30FA1BCC33F3 /* XCLocalSwiftPackageReference "../Packages/RegentsKit" */,
+			);
+			productRefGroup = 5151B46607EBC8890D8DFCC2 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B96F73E8DAA46CC989FF8233 /* RegentsMobile */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C02F1309AF4906C92F1EAD44 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1029A0BE8FBD5986A9935B4D /* Assets.xcassets in Resources */,
+				C7671E47670F9A9582FCFAB4 /* PrivacyInfo.xcprivacy in Resources */,
+				A23D91A84929845DBB28E48F /* Geist-Medium.ttf in Resources */,
+				920789D117C014D794F2C13C /* Geist-Regular.ttf in Resources */,
+				2756DA7D463EF1CFEB79B65F /* Geist-SemiBold.ttf in Resources */,
+				F988CAD6B18D577F7B8514A1 /* GeistMono-Regular.ttf in Resources */,
+				88AE1CB824A9B82FE0690E35 /* GeistPixel-Circle.ttf in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		1CDF2F71A52B082132B04DFF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1349F6B1D4EA3F50A38F6CB3 /* AppModel.swift in Sources */,
+				686EB26B9E27B1B2CB115AA7 /* DesignSystem.swift in Sources */,
+				6BC26F68EA3B1DD0D5DDDD99 /* AgentsTabView.swift in Sources */,
+				F426668AB0E155D162A6B7A7 /* SignInView.swift in Sources */,
+				01AAE159310DE703B6158BC9 /* AnswerTextView.swift in Sources */,
+				1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */,
+				67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */,
+				B996A30F87425EF55D5DFD04 /* CloakControlDeckSheet.swift in Sources */,
+				5BA28FF95C552E5048F01762 /* CloudInspectorSheets.swift in Sources */,
+				33EFEC4DA69DC6C38C9C476D /* InferenceInspectorSheet.swift in Sources */,
+				CEDB99D104ECF6302572B6A4 /* LocalDocumentExtractor.swift in Sources */,
+				C9B89BA447567D8D7231484B /* LocalSpeechPlayer.swift in Sources */,
+				46DA3DC924EC3581893A1261 /* ModelPickerSheet.swift in Sources */,
+				5F493CC8AE298DD93BC71D37 /* RequestsTabView.swift in Sources */,
+				2ADF547731E89E8B6CA358DA /* SettingsView.swift in Sources */,
+				A73961A9A2F0A47F87A238AA /* WalletTabView.swift in Sources */,
+				8A90740AF11B1387B8D37D5E /* RegentsMobileApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		855D4B0C75ECD556474FD8F5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FF5B1FB86C68641CC591A516 /* RegentsMobile.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		4E74312DBBD620AE1CB5D771 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FF5B1FB86C68641CC591A516 /* RegentsMobile.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		112DB64EE5DD2663C7F9CA6C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FF5B1FB86C68641CC591A516 /* RegentsMobile.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = RegentsMobile.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_ASSET_PATHS = "";
+				DEVELOPMENT_TEAM = 367G3Z7G3J;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.regentslabs.mobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		1DD7FB0A527F4C0E67C68D57 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FF5B1FB86C68641CC591A516 /* RegentsMobile.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = RegentsMobile.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 367G3Z7G3J;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.regentslabs.mobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		3D29D9F3A882C4202964FB56 /* Build configuration list for PBXProject "RegentsMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				855D4B0C75ECD556474FD8F5 /* Debug */,
+				4E74312DBBD620AE1CB5D771 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D28A2B497FA98060CD1B56AC /* Build configuration list for PBXNativeTarget "RegentsMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				112DB64EE5DD2663C7F9CA6C /* Debug */,
+				1DD7FB0A527F4C0E67C68D57 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		E246EB3FE6DD30FA1BCC33F3 /* XCLocalSwiftPackageReference "../Packages/RegentsKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../Packages/RegentsKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		DE05FD60EED198775EAD54F3 /* RegentsCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E246EB3FE6DD30FA1BCC33F3 /* XCLocalSwiftPackageReference "../Packages/RegentsKit" */;
+			productName = RegentsCore;
+		};
+		61393E350A58F90B606C056D /* RegentsPrivateCloud */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E246EB3FE6DD30FA1BCC33F3 /* XCLocalSwiftPackageReference "../Packages/RegentsKit" */;
+			productName = RegentsPrivateCloud;
+		};
+		7129319F9E51D47947129BB5 /* RegentsWallet */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E246EB3FE6DD30FA1BCC33F3 /* XCLocalSwiftPackageReference "../Packages/RegentsKit" */;
+			productName = RegentsWallet;
+		};
+		E04276366D4FCA355DF4B07C /* RegentsInkling */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E246EB3FE6DD30FA1BCC33F3 /* XCLocalSwiftPackageReference "../Packages/RegentsKit" */;
+			productName = RegentsInkling;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = BC239E3BFDFC1F85571D92C0 /* Project object */;
+}
