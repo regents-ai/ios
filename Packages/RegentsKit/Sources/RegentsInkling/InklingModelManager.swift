@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import OSLog
 import RegentsCore
 
@@ -10,6 +11,18 @@ public struct InklingCheckpointSpec: Sendable, Equatable {
     public let localFolderName: String
     public let minimumFreeDiskBytes: Int64
     public let requiredFiles: [String]
+
+    public init(
+        repoID: String,
+        localFolderName: String,
+        minimumFreeDiskBytes: Int64,
+        requiredFiles: [String]
+    ) {
+        self.repoID = repoID
+        self.localFolderName = localFolderName
+        self.minimumFreeDiskBytes = minimumFreeDiskBytes
+        self.requiredFiles = requiredFiles
+    }
 
     public static let inkling2Mini = InklingCheckpointSpec(
         repoID: "shinmegamiboson/Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB",
@@ -26,7 +39,7 @@ public struct InklingCheckpointSpec: Sendable, Equatable {
     )
 
     public var treeAPIURL: URL {
-        URL(string: "https://huggingface.co/api/models/\(repoID)/tree/main")!
+        URL(string: "https://huggingface.co/api/models/\(repoID)/tree/main?recursive=true")!
     }
 
     public func resolveURL(for relativePath: String) -> URL? {
@@ -248,6 +261,12 @@ public struct InklingModelStorage: Sendable {
         }
     }
 
+    /// Marker file present while a multi-file Hugging Face download is in progress so
+    /// an interrupted parallel download never falsely reports `.installed`.
+    public var inProgressMarkerURL: URL {
+        modelDirectory.appending(path: ".download-in-progress")
+    }
+
     /// Inspects local disk state to determine if the required checkpoint files are present.
     public func inspectInstalledState() -> InklingModelInstallState {
         let fm = FileManager.default
@@ -273,15 +292,16 @@ public struct InklingModelStorage: Sendable {
             }
         }
 
+        let downloadIncomplete = fm.fileExists(atPath: inProgressMarkerURL.path)
         let missing = spec.requiredFiles.filter { rel in
             !fm.fileExists(atPath: dir.appending(path: rel).path)
         }
-        if missing.isEmpty && fileCount >= spec.requiredFiles.count {
+        if !downloadIncomplete && missing.isEmpty && fileCount >= spec.requiredFiles.count {
             return .installed(totalBytes: totalBytes, fileCount: fileCount)
         }
 
         if totalBytes > 0 {
-            return .paused(downloadedBytes: totalBytes, totalBytes: 9_450_000_000)
+            return .paused(downloadedBytes: totalBytes, totalBytes: 9_460_000_000)
         }
         return .notInstalled
     }
@@ -340,6 +360,9 @@ public actor InklingModelManager {
             config.waitsForConnectivity = true
             config.allowsExpensiveNetworkAccess = true
             config.allowsConstrainedNetworkAccess = true
+            config.httpMaximumConnectionsPerHost = 6
+            config.urlCache = nil
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
             config.timeoutIntervalForRequest = 60
             config.timeoutIntervalForResource = 60 * 60
             self.session = URLSession(configuration: config)
@@ -490,6 +513,7 @@ public actor InklingModelManager {
             )))
         }
 
+        try? fm.removeItem(at: storage.inProgressMarkerURL)
         let finalState = storage.inspectInstalledState()
         updateState(finalState)
     }
@@ -537,6 +561,8 @@ public actor InklingModelManager {
         backgroundCompletionHandler = nil
     }
 
+    private static let maxConcurrentDownloads = 4
+
     private func runDownloadPipeline() async {
         do {
             updateState(.checkingManifest)
@@ -556,42 +582,84 @@ public actor InklingModelManager {
                 : (remainingBytes + 2_000_000_000)
             try storage.verifyFreeSpace(requiredBytes: requiredHeadroom)
 
-            var completedBytes: Int64 = 0
-            var completedFiles = 0
+            // Mark download in progress until every manifest file is verified on disk.
+            let fm = FileManager.default
+            fm.createFile(atPath: storage.inProgressMarkerURL.path, contents: Data())
+            try? storage.markExcludedFromBackup(storage.inProgressMarkerURL)
+
+            var alreadyCompletedBytes: Int64 = 0
+            var alreadyCompletedFiles = 0
+            var pending: [(entry: HuggingFaceTreeEntry, destination: URL)] = []
 
             for entry in manifest {
                 try Task.checkCancellation()
-
                 let destination = try storage.safeDestinationURL(for: entry.path)
                 let parent = destination.deletingLastPathComponent()
-                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+                try fm.createDirectory(at: parent, withIntermediateDirectories: true)
                 try storage.markExcludedFromBackup(parent)
 
                 if isFileAlreadyComplete(at: destination, entry: entry) {
-                    completedBytes += entry.expectedByteCount
-                    completedFiles += 1
-                    updateState(.downloading(InklingDownloadProgress(
-                        downloadedBytes: completedBytes,
-                        totalBytes: totalBytes,
-                        completedFiles: completedFiles,
-                        totalFiles: manifest.count,
-                        currentFile: entry.path
-                    )))
-                    continue
+                    alreadyCompletedBytes += entry.expectedByteCount
+                    alreadyCompletedFiles += 1
+                } else {
+                    pending.append((entry, destination))
+                }
+            }
+
+            // Download largest shards first across parallel streams so no large shard
+            // drags out the tail, and required metadata files land at the very end.
+            pending.sort { $0.entry.expectedByteCount > $1.entry.expectedByteCount }
+
+            let tracker = DownloadProgressTracker(
+                completedBytes: alreadyCompletedBytes,
+                completedFiles: alreadyCompletedFiles,
+                totalBytes: totalBytes,
+                totalFiles: manifest.count
+            )
+
+            updateState(.downloading(tracker.snapshot(currentFile: pending.first?.entry.path ?? "")))
+
+            let session = self.session
+            let storage = self.storage
+            let emitProgress: @Sendable (InklingDownloadProgress) -> Void = { [weak self] progress in
+                Task { await self?.updateState(.downloading(progress)) }
+            }
+
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                var iterator = pending.makeIterator()
+                let initialBatch = min(Self.maxConcurrentDownloads, pending.count)
+                for _ in 0 ..< initialBatch {
+                    if let item = iterator.next() {
+                        group.addTask {
+                            try await Self.downloadAndVerifyFile(
+                                entry: item.entry,
+                                destination: item.destination,
+                                session: session,
+                                storage: storage,
+                                tracker: tracker,
+                                emitProgress: emitProgress
+                            )
+                        }
+                    }
                 }
 
-                try await downloadAndVerifyFile(
-                    entry: entry,
-                    destination: destination,
-                    baseCompletedBytes: completedBytes,
-                    totalBytes: totalBytes,
-                    completedFiles: completedFiles,
-                    totalFiles: manifest.count
-                )
-
-                completedBytes += entry.expectedByteCount
-                completedFiles += 1
+                while try await group.next() != nil {
+                    if let next = iterator.next() {
+                        group.addTask {
+                            try await Self.downloadAndVerifyFile(
+                                entry: next.entry,
+                                destination: next.destination,
+                                session: session,
+                                storage: storage,
+                                tracker: tracker,
+                                emitProgress: emitProgress
+                            )
+                        }
+                    }
+                }
             }
+
+            try? fm.removeItem(at: storage.inProgressMarkerURL)
 
             let finalState = storage.inspectInstalledState()
             if case .installed = finalState {
@@ -599,16 +667,17 @@ public actor InklingModelManager {
                 updateState(finalState)
             } else {
                 let missing = storage.spec.requiredFiles.filter {
-                    !FileManager.default.fileExists(atPath: storage.modelDirectory.appending(path: $0).path)
+                    !fm.fileExists(atPath: storage.modelDirectory.appending(path: $0).path)
                 }
                 throw InklingModelError.missingRequiredFiles(missing)
             }
         } catch is CancellationError {
             let snapshot = storage.inspectInstalledState()
-            if case .installed = snapshot {
+            switch snapshot {
+            case .installed, .paused:
                 updateState(snapshot)
-            } else {
-                updateState(.paused(downloadedBytes: 0, totalBytes: 9_450_000_000))
+            default:
+                updateState(.paused(downloadedBytes: 0, totalBytes: 9_460_000_000))
             }
         } catch {
             Self.logger.error("Inkling download failed: \(error.localizedDescription, privacy: .public)")
@@ -661,116 +730,82 @@ public actor InklingModelManager {
         return size > 0
     }
 
-    private func downloadAndVerifyFile(
+    /// Downloads a single file at native CFNetwork kernel speed via `URLSession.download(for:delegate:)`,
+    /// verifies size and streaming SHA-256 off-actor, and atomically installs it into `destination`.
+    private static func downloadAndVerifyFile(
         entry: HuggingFaceTreeEntry,
         destination: URL,
-        baseCompletedBytes: Int64,
-        totalBytes: Int64,
-        completedFiles: Int,
-        totalFiles: Int
+        session: URLSession,
+        storage: InklingModelStorage,
+        tracker: DownloadProgressTracker,
+        emitProgress: @escaping @Sendable (InklingDownloadProgress) -> Void
     ) async throws {
+        try Task.checkCancellation()
         guard let remoteURL = storage.spec.resolveURL(for: entry.path) else {
             throw InklingModelError.invalidManifestPath(entry.path)
         }
 
         let partURL = destination.appendingPathExtension("part")
         let fm = FileManager.default
+        let filePath = entry.path
 
-        var resumeOffset: Int64 = 0
-        if let attrs = try? fm.attributesOfItem(atPath: partURL.path),
-           let existingSize = attrs[.size] as? Int64,
-           existingSize > 0
-        {
-            if entry.expectedByteCount == 0 || existingSize < entry.expectedByteCount {
-                resumeOffset = existingSize
-            } else {
-                try? fm.removeItem(at: partURL)
+        let delegate = FileDownloadProgressDelegate { written in
+            if let progress = tracker.recordInFlight(file: filePath, bytesWritten: written) {
+                emitProgress(progress)
             }
         }
 
         var request = URLRequest(url: remoteURL)
-        if resumeOffset > 0 {
-            request.setValue("bytes=\(resumeOffset)-", forHTTPHeaderField: "Range")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+
+        let (tempURL, response): (URL, URLResponse)
+        do {
+            (tempURL, response) = try await session.download(for: request, delegate: delegate)
+        } catch {
+            tracker.clearInFlight(file: filePath)
+            throw error
         }
 
-        let (bytesStream, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw InklingModelError.httpFailure(file: entry.path, statusCode: 0)
+            tracker.clearInFlight(file: filePath)
+            try? fm.removeItem(at: tempURL)
+            throw InklingModelError.httpFailure(file: filePath, statusCode: 0)
         }
-        guard http.statusCode == 200 || http.statusCode == 206 else {
-            throw InklingModelError.httpFailure(file: entry.path, statusCode: http.statusCode)
+        guard (200 ..< 300).contains(http.statusCode) else {
+            tracker.clearInFlight(file: filePath)
+            try? fm.removeItem(at: tempURL)
+            throw InklingModelError.httpFailure(file: filePath, statusCode: http.statusCode)
         }
 
-        let appending = (http.statusCode == 206 && resumeOffset > 0)
-        if !appending {
-            resumeOffset = 0
+        try Task.checkCancellation()
+
+        // Immediately claim CFNetwork's temporary file into our `.part` staging path.
+        if fm.fileExists(atPath: partURL.path) {
             try? fm.removeItem(at: partURL)
-            fm.createFile(atPath: partURL.path, contents: nil)
-            try? storage.markExcludedFromBackup(partURL)
         }
+        try fm.moveItem(at: tempURL, to: partURL)
+        try? storage.markExcludedFromBackup(partURL)
 
-        let handle = try FileHandle(forWritingTo: partURL)
-        defer { try? handle.close() }
-        if appending {
-            try handle.seekToEnd()
-        }
-
-        var fileBytesWritten = resumeOffset
-        var chunkBuffer = Data()
-        chunkBuffer.reserveCapacity(256 * 1024)
-        var lastEmitAt = Date.distantPast
-
-        for try await byte in bytesStream {
-            try Task.checkCancellation()
-            chunkBuffer.append(byte)
-            if chunkBuffer.count >= 256 * 1024 {
-                try handle.write(contentsOf: chunkBuffer)
-                fileBytesWritten += Int64(chunkBuffer.count)
-                chunkBuffer.removeAll(keepingCapacity: true)
-
-                let now = Date()
-                if now.timeIntervalSince(lastEmitAt) >= 0.25 {
-                    lastEmitAt = now
-                    updateState(.downloading(InklingDownloadProgress(
-                        downloadedBytes: baseCompletedBytes + fileBytesWritten,
-                        totalBytes: totalBytes,
-                        completedFiles: completedFiles,
-                        totalFiles: totalFiles,
-                        currentFile: entry.path
-                    )))
-                }
-            }
-        }
-
-        if !chunkBuffer.isEmpty {
-            try handle.write(contentsOf: chunkBuffer)
-            fileBytesWritten += Int64(chunkBuffer.count)
-            chunkBuffer.removeAll(keepingCapacity: false)
-        }
-        try handle.synchronize()
-        try handle.close()
-
-        updateState(.verifying(
-            currentFile: entry.path,
-            completedFiles: completedFiles,
-            totalFiles: totalFiles
-        ))
-
-        if entry.expectedByteCount > 0 && fileBytesWritten != entry.expectedByteCount {
+        let actualSize = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
+        if entry.expectedByteCount > 0 && actualSize != entry.expectedByteCount {
+            tracker.clearInFlight(file: filePath)
             try? fm.removeItem(at: partURL)
             throw InklingModelError.sizeMismatch(
-                file: entry.path,
+                file: filePath,
                 expected: entry.expectedByteCount,
-                actual: fileBytesWritten
+                actual: actualSize
             )
         }
 
         if let expectedSHA = entry.expectedSHA256 {
-            let actualSHA = try InklingModelStorage.streamingSHA256Hex(of: partURL)
+            let actualSHA = try await Task.detached(priority: .utility) {
+                try InklingModelStorage.streamingSHA256Hex(of: partURL)
+            }.value
             guard actualSHA == expectedSHA else {
+                tracker.clearInFlight(file: filePath)
                 try? fm.removeItem(at: partURL)
                 throw InklingModelError.checksumMismatch(
-                    file: entry.path,
+                    file: filePath,
                     expected: expectedSHA,
                     actual: actualSHA
                 )
@@ -783,12 +818,111 @@ public actor InklingModelManager {
         try fm.moveItem(at: partURL, to: destination)
         try storage.markExcludedFromBackup(destination)
 
-        updateState(.downloading(InklingDownloadProgress(
-            downloadedBytes: baseCompletedBytes + fileBytesWritten,
-            totalBytes: totalBytes,
-            completedFiles: completedFiles + 1,
-            totalFiles: totalFiles,
-            currentFile: entry.path
-        )))
+        let reportedBytes = entry.expectedByteCount > 0 ? entry.expectedByteCount : actualSize
+        let progress = tracker.markCompleted(file: filePath, bytes: reportedBytes)
+        emitProgress(progress)
+    }
+}
+
+// MARK: - Concurrent Download Progress Helpers
+
+private final class DownloadProgressTracker: Sendable {
+    private struct State {
+        var completedBytes: Int64
+        var completedFiles: Int
+        var inFlightBytes: [String: Int64] = [:]
+        var lastEmitAt: Date = .distantPast
+    }
+
+    private let totalBytes: Int64
+    private let totalFiles: Int
+    private let state: OSAllocatedUnfairLock<State>
+
+    init(completedBytes: Int64, completedFiles: Int, totalBytes: Int64, totalFiles: Int) {
+        self.totalBytes = totalBytes
+        self.totalFiles = totalFiles
+        self.state = OSAllocatedUnfairLock(initialState: State(
+            completedBytes: completedBytes,
+            completedFiles: completedFiles
+        ))
+    }
+
+    func snapshot(currentFile: String) -> InklingDownloadProgress {
+        state.withLock { s in
+            let inFlight = s.inFlightBytes.values.reduce(Int64(0), +)
+            return InklingDownloadProgress(
+                downloadedBytes: min(totalBytes, s.completedBytes + inFlight),
+                totalBytes: totalBytes,
+                completedFiles: s.completedFiles,
+                totalFiles: totalFiles,
+                currentFile: currentFile
+            )
+        }
+    }
+
+    func recordInFlight(file: String, bytesWritten: Int64) -> InklingDownloadProgress? {
+        state.withLock { s in
+            s.inFlightBytes[file] = bytesWritten
+            let now = Date()
+            guard now.timeIntervalSince(s.lastEmitAt) >= 0.2 else { return nil }
+            s.lastEmitAt = now
+            let inFlight = s.inFlightBytes.values.reduce(Int64(0), +)
+            return InklingDownloadProgress(
+                downloadedBytes: min(totalBytes, s.completedBytes + inFlight),
+                totalBytes: totalBytes,
+                completedFiles: s.completedFiles,
+                totalFiles: totalFiles,
+                currentFile: file
+            )
+        }
+    }
+
+    func clearInFlight(file: String) {
+        _ = state.withLock { s in
+            s.inFlightBytes.removeValue(forKey: file)
+        }
+    }
+
+    func markCompleted(file: String, bytes: Int64) -> InklingDownloadProgress {
+        state.withLock { s in
+            s.inFlightBytes.removeValue(forKey: file)
+            s.completedBytes += bytes
+            s.completedFiles += 1
+            s.lastEmitAt = Date()
+            let inFlight = s.inFlightBytes.values.reduce(Int64(0), +)
+            return InklingDownloadProgress(
+                downloadedBytes: min(totalBytes, s.completedBytes + inFlight),
+                totalBytes: totalBytes,
+                completedFiles: s.completedFiles,
+                totalFiles: totalFiles,
+                currentFile: file
+            )
+        }
+    }
+}
+
+private final class FileDownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let onProgress: @Sendable (Int64) -> Void
+
+    init(onProgress: @escaping @Sendable (Int64) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        onProgress(totalBytesWritten)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        // Temp file movement is handled synchronously after `session.download(for:delegate:)` returns.
     }
 }

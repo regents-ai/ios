@@ -259,8 +259,20 @@ final class AppModel {
         modelManager = InklingModelManager()
         hardwareStatus = InklingHardwareGate.current()
         let info = Bundle.main.infoDictionary ?? [:]
+        let isPlaceholder: (String) -> Bool = { raw in
+            let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return lower.isEmpty
+                || lower.hasPrefix("$(")
+                || lower.contains("your_")
+                || lower.contains("your-")
+                || lower.contains("placeholder")
+                || lower.contains("backend_url")
+                || lower.contains("backend_ip")
+        }
+
         let apiURLString = (info["RegentsAPIBaseURL"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let resolvedBase = URL(string: apiURLString).flatMap { $0.scheme != nil ? $0 : nil }
+        let resolvedBase = (!isPlaceholder(apiURLString) ? URL(string: apiURLString) : nil)
+            .flatMap { $0.scheme != nil && $0.host != nil ? $0 : nil }
             ?? URL(string: "https://api.regents.sh")!
         self.apiBaseURL = resolvedBase
 
@@ -268,7 +280,7 @@ final class AppModel {
         let privyClientID = (info["RegentsPrivyClientID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cdpProjectID = (info["RegentsCDPProjectID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        if !privyAppID.isEmpty && !privyClientID.isEmpty && !cdpProjectID.isEmpty {
+        if !isPlaceholder(privyAppID) && !isPlaceholder(privyClientID) && !isPlaceholder(cdpProjectID) {
             let cfg = RegentsWalletConfig(
                 apiBaseURL: resolvedBase,
                 privyAppID: privyAppID,

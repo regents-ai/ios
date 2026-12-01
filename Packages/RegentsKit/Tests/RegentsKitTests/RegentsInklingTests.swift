@@ -91,4 +91,112 @@ struct RegentsInklingTests {
         try storage.deleteInstalledFiles()
         #expect(storage.inspectInstalledState() == .notInstalled)
     }
+
+    @Test("InklingModelManager downloads multiple shards in parallel via URLSessionDownloadTask and verifies SHA-256")
+    func parallelNativeDownloadAndVerification() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appending(path: "inkling-dl-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let spec = InklingCheckpointSpec(
+            repoID: "test/inkling-mini",
+            localFolderName: "inkling-mini-test",
+            minimumFreeDiskBytes: 1_000_000,
+            requiredFiles: ["config.json", "shard_0.bin"]
+        )
+        let storage = InklingModelStorage(baseDirectory: tmp, spec: spec)
+
+        let files: [String: Data] = [
+            "config.json": Data(#"{"model_type":"inkling"}"#.utf8),
+            "shard_0.bin": Data(repeating: 0xAB, count: 128 * 1024),
+            "shard_1.bin": Data(repeating: 0xCD, count: 64 * 1024),
+            "shard_2.bin": Data(repeating: 0xEF, count: 32 * 1024),
+        ]
+        let manifestEntries: [[String: Any]] = files.map { path, data in
+            let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return [
+                "type": "file",
+                "path": path,
+                "size": data.count,
+                "lfs": ["oid": sha, "size": data.count],
+            ]
+        }
+        let manifestData = try JSONSerialization.data(withJSONObject: manifestEntries)
+
+        MockHFURLProtocol.register { request in
+            let url = request.url!
+            if url.path.contains("/tree/main") {
+                return (200, manifestData)
+            }
+            let fileName = url.lastPathComponent
+            if let body = files[fileName] {
+                return (200, body)
+            }
+            return (404, Data())
+        }
+        defer { MockHFURLProtocol.clear() }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockHFURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let manager = InklingModelManager(storage: storage, session: session)
+
+        await manager.startDownload()
+        var finalState: InklingModelInstallState = .notInstalled
+        for await state in await manager.stateStream() {
+            if case .installed = state {
+                finalState = state
+                break
+            }
+            if case .failed(let msg) = state {
+                Issue.record("Unexpected download failure: \(msg)")
+                break
+            }
+        }
+
+        let expectedTotal = files.values.reduce(Int64(0)) { $0 + Int64($1.count) }
+        #expect(finalState == .installed(totalBytes: expectedTotal, fileCount: files.count))
+        #expect(!FileManager.default.fileExists(atPath: storage.inProgressMarkerURL.path))
+    }
+}
+
+private final class MockHFURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var handler: (@Sendable (URLRequest) -> (Int, Data))?
+
+    static func register(_ block: @escaping @Sendable (URLRequest) -> (Int, Data)) {
+        lock.lock()
+        handler = block
+        lock.unlock()
+    }
+
+    static func clear() {
+        lock.lock()
+        handler = nil
+        lock.unlock()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.lock()
+        let block = Self.handler
+        Self.lock.unlock()
+        guard let block, let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let (status, body) = block(request)
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: status,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Length": "\(body.count)"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
