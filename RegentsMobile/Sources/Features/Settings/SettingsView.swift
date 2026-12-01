@@ -5,31 +5,22 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Bindable var model: AppModel
-    @AppStorage("regents.appearance") private var appearanceRaw = RegentAppearance.system.rawValue
+    @AppStorage(RegentAppearance.preferenceKey, store: RegentAppearance.preferenceStore)
+    private var appearanceRaw = RegentAppearance.system.rawValue
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmDeleteWeights = false
     @State private var showingFolderImporter = false
     @State private var showingLocalMemoryEditor = false
 
-    private var appearanceSelection: Binding<RegentAppearance> {
-        #if DEBUG
-        if model.previewMode != nil { return $model.previewAppearance }
-        #endif
-        return Binding(
-            get: { RegentAppearance(rawValue: appearanceRaw) ?? .system },
-            set: { appearanceRaw = $0.rawValue }
-        )
-    }
-
     var body: some View {
         NavigationStack {
             Form {
                 // MARK: - Appearance
                 Section("Appearance") {
-                    Picker("Theme", selection: appearanceSelection) {
+                    Picker("Theme", selection: $appearanceRaw) {
                         ForEach(RegentAppearance.allCases) { item in
-                            Text(item.label).tag(item)
+                            Text(item.label).tag(item.rawValue)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -166,7 +157,7 @@ struct SettingsView: View {
                         Label("Direct HTTPS · Ephemeral Sessions", systemImage: "network.badge.shield.half.filled")
                             .font(.regentMedium(14))
                             .foregroundStyle(Color.regentText)
-                        Text("On-device Inkling sends 0 bytes over the network. Remote calls to Venice and Boundless use ephemeral direct HTTPS with no cookies or disk cache. To mask your IP address, enable Orbot, WireGuard, or iCloud Private Relay in iOS Settings — Regents inherits system VPN routing automatically.")
+                        Text("On-device Inkling sends 0 bytes over the network. Remote calls to Venice and Boundless use ephemeral direct HTTPS with no cookies or disk cache. To mask your IP address, route Regents through a VPN such as WireGuard or Orbot. iCloud Private Relay does not cover these HTTPS requests.")
                             .font(.regentBody(12))
                             .foregroundStyle(Color.regentTextMuted)
                     }

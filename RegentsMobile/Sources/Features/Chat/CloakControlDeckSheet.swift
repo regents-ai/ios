@@ -11,6 +11,7 @@ struct CloakControlDeckSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title) private var dialSize: CGFloat = 138
     @State private var commandCount = 0
     @State private var showingFolderImporter = false
     @State private var isWarmingUp = false
@@ -44,12 +45,17 @@ struct CloakControlDeckSheet: View {
                             thermalBadge
                         }
 
-                        memoryGauge
-
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) { telemetryReadings.fixedSize(horizontal: true, vertical: false) }
-                            VStack(alignment: .leading, spacing: 6) { telemetryReadings }
+                            HStack(spacing: RegentSpacing.md) {
+                                memoryGauge
+                                telemetryReadings
+                            }
+                            VStack(spacing: RegentSpacing.md) {
+                                memoryGauge
+                                telemetryReadings
+                            }
                         }
+                        .frame(maxWidth: .infinity)
 
                         // Warm Up / Eject / Clear KV buttons
                         let controls = typeSize.isAccessibilitySize
@@ -161,6 +167,7 @@ struct CloakControlDeckSheet: View {
                     Text("Model weights · 9.45 GB")
                 } footer: {
                     Text("Import an existing checkpoint folder from Files, or download the 72 model files here.")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .disabled(!model.allowsLiveActions)
 
@@ -239,59 +246,47 @@ struct CloakControlDeckSheet: View {
         let capacity = max(snap.physicalMemoryGB, 0.01)
         let active = min(max(snap.footprintCurrentGB / capacity, 0), 1)
         let peak = min(max(snap.footprintPeakGB / capacity, 0), 1)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("App memory")
-                    .font(.regentMedium(13, relativeTo: .footnote))
-                    .foregroundStyle(Color.regentTextMuted)
-                Spacer()
-                Text(String(format: "%.2f GB", snap.footprintCurrentGB))
-                    .font(.regentSemiBold(23, relativeTo: .title2))
-                    .monospacedDigit()
-                    .contentTransition(reduceMotion ? .identity : .numericText())
-                    .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: snap.footprintCurrentGB)
+        let stroke = StrokeStyle(lineWidth: 9, lineCap: .round)
+        return VStack(spacing: 2) {
+            ZStack {
+                Circle().trim(from: 0, to: 0.75)
+                    .stroke(Color.regentBorder, style: stroke)
+                Circle().trim(from: 0, to: 0.75 * active)
+                    .stroke(memoryColor, style: stroke)
+                Circle().trim(from: max(0, 0.75 * peak - 0.002), to: min(0.75, 0.75 * peak + 0.002))
+                    .stroke(Color.regentText, lineWidth: 13)
             }
-            GeometryReader { geometry in
-                let width = geometry.size.width
-                ZStack(alignment: .leading) {
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(Color.regentBorder)
-                        Rectangle().fill(ramBarColor).frame(width: width * active)
-                    }
-                    .mask {
-                        HStack(spacing: 2) {
-                            ForEach(0..<24, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: 1.5)
-                            }
-                        }
-                    }
-                    Capsule().fill(Color.regentText)
-                        .frame(width: 2, height: 14)
-                        .offset(x: min(max(0, width * peak - 1), max(0, width - 2)))
+            .rotationEffect(.degrees(135))
+            .frame(width: min(dialSize, 220), height: min(dialSize, 220))
+            .overlay {
+                VStack(spacing: 2) {
+                    Text(snap.footprintCurrentGB, format: .number.precision(.fractionLength(2)))
+                        .font(.regentDisplay(29, relativeTo: .title))
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                    Text("GB active").font(.caption)
                 }
-                .animation(reduceMotion ? nil : RegentMotion.standard, value: active)
-                .animation(reduceMotion ? nil : RegentMotion.standard, value: peak)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 12)
             }
-            .frame(height: 8)
-            .padding(.vertical, 6)
-            .accessibilityHidden(true)
-            Text(String(format: "%.2f GB peak · %.1f GB device RAM", snap.footprintPeakGB, snap.physicalMemoryGB))
-                .font(.regentMono(11, relativeTo: .caption))
-                .monospacedDigit()
+            Text(String(format: "%.2f GB peak", snap.footprintPeakGB))
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(Color.regentTextMuted)
-                .contentTransition(reduceMotion ? .identity : .numericText())
+            Text(String(format: "of %.1f GB RAM", snap.physicalMemoryGB))
+                .font(.caption2.monospacedDigit())
         }
-        .accessibilityElement(children: .combine)
+        .animation(reduceMotion ? nil : RegentMotion.standard, value: active)
+        .animation(reduceMotion ? nil : RegentMotion.standard, value: peak)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(String(format: "Memory, %.2f gigabytes active, %.2f peak of %.1f gigabytes", snap.footprintCurrentGB, snap.footprintPeakGB, snap.physicalMemoryGB))
     }
 
-    @ViewBuilder
     private var telemetryReadings: some View {
-        telemetryChip(title: "KV cache", value: "\(snap.kvCacheTokens.formatted()) tok")
-        if let speed = snap.lastTokensPerSecond, speed > 0 {
-            telemetryChip(title: "Decode", value: String(format: "%.1f tok/s", speed))
-        }
-        if let hit = snap.coldExpertHitRate {
-            telemetryChip(title: "Expert hit", value: String(format: "%.0f%%", hit * 100))
+        VStack(alignment: .leading, spacing: 6) {
+            telemetryChip(title: "KV Cache", value: "\(snap.kvCacheTokens.formatted()) tok")
+            telemetryChip(title: "Decode", value: snap.lastTokensPerSecond.map { String(format: "%.1f tok/s", $0) } ?? "—")
+            telemetryChip(title: "Expert Hit", value: snap.coldExpertHitRate.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
         }
     }
 
@@ -304,11 +299,11 @@ struct CloakControlDeckSheet: View {
         }
     }
 
-    private var ramBarColor: Color {
+    private var memoryColor: Color {
         let ratio = snap.footprintCurrentGB / max(snap.physicalMemoryGB, 1.0)
-        if ratio > 0.72 { return .regentError }
-        if ratio > 0.55 { return .regentWarning }
-        return .regentAccent
+        if snap.thermalLabel == "Hot" || ratio > 0.72 { return .regentError }
+        if snap.thermalLabel == "Warm" || ratio > 0.55 { return .regentWarning }
+        return .regentSuccess
     }
 
     private var thermalBadge: some View {
@@ -338,6 +333,7 @@ struct CloakControlDeckSheet: View {
                 .font(.regentMono(12, relativeTo: .caption))
                 .foregroundStyle(Color.regentText)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color.regentSurfaceElevated)

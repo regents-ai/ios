@@ -217,6 +217,7 @@ private struct PairAgentSheet: View {
 
     @State private var name = ""
     @State private var kind: AgentKind = .muse
+    @State private var paired = false
     @State private var issued: PairingCodeIssued?
     @State private var expired = false
     @State private var status: PairingCodeStatus?
@@ -226,7 +227,7 @@ private struct PairAgentSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var step: Int {
-        if status?.status == .awaitingConfirmation { return 3 }
+        if paired { return 3 }
         return issued == nil ? 1 : 2
     }
 
@@ -240,20 +241,31 @@ private struct PairAgentSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    VStack(alignment: .leading, spacing: RegentSpacing.sm) {
-                        Text("Step \(step) of 3 · \(["Identity", "Agent signature", "Confirm pairing"][step - 1])")
-                            .font(.regentSemiBold(14))
-                        HStack(spacing: 5) {
-                            ForEach(1...3, id: \.self) { index in
-                                Capsule().fill(index <= step ? Color.regentAccent : Color.regentBorder)
-                                    .frame(height: 4)
+                    HStack(alignment: .top, spacing: RegentSpacing.sm) {
+                        ForEach(Array(["Code", "Agent Auth", "Live"].enumerated()), id: \.offset) { index, title in
+                            let position = index + 1
+                            VStack(spacing: 5) {
+                                Image(systemName: position < step ? "checkmark.circle.fill" : "\(position).circle")
+                                Text(title)
+                                    .font(.regentMedium(13, relativeTo: .footnote))
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
+                            .frame(maxWidth: .infinity)
+                            .foregroundStyle(position <= step ? Color.regentAccent : Color.regentTextMuted)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Step \(position), \(title)")
+                            .accessibilityValue(position == step ? "Current" : position < step ? "Complete" : "Upcoming")
                         }
-                        .accessibilityHidden(true)
                     }
                     .padding(.vertical, 5)
                 }
-                if let issued {
+                if paired {
+                    Section {
+                        Label("Agent paired", systemImage: "checkmark.seal.fill")
+                            .foregroundStyle(Color.regentSuccess)
+                    }
+                } else if let issued {
                     Section("Run on your agent") {
                         Text(issued.code)
                             .font(.regentMono(24, relativeTo: .title2))
@@ -358,12 +370,13 @@ private struct PairAgentSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        if let code = issued?.code {
+                    Button(paired ? "Done" : "Cancel") {
+                        if !paired, let code = issued?.code {
                             Task { await model.discardAgentPairing(code: code) }
                         }
                         dismiss()
                     }
+                    .disabled(isWorking)
                 }
             }
             .task(id: issued.flatMap(expiry)) {
@@ -386,6 +399,7 @@ private struct PairAgentSheet: View {
                 }
             }
         }
+        .sensoryFeedback(.success, trigger: paired)
         .sensoryFeedback(.success, trigger: copies)
         .regentSheet()
     }
@@ -414,7 +428,7 @@ private struct PairAgentSheet: View {
         defer { isWorking = false }
         do {
             _ = try await model.confirmAgentPairing(code: code)
-            dismiss()
+            paired = true
         } catch {
             localError = error.localizedDescription
         }

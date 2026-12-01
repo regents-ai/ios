@@ -100,7 +100,9 @@ struct CloudRequestReviewSheet: View {
                 }
             }
         }
-        .regentSheet()
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(24)
     }
 }
 
@@ -178,6 +180,8 @@ struct SentCloudReceiptSheet: View {
                 }
             }
         }
-        .regentSheet()
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(24)
     }
 }

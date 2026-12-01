@@ -34,7 +34,7 @@ struct ModelPickerSheet: View {
                                 Text("Inkling 2 Mini")
                                     .font(.regentSemiBold(21, relativeTo: .title2))
                                     .foregroundStyle(Color.regentText)
-                                Text(model.engineSnapshot.phase == .ready ? "Ready · 0 bytes sent" : "On this iPhone · 0 bytes sent")
+                                Text(localRuntimeDescription)
                                     .font(.regentMono(11, relativeTo: .caption2))
                                     .foregroundStyle(Color.regentSuccess)
                             }
@@ -202,6 +202,17 @@ struct ModelPickerSheet: View {
         .presentationDetents([.fraction(0.82), .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(24)
+    }
+
+    private var localRuntimeDescription: String {
+        switch model.hardwareStatus {
+        case .supported:
+            model.engineSnapshot.phase == .ready ? "Local MLX ready · 0 bytes sent" : "Local Apple Silicon MLX runtime"
+        case .simulatorMock:
+            "On-device model preview"
+        case .unsupported:
+            "Requires an iPhone with Metal and 8 GB of memory"
+        }
     }
 
     @ViewBuilder

@@ -34,7 +34,7 @@ final class AppModel {
 
     #if DEBUG
     let previewMode = UIPreviewMode.current
-    var previewAppearance: RegentAppearance = .system
+    private var pendingPreviewSheet: UIPreviewMode?
     #endif
 
     var allowsLiveActions: Bool {
@@ -55,6 +55,8 @@ final class AppModel {
     var deepLinkedPaymentRequestID: String?
     var showingSignInSheet = false
     var showingSettingsSheet = false
+    var showingModelPicker = false
+    var showingInspector = false
     var showingControlDeckSheet = false
     var errorMessage: String?
     var statusMessage: String?
@@ -238,10 +240,6 @@ final class AppModel {
             apiBaseURL = URL(string: "https://example.invalid")!
             hardwareStatus = InklingHardwareGate.evaluate(isSimulator: false, hasMetal: true, physicalMemoryBytes: 8_000_000_000)
             modelManager = InklingModelManager(storage: .init(baseDirectory: FileManager.default.temporaryDirectory.appending(path: "RegentsShowcase")))
-            let launchPreferences = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
-            if let theme = launchPreferences["regents.appearance"] as? String {
-                previewAppearance = RegentAppearance(rawValue: theme) ?? .system
-            }
             walletConfig = nil
             walletController = nil
             chatStore = nil
@@ -1398,7 +1396,7 @@ extension AppModel {
         threads = [thread]
         selectedThreadID = thread.id
 
-        modelInstallState = .installed(totalBytes: 9_450_000_000, fileCount: 32)
+        modelInstallState = .installed(totalBytes: 9_450_000_000, fileCount: 72)
         engineSnapshot.phase = .ready
         engineSnapshot.footprintCurrentGB = 4.28
         engineSnapshot.footprintPeakGB = 4.85
@@ -1422,15 +1420,26 @@ extension AppModel {
         case .wallet, .agents, .requests:
             selectedTab = AppTab(rawValue: mode.rawValue) ?? .wallet
             prepareAccountPreview()
-        case .controlDeck:
-            showingControlDeckSheet = true
         case .settings:
             localMemory = .init(userProfile: "Use Swift for code examples.", memoryNotes: "Prefer short explanations.")
-            showingSettingsSheet = true
-        case .signin:
-            showingSignInSheet = true
-        case .chatEmpty, .chatPopulated, .inspector, .modelPicker:
+            pendingPreviewSheet = mode
+        case .controlDeck, .inspector, .modelPicker, .signin:
+            pendingPreviewSheet = mode
+        case .chatEmpty, .chatPopulated:
             break
+        }
+    }
+
+    func presentInitialPreviewSheet() {
+        guard let mode = pendingPreviewSheet else { return }
+        pendingPreviewSheet = nil
+        switch mode {
+        case .controlDeck: showingControlDeckSheet = true
+        case .inspector: showingInspector = true
+        case .modelPicker: showingModelPicker = true
+        case .settings: showingSettingsSheet = true
+        case .signin: showingSignInSheet = true
+        case .chatEmpty, .chatPopulated, .wallet, .agents, .requests: break
         }
     }
 

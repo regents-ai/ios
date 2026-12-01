@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct ChatDetailView: View {
     @Bindable var model: AppModel
     let thread: ChatThread
+    let modelTitle: String
     let openControlDeck: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -37,13 +38,13 @@ struct ChatDetailView: View {
         VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: RegentSpacing.sm) {
-                    PrivacyBoundaryPill(route: thread.route)
+                    boundaryStatus
                     Spacer(minLength: 0)
                     if isLocalRoute { memoryReading }
                     toolsSwitch
                 }
                 VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                    PrivacyBoundaryPill(route: thread.route)
+                    boundaryStatus
                     HStack {
                         if isLocalRoute { memoryReading }
                         Spacer()
@@ -153,6 +154,19 @@ struct ChatDetailView: View {
                 },
                 onCancel: { editingMessage = nil }
             )
+        }
+    }
+
+    private var boundaryStatus: some View {
+        HStack(spacing: 6) {
+            PrivacyBoundaryPill(route: thread.route)
+            if model.isStreaming {
+                Image(systemName: "waveform")
+                    .font(.caption)
+                    .foregroundStyle(Color.regentAccent)
+                    .symbolEffect(.variableColor, isActive: !reduceMotion)
+                    .accessibilityLabel("Generating response")
+            }
         }
     }
 
@@ -269,7 +283,7 @@ struct ChatDetailView: View {
                 }
 
                 TextField(
-                    thread.toolsEnabled ? "Ask your assistant" : "Message \(thread.route.shortProviderName)",
+                    thread.toolsEnabled ? "Ask your assistant" : "Message \(modelTitle)",
                     text: $draftText,
                     axis: .vertical
                 )
@@ -549,7 +563,7 @@ private struct ChatMessageRow: View {
 
     private var assistantFooterRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 // Copy
                 actionPill(
                     copied ? "Copied" : "Copy",
@@ -596,12 +610,13 @@ private struct ChatMessageRow: View {
                    let prompt = priorUserPrompt, !prompt.isEmpty,
                    let firstVenice = model.veniceModels.first
                 {
-                    actionPill("Try in Cloud…", symbol: "cloud", tint: .regentAccent) {
+                    actionPill("Cloud", symbol: "cloud", tint: .regentAccent) {
                         model.tryMessageInCloud(
                             promptText: prompt,
                             route: .venice(modelID: firstVenice.id, modelName: firstVenice.name, tier: firstVenice.tier)
                         )
                     }
+                    .accessibilityLabel("Try this prompt in Private Cloud")
                 }
             }
         }

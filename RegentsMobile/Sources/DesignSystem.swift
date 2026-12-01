@@ -50,6 +50,29 @@ enum RegentAppearance: String, CaseIterable, Identifiable {
     case dark
     case light
 
+    static var preferenceKey: String {
+        #if DEBUG
+        if UIPreviewMode.current != nil { return "regents.showcase.appearance" }
+        #endif
+        return "regents.appearance"
+    }
+
+    @MainActor static let preferenceStore: UserDefaults = {
+        #if DEBUG
+        if UIPreviewMode.current != nil {
+            guard let store = UserDefaults(suiteName: "RegentsShowcaseAppearance") else {
+                preconditionFailure("Could not open showcase preferences")
+            }
+            // Launch arguments take precedence over subsequent changes to the same key.
+            let arguments = store.volatileDomain(forName: UserDefaults.argumentDomain)
+            let theme = (arguments["regents.appearance"] as? String).flatMap(RegentAppearance.init(rawValue:))
+            store.set((theme ?? .system).rawValue, forKey: preferenceKey)
+            return store
+        }
+        #endif
+        return .standard
+    }()
+
     var id: String { rawValue }
 
     var label: String {
@@ -316,6 +339,12 @@ struct PrivacyBoundaryPill: View {
                 Text(boundary.detail)
                     .font(.regentBody(14))
                     .foregroundStyle(Color.regentText)
+                if boundary.leavesDevice {
+                    Text("Regents Mobile uses ephemeral direct HTTPS (no cookies or cache). To mask your IP address, route this app through a VPN such as WireGuard or Orbot in iOS Settings. iCloud Private Relay does not cover these HTTPS requests.")
+                        .font(.regentBody(13, relativeTo: .footnote))
+                        .foregroundStyle(Color.regentTextMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(16)
             .frame(maxWidth: 320, alignment: .leading)

@@ -4,9 +4,8 @@ import SwiftUI
 
 struct ChatTabView: View {
     @Bindable var model: AppModel
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingThreadsDrawer = false
-    @State private var showingModelPicker = false
-    @State private var showingInspector = false
 
     private var modelTitle: String {
         guard let route = model.activeThread?.route else { return "Inkling 2 Mini" }
@@ -18,7 +17,7 @@ struct ChatTabView: View {
         NavigationStack {
             Group {
                 if let thread = model.activeThread {
-                    ChatDetailView(model: model, thread: thread, openControlDeck: {
+                    ChatDetailView(model: model, thread: thread, modelTitle: modelTitle, openControlDeck: {
                         model.showingControlDeckSheet = true
                     })
                 } else {
@@ -45,22 +44,22 @@ struct ChatTabView: View {
 
                 ToolbarItem(placement: .principal) {
                     Button {
-                        showingModelPicker = true
+                        model.showingModelPicker = true
                     } label: {
-                        HStack(spacing: 6) {
-                            ViewThatFits(in: .horizontal) {
-                                Text(modelTitle).fixedSize(horizontal: true, vertical: false)
-                                Text(model.activeThread?.route.shortProviderName ?? "Model")
-                                Image(systemName: "cpu")
-                            }
+                        HStack(spacing: 5) {
+                            Text(modelTitle)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .fixedSize(horizontal: model.activeThread?.route.privacyBoundary.leavesDevice == false
+                                           && !typeSize.isAccessibilitySize, vertical: false)
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Color.regentTextMuted)
                         }
-                        .font(.regentSemiBold(15, relativeTo: .callout))
+                        .font(.regentSemiBold(14, relativeTo: .callout))
                         .foregroundStyle(Color.regentText)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
                         .background(.thinMaterial, in: Capsule())
                         .overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: 0.5) }
                     }
@@ -75,7 +74,7 @@ struct ChatTabView: View {
                         Button("New Chat", systemImage: "square.and.pencil") { _ = model.createNewThread() }
                         Divider()
                         Button("Control Deck", systemImage: "cpu") { model.showingControlDeckSheet = true }
-                        Button("Sampling & Prompt", systemImage: "slider.horizontal.3") { showingInspector = true }
+                        Button("Sampling & Prompt", systemImage: "slider.horizontal.3") { model.showingInspector = true }
                             .disabled(model.activeThread == nil)
                         Button("Settings", systemImage: "gearshape") { model.showingSettingsSheet = true }
                     } label: {
@@ -85,21 +84,15 @@ struct ChatTabView: View {
                     .accessibilityHint("Start a chat or open model controls and settings.")
                 }
             }
-            #if DEBUG
-            .onAppear {
-                if model.previewMode == .modelPicker { showingModelPicker = true }
-                if model.previewMode == .inspector { showingInspector = true }
-            }
-            #endif
             .sheet(isPresented: $showingThreadsDrawer) {
                 ThreadListSheet(model: model)
             }
-            .sheet(isPresented: $showingModelPicker) {
+            .sheet(isPresented: $model.showingModelPicker) {
                 if let thread = model.activeThread {
                     ModelPickerSheet(model: model, threadID: thread.id, currentRoute: thread.route)
                 }
             }
-            .sheet(isPresented: $showingInspector) {
+            .sheet(isPresented: $model.showingInspector) {
                 if let thread = model.activeThread {
                     InferenceInspectorSheet(model: model, thread: thread)
                 }
@@ -250,6 +243,8 @@ private struct ThreadListSheet: View {
                 }
             }
         }
-        .regentSheet(detents: [.medium, .large])
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(24)
     }
 }

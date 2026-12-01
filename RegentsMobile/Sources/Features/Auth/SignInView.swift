@@ -21,6 +21,7 @@ struct SignInView: View {
     @Namespace private var selector
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focusedField: Field?
+    @ScaledMetric(relativeTo: .title3) private var cellHeight: CGFloat = 50
 
     private enum Field { case identifier, code }
 
@@ -36,15 +37,15 @@ struct SignInView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: RegentSpacing.lg) {
                     VStack(alignment: .leading, spacing: RegentSpacing.md) {
-                        RegentEmblem().frame(width: 50, height: 50)
+                        RegentEmblem()
+                            .fill(Color.regentAccent)
+                            .frame(width: 50, height: 30)
                             .accessibilityHidden(true)
-                        Text(codeSent ? "Check your \(method == .email ? "email" : "messages")" : "Sign in to Regents")
+                        Text(stepTitle)
                             .font(.regentDisplay(30, relativeTo: .largeTitle))
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
-                        Text(codeSent
-                             ? "Enter the six-digit code sent to \(identifier)."
-                             : "Access your Base wallet, pair agents, and review their payment requests.")
+                        Text(instructions)
                             .font(.regentBody(16))
                             .foregroundStyle(Color.regentTextMuted)
                     }
@@ -93,6 +94,22 @@ struct SignInView: View {
         .regentSheet()
     }
 
+    private var stepTitle: String {
+        guard codeSent else { return "Sign in to Regents" }
+        #if DEBUG
+        if model.previewMode != nil { return "Verification preview" }
+        #endif
+        return method == .email ? "Check your email" : "Check your messages"
+    }
+
+    private var instructions: String {
+        guard codeSent else { return "Access your Base wallet, pair agents, and review their payment requests." }
+        #if DEBUG
+        if model.previewMode != nil { return "Try entering a six-digit code. No code was sent." }
+        #endif
+        return "Enter the six-digit code sent to \(identifier)."
+    }
+
     private var accountEntry: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.md) {
             HStack(spacing: 0) {
@@ -105,15 +122,16 @@ struct SignInView: View {
                             localError = nil
                         }
                     } label: {
-                        Text(item.rawValue)
+                        Label(item.rawValue, systemImage: item == .email ? "envelope" : "message")
                             .font(.regentMedium(15, relativeTo: .callout))
+                            .foregroundStyle(item == method ? Color.regentOnAccent : Color.regentText)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background {
                                 if item == method {
                                     if reduceMotion {
-                                        Capsule().fill(Color.regentSurfaceElevated)
+                                        Capsule().fill(Color.regentAccent)
                                     } else {
-                                        Capsule().fill(Color.regentSurfaceElevated)
+                                        Capsule().fill(Color.regentAccent)
                                             .matchedGeometryEffect(id: "method", in: selector)
                                     }
                                 }
@@ -125,7 +143,7 @@ struct SignInView: View {
                 }
             }
             .padding(3)
-            .background(Color.regentSurface, in: Capsule())
+            .background(.thinMaterial, in: Capsule())
             .overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: 1) }
             .disabled(isSubmitting)
 
@@ -158,16 +176,37 @@ struct SignInView: View {
         VStack(alignment: .leading, spacing: RegentSpacing.md) {
             VStack(alignment: .leading, spacing: RegentSpacing.sm) {
                 Text("Verification code").font(.regentMedium(14, relativeTo: .subheadline))
-                TextField("000000", text: $code)
-                    .keyboardType(.numberPad)
-                    .textContentType(.oneTimeCode)
-                    .font(.regentMono(24, relativeTo: .title2))
-                    .tracking(4)
-                    .focused($focusedField, equals: .code)
-                    .accessibilityLabel("Six-digit verification code")
-                    .onChange(of: code) { _, newValue in
-                        code = String(newValue.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                ZStack {
+                    HStack(spacing: 5) {
+                        let digits = Array(code)
+                        ForEach(0..<6, id: \.self) { index in
+                            Text(index < digits.count ? String(digits[index]) : " ")
+                                .font(.regentMono(22, relativeTo: .title3))
+                                .monospacedDigit()
+                                .frame(maxWidth: .infinity, minHeight: cellHeight)
+                                .background(Color.regentSurfaceElevated, in: RoundedRectangle(cornerRadius: RegentRadius.chip))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: RegentRadius.chip)
+                                        .strokeBorder(focusedField == .code && index == digits.count ? Color.regentAccent : Color.regentBorder)
+                                }
+                        }
                     }
+                    .accessibilityHidden(true)
+                    TextField("", text: Binding(get: { code }, set: { input in
+                        code = String(input.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                    }))
+                        .keyboardType(.numberPad)
+                        .textContentType(.oneTimeCode)
+                        .focused($focusedField, equals: .code)
+                        .foregroundStyle(.clear)
+                        .tint(.clear)
+                        .frame(maxWidth: .infinity, minHeight: cellHeight)
+                        .contentShape(Rectangle())
+                        .onTapGesture { focusedField = .code }
+                        .disabled(isSubmitting)
+                        .accessibilityLabel("Six-digit verification code")
+                }
+                .onAppear { focusedField = .code }
             }
             .regentCard()
             Button {
@@ -194,7 +233,10 @@ struct SignInView: View {
     private func sendCode() async {
         #if DEBUG
         if model.previewMode != nil {
-            localError = "Sign-in is unavailable in this preview."
+            localError = nil
+            withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
+                codeSent = true
+            }
             return
         }
         #endif
@@ -211,7 +253,6 @@ struct SignInView: View {
             withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
                 codeSent = true
             }
-            focusedField = .code
         } catch {
             localError = error.localizedDescription
         }

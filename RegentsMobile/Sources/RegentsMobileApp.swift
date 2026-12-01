@@ -18,26 +18,43 @@ enum UIPreviewMode: String {
         return Self(rawValue: arguments[flag + 1])
     }()
 }
+
+/// Sheet bindings can be consumed before UIKit attaches the first tab to its window.
+private struct PreviewPresentationHost: UIViewControllerRepresentable {
+    let onAppear: () -> Void
+
+    final class Controller: UIViewController {
+        var onFirstAppearance: (() -> Void)?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            onFirstAppearance?()
+            onFirstAppearance = nil
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        controller.onFirstAppearance = onAppear
+        return controller
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+}
 #endif
 
 @main
 struct RegentsMobileApp: App {
     @UIApplicationDelegateAdaptor(RegentsAppDelegate.self) private var appDelegate
     @State private var model = AppModel()
-    @AppStorage("regents.appearance") private var appearanceRaw = RegentAppearance.system.rawValue
+    @AppStorage(RegentAppearance.preferenceKey, store: RegentAppearance.preferenceStore)
+    private var appearanceRaw = RegentAppearance.system.rawValue
     @Environment(\.scenePhase) private var scenePhase
-
-    private var appearance: RegentAppearance {
-        #if DEBUG
-        if model.previewMode != nil { return model.previewAppearance }
-        #endif
-        return RegentAppearance(rawValue: appearanceRaw) ?? .system
-    }
 
     var body: some Scene {
         WindowGroup {
             RootTabView(model: model)
-                .preferredColorScheme(appearance.colorScheme)
+                .preferredColorScheme(RegentAppearance(rawValue: appearanceRaw)?.colorScheme)
                 .tint(Color.regentAccent)
                 .task {
                     guard model.allowsLiveActions else { return }
@@ -79,6 +96,15 @@ struct RootTabView: View {
         TabView(selection: $model.selectedTab) {
             Tab("Chat", systemImage: "bubble.left.and.text.bubble.right", value: AppTab.chat) {
                 ChatTabView(model: model)
+                    #if DEBUG
+                    .background {
+                        if model.previewMode != nil {
+                            PreviewPresentationHost(onAppear: model.presentInitialPreviewSheet)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    #endif
             }
 
             Tab("Wallet", systemImage: "creditcard", value: AppTab.wallet) {
@@ -111,18 +137,13 @@ struct RootTabView: View {
         .overlay(alignment: .top) {
             ZStack {
                 if let toast = model.statusMessage {
-                    StatusBannerView(message: toast) {
-                        model.statusMessage = nil
+                    StatusToast(message: toast) {
+                        if model.statusMessage == toast { model.statusMessage = nil }
                     }
+                    .id(toast)
                     .padding(.top, 8)
                     .padding(.horizontal, 16)
-                    .transition(RegentMotion.transition(reduceMotion: reduceMotion))
-                    .task(id: toast) {
-                        try? await Task.sleep(for: .seconds(3.2))
-                        if !Task.isCancelled, model.statusMessage == toast {
-                            model.statusMessage = nil
-                        }
-                    }
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
             }
             .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: model.statusMessage)
@@ -130,7 +151,12 @@ struct RootTabView: View {
     }
 }
 
-private struct StatusBannerView: View {
+private struct StatusToast: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @GestureState(resetTransaction: Transaction(animation: RegentMotion.momentum))
+    private var translation: CGFloat?
+
     let message: String
     let dismiss: () -> Void
 
@@ -142,7 +168,6 @@ private struct StatusBannerView: View {
                 .font(.regentMedium(13, relativeTo: .footnote))
                 .foregroundStyle(Color.regentText)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
             Button(action: dismiss) {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.semibold))
@@ -155,7 +180,27 @@ private struct StatusBannerView: View {
         .padding(.trailing, 4)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: 0.5) }
+        .offset(y: reduceMotion ? 0 : translation ?? 0)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 5, coordinateSpace: .global)
+                .updating($translation) { value, offset, transaction in
+                    transaction.animation = nil
+                    transaction.tracksVelocity = true
+                    offset = value.translation.height
+                }
+                .onEnded { value in
+                    if value.translation.height < -48 || value.predictedEndTranslation.height < -70 {
+                        dismiss()
+                    }
+                }
+        )
+        .task(id: voiceOver || translation != nil) {
+            guard !voiceOver, translation == nil else { return }
+            do { try await Task.sleep(for: .seconds(3.2)) } catch { return }
+            dismiss()
+        }
         .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape, dismiss)
     }
 }
 

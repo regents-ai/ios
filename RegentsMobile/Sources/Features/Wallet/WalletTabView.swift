@@ -5,6 +5,7 @@ import UIKit
 
 struct WalletTabView: View {
     @Bindable var model: AppModel
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingSendSheet = false
     @State private var showingReceiveSheet = false
     @State private var showingVeniceTopUpSheet = false
@@ -70,27 +71,24 @@ struct WalletTabView: View {
         let shape = RoundedRectangle(cornerRadius: RegentRadius.outer, style: .continuous)
         return VStack(alignment: .leading, spacing: RegentSpacing.lg) {
             HStack(spacing: RegentSpacing.sm) {
-                Image(systemName: "wallet.bifold.fill")
+                Label("BASE MAINNET", systemImage: "checkmark.shield.fill")
+                    .font(.regentMono(11, relativeTo: .caption2))
                     .foregroundStyle(Color.regentAccent)
-                    .accessibilityHidden(true)
-                Text("Base Smart Account")
-                    .font(.regentSemiBold(15))
                 Spacer()
                 if model.isRefreshingWallet { ProgressView().controlSize(.small) }
             }
 
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                Text("USDC balance")
-                    .font(.regentMedium(13, relativeTo: .caption))
-                    .foregroundStyle(Color.regentTextMuted)
+                Text("Smart Account")
+                    .font(.regentMedium(14, relativeTo: .subheadline))
                 Text(displayBalance)
-                    .font(.regentSemiBold(44, relativeTo: .largeTitle))
+                    .font(.regentDisplay(40, relativeTo: .largeTitle))
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : RegentMotion.snappy, value: displayBalance)
                     .accessibilityLabel(model.primaryHoldings.map { "\($0.usdcBalance) USDC" } ?? "Balance unavailable")
                 if let eth = model.primaryHoldings?.ethBalance {
-                    Text("\(eth) ETH")
+                    Text("USDC · \(eth) ETH")
                         .font(.regentMono(14))
                         .foregroundStyle(Color.regentTextMuted)
                         .monospacedDigit()
@@ -133,14 +131,22 @@ struct WalletTabView: View {
         .padding(RegentSpacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(Color.regentText)
-        .background {
-            shape.fill(Color.regentSurface)
-            shape.fill(LinearGradient(
-                colors: [Color.regentAccent.opacity(0.17), Color.regentAccent.opacity(0.05), .clear],
-                startPoint: .topTrailing, endPoint: .bottomLeading
-            ))
+        .background(RadialGradient(colors: [Color.regentAccent.opacity(0.24), .clear],
+                                   center: .topTrailing, startRadius: 0, endRadius: 220), in: shape)
+        .background(LinearGradient(colors: [.regentSurfaceElevated, .regentSurface, .regentBg],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing), in: shape)
+        .overlay(alignment: .bottomTrailing) {
+            RegentEmblem()
+                .fill(Color.regentAccent.opacity(0.42))
+                .frame(width: 36, height: 22)
+                .padding(RegentSpacing.md)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
-        .overlay { shape.strokeBorder(Color.regentAccent.opacity(0.26), lineWidth: 1) }
+        .overlay {
+            shape.strokeBorder(LinearGradient(colors: [.regentAccent.opacity(0.6), .regentBorder, .regentTextMuted.opacity(0.5)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
         .staggeredEntrance(0)
     }
 
@@ -151,13 +157,20 @@ struct WalletTabView: View {
     }
 
     private var actionButtonsRow: some View {
-        HStack(alignment: .top, spacing: RegentSpacing.sm) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
             Button {
+                guard model.allowsLiveActions else {
+                    model.statusMessage = "Adding funds is unavailable in preview."
+                    return
+                }
                 Task { await model.openHostedOnramp() }
             } label: {
-                walletAction("Fund", symbol: "plus", busy: model.isOpeningOnramp)
+                walletAction("Add funds", symbol: "plus", busy: model.isOpeningOnramp)
             }
-            .disabled(model.isOpeningOnramp || !model.allowsLiveActions)
+            .disabled(model.isOpeningOnramp)
             .accessibilityHint("Opens Coinbase to add funds to your wallet.")
 
             Button { showingSendSheet = true } label: {
@@ -172,6 +185,8 @@ struct WalletTabView: View {
         }
         .buttonStyle(RegentPressScaleButtonStyle())
         .disabled(model.session?.smartAccountAddress == nil)
+        .padding(6)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: RegentRadius.outer, style: .continuous))
     }
 
     private func walletAction(_ title: String, symbol: String, busy: Bool = false) -> some View {
@@ -187,8 +202,8 @@ struct WalletTabView: View {
                 .font(.regentMedium(14, relativeTo: .subheadline))
                 .foregroundStyle(Color.regentText)
         }
-        .frame(maxWidth: .infinity)
-        .regentCard(padding: 12)
+        .frame(maxWidth: .infinity, minHeight: 54)
+        .contentShape(Rectangle())
     }
 
     private var veniceX402Card: some View {
@@ -379,7 +394,9 @@ struct ReceiveUSDCSheet: View {
                 }
             }
         }
-        .regentSheet()
+        .presentationDetents([.height(490), .large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(24)
     }
 }
 
@@ -437,7 +454,9 @@ private struct VeniceX402TopUpSheet: View {
                 }
             }
         }
-        .regentSheet()
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(24)
     }
 
     private func topUp() async {
