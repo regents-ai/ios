@@ -60,6 +60,6 @@ test('server Express routes match api-contract.openapiv3.yaml exactly', () => {
     'routes/paymentRequests.ts',
   ]);
 
-  assert.equal(contractOps.length, 26);
+  assert.equal(contractOps.length, 25);
   assert.deepEqual(serverOps, contractOps);
 });

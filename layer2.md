@@ -30,7 +30,7 @@ Regents Mobile is the native SwiftUI iPhone app for Regent. It owns the iOS app,
 - Repo: `ios`
 - Product name: Regents Mobile
 - Runtime shape: Native Swift 6 / SwiftUI iOS 18+ app (`RegentsMobile/` + `Packages/RegentsKit/`) plus a repo-local Express backend (`server/`)
-- Main contracts: `api-contract.openapiv3.yaml` (26 operations) and `mobile-services-contract.openapiv3.yaml`
+- Main contracts: `api-contract.openapiv3.yaml` (25 public operations; `/metrics` served on private `METRICS_PORT`) and `mobile-services-contract.openapiv3.yaml`
 
 ## Owned Surface
 

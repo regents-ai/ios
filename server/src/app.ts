@@ -10,7 +10,6 @@ import { createCdpCustomAuthToken, getCdpJwks } from './identity.js';
 import { resolveClientIp } from './ip.js';
 import {
   createHttpMetricsMiddleware,
-  metricsHandler,
   mobilePushRegistrationsTotal,
   mobileWalletOpenedTotal,
   recordTransactionWebhookOutcome,
@@ -123,7 +122,25 @@ export async function closeAppResources() {
 }
 
 const app = express();
+app.disable('x-powered-by');
+
+// On Fly.io there is exactly one trusted proxy hop (fly-proxy) in front of the
+// app, so trust exactly 1 hop. The authoritative client IP on Fly is Fly-Client-IP.
 app.set('trust proxy', 1);
+
+// Baseline HTTP hardening headers on every public response.
+app.use((req, res, next) => {
+  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  if (req.secure || req.get('x-forwarded-proto') === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  }
+  next();
+});
+
+// Request timing for every response, served on the private metrics port (`metricsApp`).
 app.use(createHttpMetricsMiddleware());
 
 const webhookRateLimiter = createWebhookRateLimiter();
@@ -163,8 +180,6 @@ app.get('/readyz', async (_req, res) => {
   res.status(readiness.ok ? 200 : 503).json(readiness);
 });
 
-app.get('/metrics', metricsHandler);
-
 app.get('/.well-known/jwks.json', publicReadRateLimiter, (_req, res) => {
   try {
     res.json(getCdpJwks());
@@ -178,7 +193,6 @@ app.use((req, res, next) => {
   if (
     req.path === '/healthz' ||
     req.path === '/readyz' ||
-    req.path === '/metrics' ||
     req.path === '/.well-known/jwks.json' ||
     req.path.startsWith('/webhooks') ||
     req.path.startsWith('/agent/')

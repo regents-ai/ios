@@ -10,23 +10,34 @@ process.env.WEBHOOK_SECRET = 'test-secret';
 process.env.REGENTS_MOBILE_STATE_DIR = mkdtempSync(join(tmpdir(), 'regents-mobile-observability-test-'));
 
 const { default: app } = await import('./app.js');
+const { metricsApp } = await import('./metrics.js');
 
 let server: Server;
+let metricsServer: Server;
 let baseUrl: string;
+let metricsUrl: string;
 
-before(async () => {
-  await new Promise<void>((resolveListen) => {
-    server = app.listen(0, () => resolveListen());
+async function listen(serve: typeof app) {
+  const listening = await new Promise<Server>((resolveListen) => {
+    const started = serve.listen(0, () => resolveListen(started));
   });
 
-  const address = server.address();
+  const address = listening.address();
   assert.ok(address && typeof address === 'object');
-  baseUrl = `http://127.0.0.1:${address.port}`;
+  return { listening, url: `http://127.0.0.1:${address.port}` };
+}
+
+before(async () => {
+  ({ listening: server, url: baseUrl } = await listen(app));
+  ({ listening: metricsServer, url: metricsUrl } = await listen(metricsApp));
 });
 
 after(() => {
-  server.closeAllConnections();
-  server.close();
+  // Keep-alive sockets from fetch would otherwise hold the process open.
+  for (const open of [server, metricsServer]) {
+    open.closeAllConnections();
+    open.close();
+  }
 });
 
 function signedWebhookRequest(payload: Record<string, unknown>) {
@@ -44,17 +55,34 @@ function signedWebhookRequest(payload: Record<string, unknown>) {
   };
 }
 
-test('GET /healthz and /readyz answer without auth', async () => {
-  const health = await fetch(`${baseUrl}/healthz`);
-  assert.equal(health.status, 200);
-  assert.deepEqual(await health.json(), { ok: true, message: 'Server is running' });
+test('GET /healthz reports liveness without auth and sets baseline security headers', async () => {
+  const response = await fetch(`${baseUrl}/healthz`, {
+    headers: { 'x-forwarded-proto': 'https' },
+  });
 
-  const ready = await fetch(`${baseUrl}/readyz`);
-  assert.equal(ready.status, 200);
-  assert.deepEqual(await ready.json(), { ok: true, redis: 'not_configured' });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('x-frame-options'), 'DENY');
+  assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(response.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
+  assert.equal(response.headers.get('strict-transport-security'), 'max-age=31536000');
+  assert.equal(response.headers.get('x-powered-by'), null);
+  assert.deepEqual(await response.json(), { ok: true, message: 'Server is running' });
 });
 
-test('verified onramp settlement increments mobile_buy_total and rejects duplicate counting', async () => {
+test('GET /metrics stays closed on the public API listener', async () => {
+  const response = await fetch(`${baseUrl}/metrics`);
+  assert.equal(response.status, 401);
+});
+
+test('GET /readyz reports readiness without auth', async () => {
+  const response = await fetch(`${baseUrl}/readyz`);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, redis: 'not_configured' });
+});
+
+test('a verified buy settlement increments mobile_buy_total and rejects duplicate counting on metrics port', async () => {
   const request = signedWebhookRequest({
     eventType: 'onramp.transaction.success',
     transactionId: 'tx-metrics-1',
@@ -72,7 +100,7 @@ test('verified onramp settlement increments mobile_buy_total and rejects duplica
   assert.equal(duplicate.status, 200);
   assert.deepEqual(await duplicate.json(), { received: true, duplicate: true });
 
-  const metricsResponse = await fetch(`${baseUrl}/metrics`);
+  const metricsResponse = await fetch(`${metricsUrl}/metrics`);
   assert.equal(metricsResponse.status, 200);
   const text = await metricsResponse.text();
   assert.match(text, /mobile_buy_total\{result="ok"\} 1/);

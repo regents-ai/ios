@@ -1,0 +1,14 @@
+{
+  "repository": "regents-ai/elixir-utils",
+  "commit": "644753647a6e3ab6bf945053e08d084bc665eb4f",
+  "files": {
+    "siwa/contract/contract.json": {
+      "copy": "src/siwa/contract.json",
+      "sha256": "eaefcab99cbdd8946764ba7c4ea61770cf6846d131adce7a6703c112b17aa0c3"
+    },
+    "siwa/contract/fixtures.json": {
+      "copy": "src/siwa/fixtures.json",
+      "sha256": "48dc31f6ebbd9ad5c3a5ee98b45f34c14909a2f8a9590c97b0a0796181bd4dbf"
+    }
+  }
+}

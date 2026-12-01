@@ -18,7 +18,7 @@ Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Rege
   - `RegentsInkling` + `LookAtMyQuantInkling`: On-device `Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB` MLX engine (streaming cold-expert runtime for 8 GB+ Apple Silicon iPhones), hardware RAM gate, and resumable Hugging Face downloader with streaming SHA-256 verification and `isExcludedFromBackup = true`.
   - `RegentsPrivateCloud`: Ephemeral direct-HTTPS `RemoteTransport` seam (inherits iOS Orbot/WireGuard/iCloud Private Relay VPNs automatically), `VeniceClient` (`Private` & `TEE` models, API key + Base USDC EIP-3009 `x402` top-up), `BoundlessClient` (`/mpp/v1/models`, Cloak gateway + Tempo `USDC.e` MPP payer protocol), and device-only `PrivateCloudKeychain`.
   - `RegentsWallet`: Privy Email/SMS OTP authentication (`PrivySDK`) + Coinbase CDP Base Smart Account (`CDPCore` with `CustomAuth`).
-- **`server/`** — Trimmed Express/TypeScript backend implementing the 26 operations in `api-contract.openapiv3.yaml` (Base portfolio/balances, hosted Coinbase Onramp proxy, My Agents & SIWA pairing, Payment Requests, APNs push delivery, onramp webhooks).
+- **`server/`** — Trimmed Express/TypeScript backend implementing the 25 public operations in `api-contract.openapiv3.yaml` (plus private Prometheus `/metrics` on `METRICS_PORT`, Base portfolio/balances, hosted Coinbase Onramp proxy, My Agents & SIWA v2 pairing, Payment Requests, APNs push delivery, onramp webhooks).
 - **`Rust/boundless-mpp-ios/`** — Optional Rust C-FFI staticlib scaffold (`mpp = 0.20.0`, `tempo-alloy = 1.11.0`) for building an in-process Tempo mainnet (`chain 4217`) `USDC.e` MPP `BoundlessMPP.xcframework`.
 
 ## What You Can Do Today
@@ -35,6 +35,10 @@ Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Rege
   - Add an agent by Base address or pair it with a 10-minute single-use SIWA code (`POST /agent/pair`), inspect live Base USDC balances, rename, remove, or fund directly.
 - **Payment Requests:**
   - Review, pay (human-signed CDP UserOp after strict Base USDC calldata verification), or decline payment requests from paired agents, including directly from APNs notifications.
+
+## SIWA Signing Contract (`server/`)
+
+A signed request to `/agent/*` carries no query string. The header names and what is signed come from the shared SIWA signing contract: `server/src/siwa/` holds generated copies of `elixir-utils`'s `siwa/contract/contract.json` and `fixtures.json` pinned by `server/siwa-contract.lock.json`. Run `npm run siwa:contract -- --check` in `server/` (also enforced by `npm test`) to verify contract parity.
 
 ## Run Locally
 

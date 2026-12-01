@@ -8,8 +8,7 @@ Repository ownership is documented below and in the local `repo.yaml`. Follow th
 - Release group: `public_beta`
 - Owned areas: `mobile_wallet`, `mobile_action_signing`, `mobile_regent_records`.
 - Change API or CLI behavior in the owning YAML contract before changing code.
-- Hermes/Astra coordinates scoped Claude/Fable work; no ticket tracker is required.
-<!-- END REPO CONTRACT -->
+<!-- END REGENT META GENERATED -->
 # Regents Mobile Agent Guide
 
 This repo owns the iOS app and the repo-local backend for the mobile wallet path.
