@@ -227,8 +227,26 @@ public struct PairingCodeIssued: Decodable, Sendable, Equatable {
 public struct PairingCodeStatus: Decodable, Sendable, Equatable {
     public enum Status: String, Decodable, Sendable, Equatable {
         case waiting
-        case awaitingConfirmation = "awaiting_confirmation"
-        case gone
+        case awaitingConfirmation = "needs_confirmation"
+        case gone = "expired"
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            switch raw {
+            case "waiting":
+                self = .waiting
+            case "needs_confirmation", "awaiting_confirmation":
+                self = .awaitingConfirmation
+            case "expired", "gone":
+                self = .gone
+            default:
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "Unknown pairing code status: \(raw)"
+                )
+            }
+        }
     }
 
     public let status: Status

@@ -251,8 +251,24 @@ struct RegentsCoreTests {
         do {
             _ = try await client.getPaymentRequest(id: "req_missing")
             Issue.record("Expected RegentsAPIError.http")
-        } catch let error as RegentsAPIError {
+        } catch let error {
             #expect(error == .http(status: 404, code: "NOT_FOUND", message: "Agent missing"))
+        }
+    }
+
+    @Test("PairingCodeStatus decodes OpenAPI v3 and legacy polling states")
+    func pairingCodeStatusDecoding() throws {
+        let decoder = JSONDecoder()
+        let cases: [(String, PairingCodeStatus.Status)] = [
+            (#"{"status":"waiting","expiresAt":"2026-12-01T00:10:00Z"}"#, .waiting),
+            (#"{"status":"needs_confirmation","walletAddress":"0x1111111111111111111111111111111111111111"}"#, .awaitingConfirmation),
+            (#"{"status":"awaiting_confirmation","walletAddress":"0x1111111111111111111111111111111111111111"}"#, .awaitingConfirmation),
+            (#"{"status":"expired"}"#, .gone),
+            (#"{"status":"gone"}"#, .gone),
+        ]
+        for (json, expected) in cases {
+            let decoded = try decoder.decode(PairingCodeStatus.self, from: Data(json.utf8))
+            #expect(decoded.status == expected)
         }
     }
 }
