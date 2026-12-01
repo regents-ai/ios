@@ -32,6 +32,18 @@ struct PendingProviderSwitch: Identifiable, Equatable {
 final class AppModel {
     private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "AppModel")
 
+    #if DEBUG
+    let previewMode = UIPreviewMode.current
+    var previewAppearance: RegentAppearance = .system
+    #endif
+
+    var allowsLiveActions: Bool {
+        #if DEBUG
+        if previewMode != nil { return false }
+        #endif
+        return true
+    }
+
     // MARK: - Public Mobile Config (from Info.plist; zero secrets)
 
     let walletConfig: RegentsWalletConfig?
@@ -79,9 +91,9 @@ final class AppModel {
 
     // MARK: - On-Device Inkling-2-Mini & Live Telemetry
 
-    let hardwareStatus: InklingHardwareStatus = InklingHardwareGate.current()
+    let hardwareStatus: InklingHardwareStatus
     let inklingEngine = InklingEngine()
-    let modelManager = InklingModelManager()
+    let modelManager: InklingModelManager
     private(set) var modelInstallState: InklingModelInstallState = .notInstalled
     private(set) var engineSnapshot: InklingRuntimeSnapshot = .initial()
     private var modelStateTask: Task<Void, Never>?
@@ -91,12 +103,14 @@ final class AppModel {
 
     var allowedConnections: AllowedConnectionsPolicy {
         didSet {
+            guard allowsLiveActions else { return }
             UserDefaults.standard.set(allowedConnections.rawValue, forKey: "regents.security.allowedConnections")
         }
     }
 
     var privacyShieldPolicy: PrivacyShieldPolicy {
         didSet {
+            guard allowsLiveActions else { return }
             UserDefaults.standard.set(privacyShieldPolicy.blockSecrets, forKey: "regents.shield.blockSecrets")
             UserDefaults.standard.set(privacyShieldPolicy.maskEntities, forKey: "regents.shield.maskEntities")
         }
@@ -104,13 +118,15 @@ final class AppModel {
 
     var privateTermsText: String {
         didSet {
-            UserDefaults.standard.set(privateTermsText, forKey: "regents.shield.privateTerms")
             privacyShieldPolicy.privateTerms = PrivacyShieldPolicy.parsePrivateTerms(privateTermsText)
+            guard allowsLiveActions else { return }
+            UserDefaults.standard.set(privateTermsText, forKey: "regents.shield.privateTerms")
         }
     }
 
     var reviewBeforeCloudSend: Bool {
         didSet {
+            guard allowsLiveActions else { return }
             UserDefaults.standard.set(reviewBeforeCloudSend, forKey: "regents.cloud.reviewBeforeSend")
         }
     }
@@ -134,8 +150,16 @@ final class AppModel {
     private(set) var isLoadingCloudCatalogs = false
     private(set) var veniceBalance: VeniceAccountBalance?
 
+    var veniceCreditUSD: Decimal? {
+        #if DEBUG
+        if previewMode != nil, isSignedIn { return Decimal(1840) / 100 }
+        #endif
+        return veniceBalance?.usd
+    }
+
     var veniceAPIKey: String {
         didSet {
+            guard allowsLiveActions else { return }
             let trimmed = veniceAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 PrivateCloudKeychain.delete(.veniceAPIKey)
@@ -147,12 +171,14 @@ final class AppModel {
 
     var useVeniceWalletX402: Bool {
         didSet {
+            guard allowsLiveActions else { return }
             UserDefaults.standard.set(useVeniceWalletX402, forKey: "regents.venice.useX402")
         }
     }
 
     var boundlessGatewayURL: String {
         didSet {
+            guard allowsLiveActions else { return }
             let trimmed = boundlessGatewayURL.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 PrivateCloudKeychain.delete(.boundlessGatewayURL)
@@ -164,6 +190,7 @@ final class AppModel {
 
     var boundlessGatewayKey: String {
         didSet {
+            guard allowsLiveActions else { return }
             let trimmed = boundlessGatewayKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 PrivateCloudKeychain.delete(.boundlessGatewayKey)
@@ -175,7 +202,7 @@ final class AppModel {
 
     // MARK: - Encrypted Dual-Mode Chat
 
-    private let chatStore: EncryptedChatStore
+    private let chatStore: EncryptedChatStore?
     private(set) var threads: [ChatThread] = []
     var selectedThreadID: UUID?
     private(set) var isStreaming = false
@@ -206,6 +233,33 @@ final class AppModel {
     // MARK: - Init
 
     init() {
+        #if DEBUG
+        if let previewMode {
+            apiBaseURL = URL(string: "https://example.invalid")!
+            hardwareStatus = InklingHardwareGate.evaluate(isSimulator: false, hasMetal: true, physicalMemoryBytes: 8_000_000_000)
+            modelManager = InklingModelManager(storage: .init(baseDirectory: FileManager.default.temporaryDirectory.appending(path: "RegentsShowcase")))
+            let launchPreferences = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+            if let theme = launchPreferences["regents.appearance"] as? String {
+                previewAppearance = RegentAppearance(rawValue: theme) ?? .system
+            }
+            walletConfig = nil
+            walletController = nil
+            chatStore = nil
+            allowedConnections = .cloudAllowed
+            privacyShieldPolicy = PrivacyShieldPolicy(blockSecrets: true, maskEntities: true, privateTerms: [])
+            reviewBeforeCloudSend = true
+            privateTermsText = ""
+            localMemory = .init()
+            veniceAPIKey = ""
+            useVeniceWalletX402 = true
+            boundlessGatewayURL = ""
+            boundlessGatewayKey = ""
+            preparePreview(previewMode)
+            return
+        }
+        #endif
+        modelManager = InklingModelManager()
+        hardwareStatus = InklingHardwareGate.current()
         let info = Bundle.main.infoDictionary ?? [:]
         let apiURLString = (info["RegentsAPIBaseURL"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let resolvedBase = URL(string: apiURLString).flatMap { $0.scheme != nil ? $0 : nil }
@@ -258,7 +312,7 @@ final class AppModel {
         let key = PrivateCloudKeychain.loadOrCreateChatKey()
         self.chatStore = EncryptedChatStore(fileURL: threadsURL, key: key)
 
-        if let loaded = try? chatStore.load(), !loaded.isEmpty {
+        if let loaded = try? chatStore?.load(), !loaded.isEmpty {
             self.threads = loaded.sorted { $0.updatedAt > $1.updatedAt }
         } else {
             let defaultRoute: InferenceRoute = hardwareStatus.canRunOnDevice || hardwareStatus.isSimulatorMock
@@ -321,6 +375,13 @@ final class AppModel {
     // MARK: - Local Engine & Checkpoint Controls (LM Studio + Cloak Control Deck)
 
     func warmUpLocalModel() async {
+        #if DEBUG
+        if previewMode != nil {
+            engineSnapshot.phase = .ready
+            engineSnapshot.footprintCurrentGB = 4.28
+            return
+        }
+        #endif
         do {
             try await inklingEngine.prepare(modelDirectory: modelManager.storage.modelDirectory)
             statusMessage = "Inkling 2 Mini loaded into RAM."
@@ -330,12 +391,28 @@ final class AppModel {
     }
 
     func ejectLocalModel() async {
+        #if DEBUG
+        if previewMode != nil {
+            engineSnapshot.phase = .unloaded
+            engineSnapshot.footprintCurrentGB = 0.21
+            engineSnapshot.kvCacheTokens = 0
+            engineSnapshot.lastTokensPerSecond = nil
+            engineSnapshot.coldExpertHitRate = nil
+            return
+        }
+        #endif
         stopStreaming()
         await inklingEngine.unload()
         statusMessage = "Ejected Inkling 2 Mini from RAM."
     }
 
     func clearLocalKVCache() async {
+        #if DEBUG
+        if previewMode != nil {
+            engineSnapshot.kvCacheTokens = 0
+            return
+        }
+        #endif
         await inklingEngine.clearKVCache()
         statusMessage = "Cleared KV prefix cache."
     }
@@ -360,6 +437,7 @@ final class AppModel {
 
     func saveLocalMemory(_ updated: LocalMemoryStore.Contents) {
         localMemory = updated
+        guard allowsLiveActions else { return }
         do {
             try localMemoryStore.save(updated)
             statusMessage = "Saved local-only USER.md & MEMORY.md."
@@ -668,7 +746,7 @@ final class AppModel {
     // MARK: - Private Cloud (Venice & Boundless)
 
     func refreshPrivateCloudCatalogs() async {
-        guard allowedConnections.allowsRemoteAI else { return }
+        guard allowsLiveActions, allowedConnections.allowsRemoteAI else { return }
         isLoadingCloudCatalogs = true
         defer { isLoadingCloudCatalogs = false }
 
@@ -943,7 +1021,7 @@ final class AppModel {
     }
 
     private func dispatchCurrentTurn(threadID: UUID) {
-        guard let thread = threads.first(where: { $0.id == threadID }) else { return }
+        guard allowsLiveActions, let thread = threads.first(where: { $0.id == threadID }) else { return }
 
         if thread.route.privacyBoundary.leavesDevice {
             do {
@@ -1278,12 +1356,115 @@ final class AppModel {
 
     private func persistThreads() {
         do {
-            try chatStore.save(threads)
+            try chatStore?.save(threads)
         } catch {
             Self.logger.error("Failed to persist encrypted chat store: \(error.localizedDescription, privacy: .public)")
         }
     }
 }
+
+#if DEBUG
+extension AppModel {
+    private func preparePreview(_ mode: UIPreviewMode) {
+        var thread = ChatThread()
+        if mode == .chatPopulated {
+            thread.title = "A private Swift workspace"
+            thread.messages = [
+                ChatMessage(role: .user, text: "Where does this conversation run?"),
+                ChatMessage(role: .assistant, text: "On this iPhone. Inkling reads the prompt and generates its answer locally."),
+                ChatMessage(role: .user, text: "Show me a tiny Swift actor for keeping count."),
+                ChatMessage(
+                    role: .assistant,
+                    text: """
+                    ## A counter with isolated state
+                    Each call increments the count once, even when several tasks call it at the same time.
+
+                    ```swift
+                    actor Counter {
+                        private var count = 0
+
+                        func next() -> Int {
+                            count += 1
+                            return count
+                        }
+                    }
+                    ```
+                    """,
+                    thinking: "The increment has no suspension point, so the actor can finish it in a single turn.",
+                    metrics: GenerationMetrics(tokensPerSecond: 24.8, generatedTokens: 103)
+                )
+            ]
+        }
+        threads = [thread]
+        selectedThreadID = thread.id
+
+        modelInstallState = .installed(totalBytes: 9_450_000_000, fileCount: 32)
+        engineSnapshot.phase = .ready
+        engineSnapshot.footprintCurrentGB = 4.28
+        engineSnapshot.footprintPeakGB = 4.85
+        engineSnapshot.physicalMemoryGB = 8
+        engineSnapshot.thermalLabel = "Nominal"
+        engineSnapshot.kvCacheTokens = 1_024
+        engineSnapshot.coldExpertHitRate = 0.91
+        engineSnapshot.lastTokensPerSecond = 24.6
+
+        veniceModels = [
+            VeniceModel(id: "llama-3.3-70b", name: "Llama 3.3 70B", tier: .private, offline: false,
+                        remapped: false, contextTokens: 131_072, inputUSDPerMillion: 1, outputUSDPerMillion: 3),
+            VeniceModel(id: "qwen3-tee", name: "Qwen 3", tier: .tee, offline: false,
+                        remapped: false, contextTokens: 32_768, inputUSDPerMillion: 1, outputUSDPerMillion: 2)
+        ]
+        boundlessModels = [
+            BoundlessModel(id: "meta/Llama-3.3-70B", ownedBy: "Meta", inputUSDPerMillion: 1, outputUSDPerMillion: 3)
+        ]
+
+        switch mode {
+        case .wallet, .agents, .requests:
+            selectedTab = AppTab(rawValue: mode.rawValue) ?? .wallet
+            prepareAccountPreview()
+        case .controlDeck:
+            showingControlDeckSheet = true
+        case .settings:
+            localMemory = .init(userProfile: "Use Swift for code examples.", memoryNotes: "Prefer short explanations.")
+            showingSettingsSheet = true
+        case .signin:
+            showingSignInSheet = true
+        case .chatEmpty, .chatPopulated, .inspector, .modelPicker:
+            break
+        }
+    }
+
+    private func prepareAccountPreview() {
+        let address = "0x71C9000000000000000000000000000000004F2A"
+        session = SignedInWalletSession(privyUserID: "showcase", linkedEmail: nil, linkedPhone: nil,
+                                        smartAccountAddress: EVMAddress(address),
+                                        ownerEOAAddress: EVMAddress("0xB453000000000000000000000000000000001Ac0"))
+        portfolio = BasePortfolio(chainId: 8453, blockNumber: 40_000_000, wallets: [
+            BaseWalletHoldings(walletAddress: address, ethBalance: "0.0420", usdcBalance: "1248.50")
+        ])
+        let now = Date()
+        func agent(_ id: String, _ name: String, _ kind: AgentKind, _ balance: String) -> MobileAgent {
+            MobileAgent(id: id, name: name, kind: kind, walletAddress: "0x" + String(repeating: id, count: 40),
+                        trust: .paired, addedAt: now.addingTimeInterval(-86_400).ISO8601Format(), usdcBalance: balance)
+        }
+        let treasury = agent("1", "Treasury Sentinel", .hermes, "420.00")
+        let research = agent("2", "Research Scout", .muse, "85.50")
+        let keeper = agent("3", "Onchain Keeper", .other, "150.00")
+        agents = [treasury, research, keeper]
+        func request(_ sender: MobileAgent, dollars: Int, note: String, status: PaymentRequestStatus, age: TimeInterval) -> MobilePaymentRequest {
+            MobilePaymentRequest(id: sender.id, agentId: sender.id, agentName: sender.name,
+                                 agentWallet: sender.walletAddress, to: sender.walletAddress, amount: "\(dollars).00",
+                                 amountRaw: String(dollars * 1_000_000), note: note,
+                                 createdAt: now.addingTimeInterval(-age).ISO8601Format(), status: status, txHash: nil)
+        }
+        paymentRequests = [
+            request(treasury, dollars: 45, note: "Compute refill — Venice TEE batch", status: .waiting, age: 480),
+            request(research, dollars: 12, note: "Research summary", status: .paid, age: 86_400),
+            request(keeper, dollars: 8, note: "Additional monitoring", status: .declined, age: 172_800)
+        ]
+    }
+}
+#endif
 
 // MARK: - ASWebAuthenticationSession Window Anchor
 

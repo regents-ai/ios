@@ -8,90 +8,89 @@ struct ChatTabView: View {
     @State private var showingModelPicker = false
     @State private var showingInspector = false
 
+    private var modelTitle: String {
+        guard let route = model.activeThread?.route else { return "Inkling 2 Mini" }
+        if case .onDeviceInkling = route { return "Inkling 2 Mini" }
+        return route.displayTitle
+    }
+
     var body: some View {
         NavigationStack {
             Group {
                 if let thread = model.activeThread {
-                    ChatDetailView(
-                        model: model,
-                        thread: thread,
-                        openModelPicker: { showingModelPicker = true },
-                        openControlDeck: { model.showingControlDeckSheet = true },
-                        openInspector: { showingInspector = true }
-                    )
+                    ChatDetailView(model: model, thread: thread, openControlDeck: {
+                        model.showingControlDeckSheet = true
+                    })
                 } else {
-                    ContentUnavailableView(
-                        "Start a Private Chat",
-                        systemImage: "bubble.left.and.text.bubble.right",
-                        description: Text("Run Inkling 2 Mini locally on your iPhone, or switch to Venice Private/TEE and Boundless MPP.")
+                    RegentEmptyState(
+                        symbol: "bubble.left.and.text.bubble.right",
+                        title: "Start a private chat",
+                        detail: "Ask Inkling a question on this iPhone.",
+                        actionTitle: "New Chat",
+                        action: { _ = model.createNewThread() }
                     )
+                    .padding(RegentSpacing.md)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.regentBg)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarLeading) {
-                    Button {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Chat threads", systemImage: "sidebar.left") {
                         showingThreadsDrawer = true
-                    } label: {
-                        Image(systemName: "sidebar.left")
                     }
-                    .accessibilityLabel("Chat threads")
-
-                    Button {
-                        model.showingControlDeckSheet = true
-                    } label: {
-                        ZStack(alignment: .topTrailing) {
-                            Image(systemName: model.allowedConnections == .localOnly ? "lock.iphone" : "cpu")
-                            if model.engineSnapshot.phase == .ready || model.engineSnapshot.phase == .generating {
-                                Circle()
-                                    .fill(Color.regentSuccess)
-                                    .frame(width: 7, height: 7)
-                                    .offset(x: 3, y: -2)
-                            }
-                        }
-                    }
-                    .accessibilityLabel("Cloak Control Deck")
+                    .accessibilityHint("Search or reopen an encrypted conversation.")
                 }
 
                 ToolbarItem(placement: .principal) {
                     Button {
                         showingModelPicker = true
                     } label: {
-                        HStack(spacing: 5) {
-                            Text(model.activeThread?.route.displayTitle ?? "Inkling 2 Mini")
-                                .font(.regentSemiBold(14, relativeTo: .callout))
-                                .foregroundStyle(Color.regentText)
-                                .lineLimit(1)
+                        HStack(spacing: 6) {
+                            ViewThatFits(in: .horizontal) {
+                                Text(modelTitle).fixedSize(horizontal: true, vertical: false)
+                                Text(model.activeThread?.route.shortProviderName ?? "Model")
+                                Image(systemName: "cpu")
+                            }
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Color.regentTextMuted)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.regentSurface)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().strokeBorder(Color.regentBorder.opacity(0.7), lineWidth: 1))
+                        .font(.regentSemiBold(15, relativeTo: .callout))
+                        .foregroundStyle(Color.regentText)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.thinMaterial, in: Capsule())
+                        .overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: 0.5) }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RegentPressScaleButtonStyle())
+                    .disabled(model.activeThread == nil)
+                    .accessibilityLabel("Choose model, \(modelTitle)")
+                    .accessibilityHint("Shows local and cloud models with their privacy details.")
                 }
 
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        showingInspector = true
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("New Chat", systemImage: "square.and.pencil") { _ = model.createNewThread() }
+                        Divider()
+                        Button("Control Deck", systemImage: "cpu") { model.showingControlDeckSheet = true }
+                        Button("Sampling & Prompt", systemImage: "slider.horizontal.3") { showingInspector = true }
+                            .disabled(model.activeThread == nil)
+                        Button("Settings", systemImage: "gearshape") { model.showingSettingsSheet = true }
                     } label: {
-                        Image(systemName: "slider.horizontal.3")
+                        Image(systemName: "ellipsis")
                     }
-                    .accessibilityLabel("Model parameters and system prompt")
-
-                    Button {
-                        _ = model.createNewThread()
-                    } label: {
-                        Image(systemName: "square.and.pencil")
-                    }
-                    .accessibilityLabel("New chat")
+                    .accessibilityLabel("Chat actions")
+                    .accessibilityHint("Start a chat or open model controls and settings.")
                 }
             }
+            #if DEBUG
+            .onAppear {
+                if model.previewMode == .modelPicker { showingModelPicker = true }
+                if model.previewMode == .inspector { showingInspector = true }
+            }
+            #endif
             .sheet(isPresented: $showingThreadsDrawer) {
                 ThreadListSheet(model: model)
             }
@@ -171,7 +170,7 @@ private struct ThreadListSheet: View {
                                 Text(thread.title)
                                     .font(.regentMedium(15))
                                     .foregroundStyle(Color.regentText)
-                                    .lineLimit(1)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 HStack(spacing: 8) {
                                     Text(thread.route.shortProviderName)
                                         .font(.regentMono(11, relativeTo: .caption2))
@@ -241,13 +240,7 @@ private struct ThreadListSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
                 }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
-                        dismiss()
-                        model.showingSettingsSheet = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
+                ToolbarItem(placement: .primaryAction) {
                     Button {
                         _ = model.createNewThread()
                         dismiss()
@@ -257,5 +250,6 @@ private struct ThreadListSheet: View {
                 }
             }
         }
+        .regentSheet(detents: [.medium, .large])
     }
 }

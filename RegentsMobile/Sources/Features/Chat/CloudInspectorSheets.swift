@@ -48,7 +48,7 @@ struct CloudRequestReviewSheet: View {
                                         .foregroundStyle(Color.regentTextMuted)
                                     Text(item.original)
                                         .font(.regentBody(13))
-                                        .lineLimit(1)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                         }
@@ -100,6 +100,7 @@ struct CloudRequestReviewSheet: View {
                 }
             }
         }
+        .regentSheet()
     }
 }
 
@@ -144,7 +145,7 @@ struct SentCloudReceiptSheet: View {
                                         .foregroundStyle(Color.regentTextMuted)
                                     Text(item.original)
                                         .font(.regentBody(13))
-                                        .lineLimit(1)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                         }
@@ -177,5 +178,6 @@ struct SentCloudReceiptSheet: View {
                 }
             }
         }
+        .regentSheet()
     }
 }

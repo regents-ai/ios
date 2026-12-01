@@ -3,15 +3,35 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
+#if DEBUG
+enum UIPreviewMode: String {
+    case chatEmpty = "chat-empty"
+    case chatPopulated = "chat-populated"
+    case wallet, agents, requests, inspector, settings, signin
+    case controlDeck = "control-deck"
+    case modelPicker = "model-picker"
+
+    static let current: Self? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let flag = arguments.firstIndex(of: "-ui-preview"),
+              arguments.indices.contains(flag + 1) else { return nil }
+        return Self(rawValue: arguments[flag + 1])
+    }()
+}
+#endif
+
 @main
 struct RegentsMobileApp: App {
     @UIApplicationDelegateAdaptor(RegentsAppDelegate.self) private var appDelegate
     @State private var model = AppModel()
-    @AppStorage("regents.appearance") private var appearanceRaw = RegentAppearance.dark.rawValue
+    @AppStorage("regents.appearance") private var appearanceRaw = RegentAppearance.system.rawValue
     @Environment(\.scenePhase) private var scenePhase
 
     private var appearance: RegentAppearance {
-        RegentAppearance(rawValue: appearanceRaw) ?? .dark
+        #if DEBUG
+        if model.previewMode != nil { return model.previewAppearance }
+        #endif
+        return RegentAppearance(rawValue: appearanceRaw) ?? .system
     }
 
     var body: some Scene {
@@ -20,16 +40,19 @@ struct RegentsMobileApp: App {
                 .preferredColorScheme(appearance.colorScheme)
                 .tint(Color.regentAccent)
                 .task {
+                    guard model.allowsLiveActions else { return }
                     appDelegate.attach(model: model)
                     await model.bootstrap()
                 }
                 .onOpenURL { url in
+                    guard model.allowsLiveActions else { return }
                     model.handleDeepLink(url)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                     Task { await model.handleMemoryWarning() }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
+                    guard model.allowsLiveActions else { return }
                     switch newPhase {
                     case .background:
                         Task { await model.handleBackgroundTransition() }
@@ -50,6 +73,7 @@ struct RegentsMobileApp: App {
 
 struct RootTabView: View {
     @Bindable var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TabView(selection: $model.selectedTab) {
@@ -85,20 +109,23 @@ struct RootTabView: View {
             Text(model.errorMessage ?? "")
         }
         .overlay(alignment: .top) {
-            if let toast = model.statusMessage {
-                StatusBannerView(message: toast) {
-                    model.statusMessage = nil
-                }
-                .padding(.top, 8)
-                .padding(.horizontal, 16)
-                .transition(.move(edge: .top).combined(with: .opacity))
-                .task(id: toast) {
-                    try? await Task.sleep(for: .seconds(3.2))
-                    if model.statusMessage == toast {
+            ZStack {
+                if let toast = model.statusMessage {
+                    StatusBannerView(message: toast) {
                         model.statusMessage = nil
+                    }
+                    .padding(.top, 8)
+                    .padding(.horizontal, 16)
+                    .transition(RegentMotion.transition(reduceMotion: reduceMotion))
+                    .task(id: toast) {
+                        try? await Task.sleep(for: .seconds(3.2))
+                        if !Task.isCancelled, model.statusMessage == toast {
+                            model.statusMessage = nil
+                        }
                     }
                 }
             }
+            .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: model.statusMessage)
         }
     }
 }
@@ -114,24 +141,21 @@ private struct StatusBannerView: View {
             Text(message)
                 .font(.regentMedium(13, relativeTo: .footnote))
                 .foregroundStyle(Color.regentText)
-                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             Button(action: dismiss) {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.regentTextMuted)
+                    .frame(width: 44, height: 44)
             }
-            .frame(minWidth: 32, minHeight: 32)
+            .accessibilityLabel("Dismiss message")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color.regentSurfaceElevated)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.regentBorder, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+        .padding(.leading, RegentSpacing.md)
+        .padding(.trailing, 4)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: 0.5) }
+        .accessibilityElement(children: .contain)
     }
 }
 

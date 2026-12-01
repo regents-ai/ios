@@ -9,6 +9,7 @@ struct ModelPickerSheet: View {
     let currentRoute: InferenceRoute
 
     @Environment(\.dismiss) private var dismiss
+    @State private var pickedRoute = 0
     @State private var selectedEffort: ReasoningEffort
 
     init(model: AppModel, threadID: UUID, currentRoute: InferenceRoute) {
@@ -30,10 +31,10 @@ struct ModelPickerSheet: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Inkling 2 Mini (LookAtMyQuant)")
-                                    .font(.regentSemiBold(15))
+                                Text("Inkling 2 Mini")
+                                    .font(.regentSemiBold(21, relativeTo: .title2))
                                     .foregroundStyle(Color.regentText)
-                                Text("On-device MLX · 0 bytes sent · 3.9–5.6 GB active RAM")
+                                Text(model.engineSnapshot.phase == .ready ? "Ready · 0 bytes sent" : "On this iPhone · 0 bytes sent")
                                     .font(.regentMono(11, relativeTo: .caption2))
                                     .foregroundStyle(Color.regentSuccess)
                             }
@@ -44,20 +45,13 @@ struct ModelPickerSheet: View {
                             }
                         }
 
-                        Text(model.hardwareStatus.summaryText)
-                            .font(.regentBody(12))
-                            .foregroundStyle(Color.regentTextMuted)
-
-                        Picker("Reasoning Effort", selection: $selectedEffort) {
-                            ForEach(ReasoningEffort.allCases) { effort in
-                                Text(effort.label).tag(effort)
-                            }
-                        }
-                        .pickerStyle(.segmented)
+                        ReasoningEffortPicker(selection: $selectedEffort)
 
                         checkpointStatusRow
+                            .disabled(!model.allowsLiveActions)
 
                         Button("Use Inkling 2 Mini (\(selectedEffort.label))") {
+                            pickedRoute += 1
                             model.requestRouteChange(.onDeviceInkling(effort: selectedEffort), for: threadID)
                             dismiss()
                         }
@@ -66,7 +60,7 @@ struct ModelPickerSheet: View {
                     }
                     .padding(.vertical, 4)
                 } header: {
-                    Text("On-Device (Local)")
+                    Text("On-device")
                 }
 
                 // MARK: - Section 2: Venice Private & TEE
@@ -93,11 +87,13 @@ struct ModelPickerSheet: View {
                                 Button("Retry") {
                                     Task { await model.refreshPrivateCloudCatalogs() }
                                 }
+                                .disabled(!model.allowsLiveActions)
                             }
                         }
                     } else {
                         ForEach(model.veniceModels.prefix(20)) { item in
                             Button {
+                                pickedRoute += 1
                                 model.requestRouteChange(
                                     .venice(modelID: item.id, modelName: item.name, tier: item.tier),
                                     for: threadID
@@ -133,7 +129,7 @@ struct ModelPickerSheet: View {
                         }
                     }
                 } header: {
-                    Text("Venice AI · Direct HTTPS (Private & TEE)")
+                    Text("Venice · Private & TEE")
                 } footer: {
                     Text("Zero prompt retention + Privacy Shield. Authenticate with a Venice API key or your Base USDC wallet (x402) in Settings.")
                 }
@@ -151,6 +147,7 @@ struct ModelPickerSheet: View {
                     } else {
                         ForEach(model.boundlessModels.prefix(20)) { item in
                             Button {
+                                pickedRoute += 1
                                 model.requestRouteChange(
                                     .boundless(modelID: item.id, modelName: item.displayName),
                                     for: threadID
@@ -177,7 +174,7 @@ struct ModelPickerSheet: View {
                         }
                     }
                 } header: {
-                    Text("Boundless · Direct HTTPS (Tempo USDC.e MPP)")
+                    Text("Boundless MPP")
                 } footer: {
                     Text("Accountless per-request inference. Configure your Boundless / Cloak gateway in Settings.")
                 }
@@ -196,10 +193,15 @@ struct ModelPickerSheet: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .disabled(model.isLoadingCloudCatalogs || !model.allowedConnections.allowsRemoteAI)
+                    .disabled(!model.allowsLiveActions || model.isLoadingCloudCatalogs || !model.allowedConnections.allowsRemoteAI)
+                    .accessibilityLabel("Refresh cloud models")
                 }
             }
         }
+        .sensoryFeedback(.selection, trigger: pickedRoute)
+        .presentationDetents([.fraction(0.82), .large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(24)
     }
 
     @ViewBuilder
@@ -253,7 +255,7 @@ struct ModelPickerSheet: View {
                 Text("Verifying SHA-256 (\(completed)/\(total)): \(file)")
                     .font(.regentMono(11, relativeTo: .caption2))
                     .foregroundStyle(Color.regentTextMuted)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
         case .paused(let downloaded, _):

@@ -69,6 +69,128 @@ enum RegentAppearance: String, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Geometry & Motion
+
+enum RegentRadius {
+    static let outer: CGFloat = 20
+    static let card: CGFloat = 16
+    static let control: CGFloat = 12
+    static let chip: CGFloat = 10
+}
+
+enum RegentSpacing {
+    static let xs: CGFloat = 6
+    static let sm: CGFloat = 10
+    static let md: CGFloat = 16
+    static let lg: CGFloat = 24
+}
+
+enum RegentMotion {
+    static let standard = Animation.spring(duration: 0.35, bounce: 0)
+    static let momentum = Animation.spring(duration: 0.32, bounce: 0.18)
+    static let snappy = Animation.snappy(duration: 0.18)
+    static let reduceMotionCrossfade = Animation.easeOut(duration: 0.14)
+
+    static func animation(_ animation: Animation, reduceMotion: Bool) -> Animation {
+        reduceMotion ? reduceMotionCrossfade : animation
+    }
+
+    static func transition(reduceMotion: Bool) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .asymmetric(
+            insertion: .scale(scale: 0.94, anchor: .top).combined(with: .opacity),
+            removal: .opacity
+        )
+    }
+}
+
+private struct StaggeredEntrance: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+    let index: Int
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared || reduceMotion ? 0 : 6)
+            .onAppear {
+                // Four beats fit within 260 ms, including the final settle.
+                let delay = Double(min(max(index, 0), 3)) * 0.04
+                let settle = Animation.spring(duration: 0.14, bounce: 0).delay(delay)
+                let animation = RegentMotion.animation(settle, reduceMotion: reduceMotion)
+                withAnimation(animation) { appeared = true }
+            }
+    }
+}
+
+extension View {
+    func staggeredEntrance(_ index: Int) -> some View {
+        modifier(StaggeredEntrance(index: index))
+    }
+
+    func regentSheet(detents: Set<PresentationDetent> = [.large]) -> some View {
+        presentationDetents(detents)
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(24)
+    }
+}
+
+// The same three battlements and two courses of square tiles as the app icon.
+struct RegentEmblem: Shape {
+    func path(in rect: CGRect) -> Path {
+        let unit = min(rect.width / 5, rect.height / 3)
+        let origin = CGPoint(x: rect.midX - unit * 2.5, y: rect.midY - unit * 1.5)
+        var path = Path()
+        for row in 0..<3 {
+            for column in 0..<5 where row > 0 || column.isMultiple(of: 2) {
+                let tile = CGRect(x: origin.x + CGFloat(column) * unit, y: origin.y + CGFloat(row) * unit,
+                                  width: unit, height: unit)
+                path.addRect(tile.insetBy(dx: unit * 0.025, dy: unit * 0.025))
+            }
+        }
+        return path
+    }
+}
+
+struct RegentEmptyState: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    let actionTitle: String
+    let action: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.md) {
+            Image(systemName: symbol)
+                .font(.title2.weight(.medium))
+                .foregroundStyle(Color.regentAccent)
+                .frame(width: 48, height: 48)
+                .background(Color.regentAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: RegentRadius.control))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                Text(title)
+                    .font(.regentSemiBold(23, relativeTo: .title2))
+                    .foregroundStyle(Color.regentText)
+                    .accessibilityAddTraits(.isHeader)
+                Text(detail)
+                    .font(.regentBody(15))
+                    .foregroundStyle(Color.regentTextMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(actionTitle, action: action)
+                .buttonStyle(RegentPrimaryButtonStyle())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(RegentSpacing.lg)
+        .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.outer))
+        .overlay {
+            RoundedRectangle(cornerRadius: RegentRadius.outer)
+                .strokeBorder(Color.regentBorder, lineWidth: 0.5)
+        }
+        .staggeredEntrance(0)
+    }
+}
+
 // MARK: - Reusable Surfaces & Controls (44pt+ Targets, Reduce Motion Safe)
 
 struct RegentCardModifier: ViewModifier {
@@ -79,9 +201,9 @@ struct RegentCardModifier: ViewModifier {
         content
             .padding(padding)
             .background(elevated ? Color.regentSurfaceElevated : Color.regentSurface)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)
                     .strokeBorder(Color.regentBorder.opacity(0.65), lineWidth: 1)
             )
     }
@@ -104,10 +226,10 @@ struct RegentPrimaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 46)
             .padding(.horizontal, 16)
             .background(Color.regentAccent.opacity(isEnabled ? 1 : 0.45))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
+            .clipShape(RoundedRectangle(cornerRadius: RegentRadius.control, style: .continuous))
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.9 : 1)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: configuration.isPressed)
+            .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
@@ -122,20 +244,42 @@ struct RegentSecondaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 46)
             .padding(.horizontal, 16)
             .background(Color.regentSurfaceElevated)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: RegentRadius.control, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: RegentRadius.control, style: .continuous)
                     .strokeBorder(Color.regentBorder, lineWidth: 1)
             )
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1)
+            .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
+    }
+}
+
+struct RegentPressScaleButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1)
+            .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
 // MARK: - Honest Cloak-Style Privacy Boundary Pill
 
 struct PrivacyBoundaryPill: View {
-    let boundary: PrivacyBoundary
+    let route: InferenceRoute
+    private var boundary: PrivacyBoundary { route.privacyBoundary }
+    private var compactLabel: String {
+        switch route {
+        case .onDeviceInkling: "On-Device · 0 B"
+        case .venice(_, _, let tier): "Venice \(tier.label)"
+        case .boundless: "Boundless MPP"
+        }
+    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showExplanation = false
 
     var body: some View {
@@ -145,9 +289,10 @@ struct PrivacyBoundaryPill: View {
             HStack(spacing: 6) {
                 Image(systemName: boundary.leavesDevice ? "network.badge.shield.half.filled" : "lock.shield.fill")
                     .font(.caption.weight(.semibold))
-                Text(boundary.badge)
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                Text(compactLabel)
                     .font(.regentMono(11, relativeTo: .caption2))
-                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(boundary.leavesDevice ? Color.regentAccent : Color.regentSuccess)
             .padding(.horizontal, 10)
@@ -157,9 +302,10 @@ struct PrivacyBoundaryPill: View {
                     .opacity(0.12)
             )
             .clipShape(Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .frame(minHeight: 32)
+        .buttonStyle(RegentPressScaleButtonStyle())
         .accessibilityLabel("Privacy boundary: \(boundary.badge)")
         .accessibilityHint("Shows what data stays on your iPhone and what crosses the network.")
         .popover(isPresented: $showExplanation) {
@@ -170,11 +316,6 @@ struct PrivacyBoundaryPill: View {
                 Text(boundary.detail)
                     .font(.regentBody(14))
                     .foregroundStyle(Color.regentText)
-                if boundary.leavesDevice {
-                    Text("Tip: Regents Mobile uses ephemeral direct HTTPS (no cookies or cache). Enable Apple iCloud Private Relay, WireGuard, or Orbot VPN in iOS Settings to mask your IP address.")
-                        .font(.regentBody(13))
-                        .foregroundStyle(Color.regentTextMuted)
-                }
             }
             .padding(16)
             .frame(maxWidth: 320, alignment: .leading)
@@ -207,7 +348,7 @@ struct QRCodeView: View {
                 .scaledToFit()
                 .padding(12)
                 .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: RegentRadius.control, style: .continuous))
         } else {
             ContentUnavailableView("QR Unavailable", systemImage: "qrcode")
         }

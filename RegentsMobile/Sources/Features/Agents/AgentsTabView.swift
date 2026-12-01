@@ -14,9 +14,11 @@ struct AgentsTabView: View {
         NavigationStack {
             Group {
                 if !model.isSignedIn {
-                    signedOutState
+                    ScrollView { signedOutState.padding(RegentSpacing.md) }
+                        .background(Color.regentBg)
                 } else if model.agents.isEmpty && !model.isRefreshingAgents {
-                    emptyAgentsState
+                    ScrollView { emptyAgentsState.padding(RegentSpacing.md) }
+                        .background(Color.regentBg)
                 } else {
                     List {
                         if !model.agentBalancesAvailable {
@@ -36,18 +38,24 @@ struct AgentsTabView: View {
                                         renameDraft = agent.name
                                         agentToRename = agent
                                     },
+                                    allowsChanges: model.allowsLiveActions,
                                     onRemove: {
                                         Task { try? await model.removeAgent(id: agent.id) }
                                     }
                                 )
+                                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
                             }
                         } header: {
-                            Text("My Regents Agents")
+                            Text("Base wallets")
                         }
                     }
+                    .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .background(Color.regentBg)
                     .refreshable {
+                        guard model.allowsLiveActions else { return }
                         await model.refreshAgents()
                     }
                 }
@@ -101,39 +109,19 @@ struct AgentsTabView: View {
     }
 
     private var signedOutState: some View {
-        VStack(spacing: 16) {
-            ContentUnavailableView(
-                "Sign In to Manage Agents",
-                systemImage: "cpu",
-                description: Text("Pair autonomous Regents agents via SIWA to monitor their Base USDC balances and receive payment requests.")
-            )
-            Button("Sign In") {
-                model.showingSignInSheet = true
-            }
-            .buttonStyle(RegentPrimaryButtonStyle())
-            .padding(.horizontal, 24)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.regentBg)
+        RegentEmptyState(
+            symbol: "cpu", title: "Your agents",
+            detail: "Sign in to pair a Regent agent, track its Base balance, and receive its payment requests.",
+            actionTitle: "Sign In"
+        ) { model.showingSignInSheet = true }
     }
 
     private var emptyAgentsState: some View {
-        VStack(spacing: 16) {
-            ContentUnavailableView(
-                "No Agents Yet",
-                systemImage: "sparkles",
-                description: Text("Pair a Muse, Grok Bot, or Hermes agent with a 10-minute SIWA code, or watch any Base address.")
-            )
-            VStack(spacing: 10) {
-                Button("Pair an Agent") { showingPairSheet = true }
-                    .buttonStyle(RegentPrimaryButtonStyle())
-                Button("Add by Base Address") { showingAddAddressSheet = true }
-                    .buttonStyle(RegentSecondaryButtonStyle())
-            }
-            .padding(.horizontal, 24)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.regentBg)
+        RegentEmptyState(
+            symbol: "qrcode.viewfinder", title: "Pair your first agent",
+            detail: "Connect an agent with a one-time SIWA code. You can also watch a Base address from the Add menu.",
+            actionTitle: "Pair an Agent"
+        ) { showingPairSheet = true }
     }
 }
 
@@ -141,63 +129,83 @@ private struct AgentRowView: View {
     let agent: MobileAgent
     let onSendUSDC: () -> Void
     let onRename: () -> Void
+    let allowsChanges: Bool
     let onRemove: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var copies = 0
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: agent.kind.systemSymbol)
-                .font(.title3)
-                .foregroundStyle(Color.regentAccent)
-                .frame(width: 36, height: 36)
-                .background(Color.regentAccent.opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(agent.name)
-                        .font(.regentSemiBold(15))
-                        .foregroundStyle(Color.regentText)
-                    Text(agent.trust.label)
-                        .font(.regentMono(10, relativeTo: .caption2))
-                        .foregroundStyle(agent.trust == .paired ? Color.regentSuccess : Color.regentTextMuted)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            (agent.trust == .paired ? Color.regentSuccess : Color.regentTextMuted)
-                                .opacity(0.14)
-                        )
-                        .clipShape(Capsule())
-                }
-                Text(EVMAddress(agent.walletAddress)?.shortDisplay ?? agent.walletAddress)
-                    .font(.regentMono(12, relativeTo: .caption))
-                    .foregroundStyle(Color.regentTextMuted)
-            }
-
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(agent.usdcBalance.map { "$\($0)" } ?? "—")
-                    .font(.regentSemiBold(15))
+        VStack(alignment: .leading, spacing: RegentSpacing.md) {
+            HStack(spacing: RegentSpacing.sm) {
+                Image(systemName: agent.kind.systemSymbol)
+                    .font(.headline)
+                    .foregroundStyle(Color.regentAccent)
+                    .frame(width: 38, height: 38)
+                    .background(Color.regentAccent.opacity(0.12),
+                                in: RoundedRectangle(cornerRadius: RegentRadius.control))
+                    .accessibilityHidden(true)
+                Text(agent.name)
+                    .font(.regentSemiBold(17))
                     .foregroundStyle(Color.regentText)
-                Text("USDC")
-                    .font(.regentMono(10, relativeTo: .caption2))
-                    .foregroundStyle(Color.regentTextMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Menu { actions } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.headline)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("Actions for \(agent.name)")
+            }
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout(alignment: .bottom, spacing: 10))
+            layout {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(agent.trust.label)
+                        .font(.regentMedium(11, relativeTo: .caption))
+                        .foregroundStyle(statusColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(statusColor.opacity(0.1), in: Capsule())
+                    Text(EVMAddress(agent.walletAddress)?.shortDisplay ?? agent.walletAddress)
+                        .font(.regentMono(12, relativeTo: .caption))
+                        .foregroundStyle(Color.regentTextMuted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+                    Text(agent.usdcBalance.map { "$\($0)" } ?? "—")
+                        .font(.regentSemiBold(20, relativeTo: .title3))
+                        .foregroundStyle(Color.regentText)
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                        .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: agent.usdcBalance)
+                    Text("USDC")
+                        .font(.regentMono(11, relativeTo: .caption))
+                        .foregroundStyle(Color.regentTextMuted)
+                }
             }
         }
-        .padding(.vertical, 4)
+        .regentCard()
         .contentShape(Rectangle())
-        .contextMenu {
-            Button("Send Base USDC", systemImage: "arrow.up.right", action: onSendUSDC)
-            Button("Copy Base Address", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = agent.walletAddress
-            }
-            Button("Rename", systemImage: "pencil", action: onRename)
-            Button("Remove Agent", systemImage: "trash", role: .destructive, action: onRemove)
-        }
+        .contextMenu { actions }
         .swipeActions(edge: .trailing) {
-            Button("Remove", role: .destructive, action: onRemove)
+            if allowsChanges { Button("Remove", role: .destructive, action: onRemove) }
             Button("Send", action: onSendUSDC).tint(Color.regentAccent)
         }
+        .sensoryFeedback(.success, trigger: copies)
+    }
+
+    private var statusColor: Color { agent.trust == .paired ? .regentSuccess : .regentTextMuted }
+
+    @ViewBuilder private var actions: some View {
+        Button("Send Base USDC", systemImage: "arrow.up.right", action: onSendUSDC)
+        Button("Copy Base Address", systemImage: "doc.on.doc") {
+            UIPasteboard.general.string = agent.walletAddress
+            copies += 1
+        }
+        Button("Rename", systemImage: "pencil", action: onRename).disabled(!allowsChanges)
+        Button("Remove Agent", systemImage: "trash", role: .destructive, action: onRemove)
+            .disabled(!allowsChanges)
     }
 }
 
@@ -210,21 +218,60 @@ private struct PairAgentSheet: View {
     @State private var name = ""
     @State private var kind: AgentKind = .muse
     @State private var issued: PairingCodeIssued?
+    @State private var expired = false
     @State private var status: PairingCodeStatus?
     @State private var isWorking = false
     @State private var localError: String?
-    @State private var copied = false
+    @State private var copies = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var step: Int {
+        if status?.status == .awaitingConfirmation { return 3 }
+        return issued == nil ? 1 : 2
+    }
+
+    private func expiry(_ issued: PairingCodeIssued) -> Date? {
+        let timestamp = status?.expiresAt ?? issued.expiresAt
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp))
+            ?? (try? Date.ISO8601FormatStyle().parse(timestamp))
+    }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                        Text("Step \(step) of 3 · \(["Identity", "Agent signature", "Confirm pairing"][step - 1])")
+                            .font(.regentSemiBold(14))
+                        HStack(spacing: 5) {
+                            ForEach(1...3, id: \.self) { index in
+                                Capsule().fill(index <= step ? Color.regentAccent : Color.regentBorder)
+                                    .frame(height: 4)
+                            }
+                        }
+                        .accessibilityHidden(true)
+                    }
+                    .padding(.vertical, 5)
+                }
                 if let issued {
-                    Section("1. Run on Your Agent") {
+                    Section("Run on your agent") {
                         Text(issued.code)
                             .font(.regentMono(24, relativeTo: .title2))
                             .foregroundStyle(Color.regentAccent)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, 6)
+
+                        if let deadline = expiry(issued), status?.status != .gone {
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                let seconds = max(0, Int(ceil(deadline.timeIntervalSince(context.date))))
+                                LabeledContent("Code expires") {
+                                    Text(seconds > 0 ? String(format: "%d:%02d", seconds / 60, seconds % 60) : "Expired")
+                                        .font(.regentMono(13))
+                                        .monospacedDigit()
+                                        .contentTransition(reduceMotion ? .identity : .numericText(countsDown: true))
+                                }
+                            }
+                        }
 
                         let command = "regents pair --code \(issued.code)"
                         Text(command)
@@ -234,17 +281,18 @@ private struct PairAgentSheet: View {
 
                         Button {
                             UIPasteboard.general.string = command
-                            copied = true
+                            copies += 1
                         } label: {
-                            Label(copied ? "Copied Command" : "Copy Pair Command", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            Label(copies > 0 ? "Copied Command" : "Copy Pair Command", systemImage: copies > 0 ? "checkmark" : "doc.on.doc")
                         }
+                        .disabled(expired || status?.status == .gone)
                     }
 
-                    Section("2. Verification Status") {
-                        switch status?.status {
+                    Section("Verification") {
+                        switch expired ? .gone : status?.status {
                         case .awaitingConfirmation:
                             VStack(alignment: .leading, spacing: 8) {
-                                Label("Agent signed in with SIWA!", systemImage: "checkmark.seal.fill")
+                                Label("Agent signature verified", systemImage: "checkmark.seal.fill")
                                     .font(.regentSemiBold(14))
                                     .foregroundStyle(Color.regentSuccess)
                                 if let wallet = status?.walletAddress {
@@ -265,7 +313,7 @@ private struct PairAgentSheet: View {
                         default:
                             HStack(spacing: 10) {
                                 ProgressView().controlSize(.small)
-                                Text("Waiting for agent signature (10-minute window)…")
+                                Text("Waiting for the agent to sign…")
                                     .font(.regentBody(13))
                                     .foregroundStyle(Color.regentTextMuted)
                             }
@@ -292,7 +340,7 @@ private struct PairAgentSheet: View {
                                     .frame(maxWidth: .infinity)
                             }
                         }
-                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isWorking)
+                        .disabled(!model.allowsLiveActions || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isWorking)
                     }
                 }
 
@@ -318,10 +366,17 @@ private struct PairAgentSheet: View {
                     }
                 }
             }
+            .task(id: issued.flatMap(expiry)) {
+                guard let issued, let deadline = expiry(issued) else { return }
+                expired = false
+                do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
+                expired = true
+            }
             .task(id: issued?.code) {
-                guard let code = issued?.code else { return }
+                guard let issued else { return }
                 while !Task.isCancelled {
-                    if let next = try? await model.pollAgentPairing(code: code) {
+                    if let deadline = expiry(issued), deadline <= .now { break }
+                    if let next = try? await model.pollAgentPairing(code: issued.code) {
                         status = next
                         if next.status == .awaitingConfirmation || next.status == .gone {
                             break
@@ -331,6 +386,8 @@ private struct PairAgentSheet: View {
                 }
             }
         }
+        .sensoryFeedback(.success, trigger: copies)
+        .regentSheet()
     }
 
     private func issueCode() async {
@@ -348,6 +405,10 @@ private struct PairAgentSheet: View {
     }
 
     private func confirm(code: String) async {
+        if let issued, let deadline = expiry(issued), deadline <= .now {
+            expired = true
+            return
+        }
         localError = nil
         isWorking = true
         defer { isWorking = false }
@@ -408,7 +469,7 @@ private struct AddAgentAddressSheet: View {
                         }
                     }
                     .disabled(
-                        isSubmitting
+                        !model.allowsLiveActions || isSubmitting
                             || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             || EVMAddress(addressText) == nil
                     )
@@ -424,6 +485,7 @@ private struct AddAgentAddressSheet: View {
                 }
             }
         }
+        .regentSheet(detents: [.medium, .large])
     }
 
     private func addAgent() async {

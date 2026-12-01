@@ -18,126 +18,70 @@ struct SignInView: View {
     @State private var isSubmitting = false
     @State private var localError: String?
 
+    @Namespace private var selector
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focusedField: Field?
+
+    private enum Field { case identifier, code }
+
+    private var showsForm: Bool {
+        #if DEBUG
+        if model.previewMode != nil { return true }
+        #endif
+        return model.walletConfig != nil
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Sign in to Regents")
-                            .font(.regentDisplay(26, relativeTo: .title))
-                            .foregroundStyle(Color.regentText)
-
-                        Text("Connect your Privy account to open your Coinbase CDP Base Smart Account, pair agents, and sign Base USDC requests.")
-                            .font(.regentBody(14, relativeTo: .subheadline))
+                VStack(alignment: .leading, spacing: RegentSpacing.lg) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.md) {
+                        RegentEmblem().frame(width: 50, height: 50)
+                            .accessibilityHidden(true)
+                        Text(codeSent ? "Check your \(method == .email ? "email" : "messages")" : "Sign in to Regents")
+                            .font(.regentDisplay(30, relativeTo: .largeTitle))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(codeSent
+                             ? "Enter the six-digit code sent to \(identifier)."
+                             : "Access your Base wallet, pair agents, and review their payment requests.")
+                            .font(.regentBody(16))
                             .foregroundStyle(Color.regentTextMuted)
                     }
+                    .staggeredEntrance(0)
 
-                    if model.walletConfig == nil {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Build Configuration Missing", systemImage: "wrench.and.screwdriver")
-                                .font(.regentSemiBold(14))
-                                .foregroundStyle(Color.regentWarning)
-                            Text("Set REGENTS_PRIVY_APP_ID, REGENTS_PRIVY_CLIENT_ID, and REGENTS_CDP_PROJECT_ID in RegentsMobile/Config/RegentsMobile.local.xcconfig to enable wallet sign-in. On-device Inkling, Venice, and Boundless chat remain available without signing in.")
-                                .font(.regentBody(13))
-                                .foregroundStyle(Color.regentTextMuted)
-                        }
-                        .regentCard()
-                    } else {
-                        Picker("Sign-in method", selection: $method) {
-                            ForEach(AuthMethod.allCases) { item in
-                                Text(item.rawValue).tag(item)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .disabled(codeSent || isSubmitting)
-
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(method == .email ? "Email address" : "Phone number (E.164, e.g. +15551234567)")
-                                .font(.regentMedium(13, relativeTo: .caption))
-                                .foregroundStyle(Color.regentTextMuted)
-
-                            TextField(
-                                method == .email ? "you@example.com" : "+15551234567",
-                                text: $identifier
-                            )
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(method == .email ? .emailAddress : .phonePad)
-                            .textContentType(method == .email ? .emailAddress : .telephoneNumber)
-                            .font(.regentBody(16))
-                            .padding(12)
-                            .background(Color.regentSurfaceElevated)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(Color.regentBorder, lineWidth: 1)
-                            )
-                            .disabled(codeSent || isSubmitting)
-
-                            if codeSent {
-                                Text("6-digit verification code")
-                                    .font(.regentMedium(13, relativeTo: .caption))
-                                    .foregroundStyle(Color.regentTextMuted)
-
-                                TextField("123456", text: $code)
-                                    .keyboardType(.numberPad)
-                                    .textContentType(.oneTimeCode)
-                                    .font(.regentMono(20, relativeTo: .title3))
-                                    .padding(12)
-                                    .background(Color.regentSurfaceElevated)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .strokeBorder(Color.regentBorder, lineWidth: 1)
-                                    )
-                            }
-                        }
-                        .regentCard()
-
-                        if let localError {
-                            Text(localError)
-                                .font(.regentBody(13))
-                                .foregroundStyle(Color.regentError)
-                        }
-
-                        if !codeSent {
-                            Button {
-                                Task { await sendCode() }
-                            } label: {
-                                if isSubmitting {
-                                    ProgressView().tint(Color.regentOnAccent)
-                                } else {
-                                    Text("Send Code")
-                                }
-                            }
-                            .buttonStyle(RegentPrimaryButtonStyle())
-                            .disabled(identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting)
+                    if showsForm {
+                        if codeSent {
+                            verificationEntry
+                                .transition(RegentMotion.transition(reduceMotion: reduceMotion))
                         } else {
-                            Button {
-                                Task { await verifyCode() }
-                            } label: {
-                                if isSubmitting {
-                                    ProgressView().tint(Color.regentOnAccent)
-                                } else {
-                                    Text("Verify & Open Base Wallet")
-                                }
-                            }
-                            .buttonStyle(RegentPrimaryButtonStyle())
-                            .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).count < 4 || isSubmitting)
-
-                            Button("Use a different \(method.rawValue.lowercased())") {
-                                codeSent = false
-                                code = ""
-                                localError = nil
-                            }
-                            .buttonStyle(RegentSecondaryButtonStyle())
-                            .disabled(isSubmitting)
+                            accountEntry
+                                .transition(RegentMotion.transition(reduceMotion: reduceMotion))
                         }
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Wallet sign-in unavailable", systemImage: "wrench.and.screwdriver")
+                                .font(.regentSemiBold(15))
+                                .foregroundStyle(Color.regentWarning)
+                            Text("This build needs Privy and Coinbase project settings to open a wallet. You can still use chat.")
+                                .font(.regentBody(14))
+                                .foregroundStyle(Color.regentTextMuted)
+                        }
+                        .regentCard()
+                    }
+
+                    if let localError {
+                        Text(localError)
+                            .font(.regentBody(14))
+                            .foregroundStyle(Color.regentError)
+                            .accessibilityLabel("Sign-in error, \(localError)")
                     }
                 }
-                .padding(20)
+                .padding(RegentSpacing.lg)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(Color.regentBg)
+            .foregroundStyle(Color.regentText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -145,9 +89,115 @@ struct SignInView: View {
                 }
             }
         }
+        .sensoryFeedback(.selection, trigger: method)
+        .regentSheet()
+    }
+
+    private var accountEntry: some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.md) {
+            HStack(spacing: 0) {
+                ForEach(AuthMethod.allCases) { item in
+                    Button {
+                        withAnimation(RegentMotion.animation(RegentMotion.momentum, reduceMotion: reduceMotion)) {
+                            guard method != item else { return }
+                            method = item
+                            identifier = ""
+                            localError = nil
+                        }
+                    } label: {
+                        Text(item.rawValue)
+                            .font(.regentMedium(15, relativeTo: .callout))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background {
+                                if item == method {
+                                    if reduceMotion {
+                                        Capsule().fill(Color.regentSurfaceElevated)
+                                    } else {
+                                        Capsule().fill(Color.regentSurfaceElevated)
+                                            .matchedGeometryEffect(id: "method", in: selector)
+                                    }
+                                }
+                            }
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(method == item ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .background(Color.regentSurface, in: Capsule())
+            .overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: 1) }
+            .disabled(isSubmitting)
+
+            VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                Text(method == .email ? "Email address" : "Phone number with country code")
+                    .font(.regentMedium(14, relativeTo: .subheadline))
+                TextField(method == .email ? "you@example.com" : "+15551234567", text: $identifier)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(method == .email ? .emailAddress : .phonePad)
+                    .textContentType(method == .email ? .emailAddress : .telephoneNumber)
+                    .font(.regentBody(16))
+                    .accessibilityLabel(method == .email ? "Email address" : "Phone number with country code")
+                    .focused($focusedField, equals: .identifier)
+                    .disabled(isSubmitting)
+            }
+            .regentCard()
+            Button {
+                Task { await sendCode() }
+            } label: {
+                if isSubmitting { ProgressView().tint(Color.regentOnAccent) } else { Text("Send Code") }
+            }
+            .buttonStyle(RegentPrimaryButtonStyle())
+            .accessibilityHint("Sends a six-digit sign-in code.")
+            .disabled(isSubmitting || identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private var verificationEntry: some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.md) {
+            VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                Text("Verification code").font(.regentMedium(14, relativeTo: .subheadline))
+                TextField("000000", text: $code)
+                    .keyboardType(.numberPad)
+                    .textContentType(.oneTimeCode)
+                    .font(.regentMono(24, relativeTo: .title2))
+                    .tracking(4)
+                    .focused($focusedField, equals: .code)
+                    .accessibilityLabel("Six-digit verification code")
+                    .onChange(of: code) { _, newValue in
+                        code = String(newValue.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                    }
+            }
+            .regentCard()
+            Button {
+                Task { await verifyCode() }
+            } label: {
+                if isSubmitting { ProgressView().tint(Color.regentOnAccent) } else { Text("Verify & Open Wallet") }
+            }
+            .buttonStyle(RegentPrimaryButtonStyle())
+            .disabled(isSubmitting || code.count != 6)
+
+            Button("Use a different \(method == .email ? "email address" : "number")") {
+                withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
+                    codeSent = false
+                    code = ""
+                    localError = nil
+                }
+                focusedField = .identifier
+            }
+            .buttonStyle(RegentSecondaryButtonStyle())
+            .disabled(isSubmitting)
+        }
     }
 
     private func sendCode() async {
+        #if DEBUG
+        if model.previewMode != nil {
+            localError = "Sign-in is unavailable in this preview."
+            return
+        }
+        #endif
         localError = nil
         isSubmitting = true
         defer { isSubmitting = false }
@@ -158,13 +208,22 @@ struct SignInView: View {
             case .sms:
                 try await model.sendSMSOTP(to: identifier)
             }
-            codeSent = true
+            withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
+                codeSent = true
+            }
+            focusedField = .code
         } catch {
             localError = error.localizedDescription
         }
     }
 
     private func verifyCode() async {
+        #if DEBUG
+        if model.previewMode != nil {
+            localError = "Sign-in is unavailable in this preview."
+            return
+        }
+        #endif
         localError = nil
         isSubmitting = true
         defer { isSubmitting = false }

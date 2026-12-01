@@ -9,6 +9,9 @@ import UniformTypeIdentifiers
 struct CloakControlDeckSheet: View {
     @Bindable var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var commandCount = 0
     @State private var showingFolderImporter = false
     @State private var isWarmingUp = false
     @State private var isVerifying = false
@@ -22,12 +25,16 @@ struct CloakControlDeckSheet: View {
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 10) {
-                            Circle()
-                                .fill(phaseColor)
-                                .frame(width: 10, height: 10)
+                            Image(systemName: snap.phase == .ready || snap.phase == .generating ? "cpu.fill" : "cpu")
+                                .font(.title3)
+                                .foregroundStyle(phaseColor)
+                                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                                .symbolEffect(.pulse, options: .nonRepeating, isActive: !reduceMotion && snap.phase == .loading)
+                                .frame(width: 40, height: 40)
+                                .background(phaseColor.opacity(0.10), in: RoundedRectangle(cornerRadius: RegentRadius.control))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Inkling 2 Mini (Local MLX)")
-                                    .font(.regentSemiBold(15))
+                                Text("Inkling 2 Mini")
+                                    .font(.regentSemiBold(19, relativeTo: .title3))
                                     .foregroundStyle(Color.regentText)
                                 Text(snap.phase.label)
                                     .font(.regentMono(11, relativeTo: .caption2))
@@ -37,50 +44,21 @@ struct CloakControlDeckSheet: View {
                             thermalBadge
                         }
 
-                        // Live RAM gauge
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("App Memory")
-                                    .font(.regentMono(11, relativeTo: .caption2))
-                                    .foregroundStyle(Color.regentTextMuted)
-                                Spacer()
-                                Text(String(
-                                    format: "%.2f GB active · %.2f GB peak / %.1f GB RAM",
-                                    snap.footprintCurrentGB,
-                                    snap.footprintPeakGB,
-                                    snap.physicalMemoryGB
-                                ))
-                                .font(.regentMono(11, relativeTo: .caption2))
-                                .foregroundStyle(Color.regentText)
-                            }
-                            ProgressView(value: min(1.0, snap.footprintCurrentGB / max(snap.physicalMemoryGB, 1.0)))
-                                .tint(ramBarColor)
-                        }
+                        memoryGauge
 
-                        // Live KV cache & speed strip
-                        HStack(spacing: 12) {
-                            telemetryChip(
-                                title: "KV Cache",
-                                value: "\(snap.kvCacheTokens) tok"
-                            )
-                            if let tps = snap.lastTokensPerSecond, tps > 0 {
-                                telemetryChip(
-                                    title: "Decode",
-                                    value: String(format: "%.1f tok/s", tps)
-                                )
-                            }
-                            if let hit = snap.coldExpertHitRate {
-                                telemetryChip(
-                                    title: "Expert Hit",
-                                    value: String(format: "%.0f%%", hit * 100)
-                                )
-                            }
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { telemetryReadings.fixedSize(horizontal: true, vertical: false) }
+                            VStack(alignment: .leading, spacing: 6) { telemetryReadings }
                         }
 
                         // Warm Up / Eject / Clear KV buttons
-                        HStack(spacing: 8) {
+                        let controls = typeSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(spacing: 8))
+                            : AnyLayout(HStackLayout(spacing: 8))
+                        controls {
                             if snap.phase == .ready || snap.phase == .generating {
                                 Button {
+                                    commandCount += 1
                                     Task { await model.ejectLocalModel() }
                                 } label: {
                                     Label("Eject RAM", systemImage: "eject.fill")
@@ -88,6 +66,7 @@ struct CloakControlDeckSheet: View {
                                 .buttonStyle(RegentSecondaryButtonStyle())
 
                                 Button {
+                                    commandCount += 1
                                     Task { await model.clearLocalKVCache() }
                                 } label: {
                                     Label("Clear KV", systemImage: "trash")
@@ -95,6 +74,7 @@ struct CloakControlDeckSheet: View {
                                 .buttonStyle(RegentSecondaryButtonStyle())
                             } else {
                                 Button {
+                                    commandCount += 1
                                     Task {
                                         isWarmingUp = true
                                         await model.warmUpLocalModel()
@@ -116,9 +96,37 @@ struct CloakControlDeckSheet: View {
                             }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 8)
                 } header: {
                     Text("Local Runtime")
+                }
+
+                // MARK: - 3. Cloak Allowed Connections Policy & Privacy Shield
+                Section {
+                    Picker("Allowed Connections", selection: $model.allowedConnections) {
+                        ForEach(AllowedConnectionsPolicy.allCases) { policy in
+                            Label(policy.shortTitle, systemImage: policy.symbol).tag(policy)
+                        }
+                    }
+                    .pickerStyle(.menu)
+
+                    Text(model.allowedConnections.summary)
+                        .font(.regentBody(12))
+                        .foregroundStyle(Color.regentTextMuted)
+
+                    Toggle("Privacy Shield", isOn: $model.privacyShieldPolicy.blockSecrets)
+                        .onChange(of: model.privacyShieldPolicy.blockSecrets) { _, newValue in
+                            model.privacyShieldPolicy.maskEntities = newValue
+                        }
+
+                    Text("Blocks secrets and replaces identifying details with reversible aliases.")
+                        .font(.regentBody(12, relativeTo: .footnote))
+                        .foregroundStyle(Color.regentTextMuted)
+
+                    Toggle("Review before sending to cloud", isOn: $model.reviewBeforeCloudSend)
+                        .disabled(!model.allowedConnections.allowsRemoteAI)
+                } header: {
+                    Text("Privacy & connections")
                 }
 
                 // MARK: - 2. Checkpoint Storage (Download / Import Local Folder / Verify)
@@ -150,34 +158,11 @@ struct CloakControlDeckSheet: View {
                         .disabled(isVerifying)
                     }
                 } header: {
-                    Text("Model Weights (9.45 GB · 72 Files)")
+                    Text("Model weights · 9.45 GB")
                 } footer: {
-                    Text("Already downloaded Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB on your Mac? AirDrop or copy the folder to Files on this iPhone and import it directly.")
+                    Text("Import an existing checkpoint folder from Files, or download the 72 model files here.")
                 }
-
-                // MARK: - 3. Cloak Allowed Connections Policy & Privacy Shield
-                Section {
-                    Picker("Allowed Connections", selection: $model.allowedConnections) {
-                        ForEach(AllowedConnectionsPolicy.allCases) { policy in
-                            Label(policy.shortTitle, systemImage: policy.symbol).tag(policy)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    Text(model.allowedConnections.summary)
-                        .font(.regentBody(12))
-                        .foregroundStyle(Color.regentTextMuted)
-
-                    Toggle("Privacy Shield (Secret Tripwire + Aliases)", isOn: $model.privacyShieldPolicy.blockSecrets)
-                        .onChange(of: model.privacyShieldPolicy.blockSecrets) { _, newValue in
-                            model.privacyShieldPolicy.maskEntities = newValue
-                        }
-
-                    Toggle("Review Cloud Requests Before Sending", isOn: $model.reviewBeforeCloudSend)
-                        .disabled(!model.allowedConnections.allowsRemoteAI)
-                } header: {
-                    Text("Cloak Security Profile")
-                }
+                .disabled(!model.allowsLiveActions)
 
                 // MARK: - 4. Active Guarantees for Current Thread
                 if let thread = model.activeThread {
@@ -209,13 +194,19 @@ struct CloakControlDeckSheet: View {
                     }
                 }
 
+                Section("Hardware") {
+                    Text(model.hardwareStatus.summaryText)
+                        .font(.regentBody(13))
+                        .foregroundStyle(Color.regentTextMuted)
+                }
+
                 // MARK: - 5. Quick Funds Snapshot
                 Section("Balances") {
                     LabeledContent(
                         "Base Wallet USDC",
                         value: model.primaryHoldings.map { "$\($0.usdcBalance)" } ?? (model.isSignedIn ? "$0.00" : "Not signed in")
                     )
-                    if let veniceUSD = model.veniceBalance?.usd {
+                    if let veniceUSD = model.veniceCreditUSD {
                         LabeledContent("Venice Cloud", value: veniceUSD.formatted(.currency(code: "USD")))
                     }
                 }
@@ -238,6 +229,69 @@ struct CloakControlDeckSheet: View {
                     Task { await model.importLocalCheckpointFolder(folder) }
                 }
             }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: commandCount)
+        .sensoryFeedback(.selection, trigger: model.privacyShieldPolicy.blockSecrets)
+        .regentSheet()
+    }
+
+    private var memoryGauge: some View {
+        let capacity = max(snap.physicalMemoryGB, 0.01)
+        let active = min(max(snap.footprintCurrentGB / capacity, 0), 1)
+        let peak = min(max(snap.footprintPeakGB / capacity, 0), 1)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("App memory")
+                    .font(.regentMedium(13, relativeTo: .footnote))
+                    .foregroundStyle(Color.regentTextMuted)
+                Spacer()
+                Text(String(format: "%.2f GB", snap.footprintCurrentGB))
+                    .font(.regentSemiBold(23, relativeTo: .title2))
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: snap.footprintCurrentGB)
+            }
+            GeometryReader { geometry in
+                let width = geometry.size.width
+                ZStack(alignment: .leading) {
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.regentBorder)
+                        Rectangle().fill(ramBarColor).frame(width: width * active)
+                    }
+                    .mask {
+                        HStack(spacing: 2) {
+                            ForEach(0..<24, id: \.self) { _ in
+                                RoundedRectangle(cornerRadius: 1.5)
+                            }
+                        }
+                    }
+                    Capsule().fill(Color.regentText)
+                        .frame(width: 2, height: 14)
+                        .offset(x: min(max(0, width * peak - 1), max(0, width - 2)))
+                }
+                .animation(reduceMotion ? nil : RegentMotion.standard, value: active)
+                .animation(reduceMotion ? nil : RegentMotion.standard, value: peak)
+            }
+            .frame(height: 8)
+            .padding(.vertical, 6)
+            .accessibilityHidden(true)
+            Text(String(format: "%.2f GB peak · %.1f GB device RAM", snap.footprintPeakGB, snap.physicalMemoryGB))
+                .font(.regentMono(11, relativeTo: .caption))
+                .monospacedDigit()
+                .foregroundStyle(Color.regentTextMuted)
+                .contentTransition(reduceMotion ? .identity : .numericText())
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var telemetryReadings: some View {
+        telemetryChip(title: "KV cache", value: "\(snap.kvCacheTokens.formatted()) tok")
+        if let speed = snap.lastTokensPerSecond, speed > 0 {
+            telemetryChip(title: "Decode", value: String(format: "%.1f tok/s", speed))
+        }
+        if let hit = snap.coldExpertHitRate {
+            telemetryChip(title: "Expert hit", value: String(format: "%.0f%%", hit * 100))
         }
     }
 
@@ -279,13 +333,15 @@ struct CloakControlDeckSheet: View {
                 .font(.regentMono(10, relativeTo: .caption2))
                 .foregroundStyle(Color.regentTextMuted)
             Text(value)
+                .monospacedDigit()
+                .contentTransition(reduceMotion ? .identity : .numericText())
                 .font(.regentMono(12, relativeTo: .caption))
                 .foregroundStyle(Color.regentText)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color.regentSurfaceElevated)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
     }
 
     @ViewBuilder
@@ -315,7 +371,7 @@ struct CloakControlDeckSheet: View {
                 ProgressView().controlSize(.small)
                 Text("Verifying \(done)/\(total): \(file)")
                     .font(.regentMono(11, relativeTo: .caption2))
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         case .paused(let bytes, _):
             HStack {

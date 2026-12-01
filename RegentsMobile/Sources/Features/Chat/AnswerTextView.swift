@@ -71,12 +71,12 @@ struct AnswerTextView: View {
         var out = AttributedString()
         for run in runs {
             var piece = AttributedString(run.text)
-            let size: CGFloat = run.role == .normal ? 15 : 11
+            let style: Font.TextStyle = run.role == .normal ? .callout : .caption2
             var font: Font =
                 if run.monospaced {
-                    .system(size: size * 0.92, design: .monospaced)
+                    .system(style, design: .monospaced)
                 } else {
-                    .system(size: size, weight: run.bold ? .semibold : .regular, design: .serif)
+                    .system(style, design: .serif).weight(run.bold ? .semibold : .regular)
                 }
             if run.italic && !run.monospaced {
                 font = font.italic()
@@ -236,55 +236,58 @@ private struct SegmentsStack: View {
 private struct CodeBlockCard: View {
     let code: String
     @State private var copied = false
+    @State private var copyCount = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Label("Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                    .font(.regentMono(11, relativeTo: .caption))
+                    .foregroundStyle(Color.regentTextMuted)
+                Spacer()
+                Button {
+                    UIPasteboard.general.string = code
+                    copied = true
+                    copyCount += 1
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .symbolEffect(.bounce, value: reduceMotion ? 0 : copyCount)
+                        Text(copied ? "Copied" : "Copy")
+                    }
+                    .font(.regentMedium(12, relativeTo: .caption))
+                    .foregroundStyle(copied ? Color.regentSuccess : Color.regentAccent)
+                    .frame(minHeight: 40)
+                }
+                .buttonStyle(RegentPressScaleButtonStyle())
+                .accessibilityLabel(copied ? "Code copied" : "Copy code block")
+            }
+            .padding(.horizontal, 12)
+            .background(Color.regentSurfaceElevated)
+
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(verbatim: code)
                     .font(.regentMono(13, relativeTo: .callout))
                     .foregroundStyle(Color.regentText)
-                    .lineSpacing(2.5)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 12)
-                    .padding(.trailing, 40)
+                    .lineSpacing(3)
+                    .padding(12)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
-                UIPasteboard.general.string = code
-                copied = true
-                Task {
-                    try? await Task.sleep(for: .milliseconds(1500))
-                    copied = false
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.caption2.weight(.semibold))
-                    if copied {
-                        Text("Copied")
-                            .font(.regentMono(10, relativeTo: .caption2))
-                    }
-                }
-                .foregroundStyle(copied ? Color.regentSuccess : Color.regentTextMuted)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color.regentSurfaceElevated)
-                .clipShape(Capsule())
-                .overlay(Capsule().strokeBorder(Color.regentBorder.opacity(0.7), lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .padding(8)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: copied)
-            .accessibilityLabel("Copy code block")
         }
         .background(Color.regentSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.regentBorder.opacity(0.75), lineWidth: 1)
-        )
+        .clipShape(RoundedRectangle(cornerRadius: RegentRadius.card))
+        .overlay {
+            RoundedRectangle(cornerRadius: RegentRadius.card)
+                .strokeBorder(Color.regentBorder, lineWidth: 0.75)
+        }
+        .sensoryFeedback(.success, trigger: copyCount)
+        .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: copied)
+        .task(id: copyCount) {
+            guard copyCount > 0 else { return }
+            do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+            copied = false
+        }
     }
 }
 
@@ -297,10 +300,10 @@ private struct DisplayMathCard: View {
         var out = AttributedString()
         for run in runs {
             var piece = AttributedString(run.text)
-            let size: CGFloat = run.role == .normal ? 17 : 12
+            let style: Font.TextStyle = run.role == .normal ? .body : .caption
             var font: Font = run.monospaced
-                ? .system(size: size * 0.92, design: .monospaced)
-                : .system(size: size, weight: run.bold ? .semibold : .regular, design: .serif)
+                ? .system(style, design: .monospaced)
+                : .system(style, design: .serif).weight(run.bold ? .semibold : .regular)
             if run.italic && !run.monospaced { font = font.italic() }
             piece.swiftUI.font = font
             if run.role == .sub { piece.swiftUI.baselineOffset = -3.5 }

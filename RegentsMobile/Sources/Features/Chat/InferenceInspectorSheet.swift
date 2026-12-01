@@ -8,6 +8,8 @@ struct InferenceInspectorSheet: View {
     let threadID: UUID
     @Environment(\.dismiss) private var dismiss
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var presetSelection = 0
     @State private var parameters: InferenceParameters
     @State private var systemPrompt: String
     @State private var stopSequencesText: String
@@ -34,16 +36,9 @@ struct InferenceInspectorSheet: View {
             Form {
                 // MARK: - Sampling Presets
                 Section("Quick Presets") {
-                    HStack(spacing: 8) {
-                        presetChip("Code / Exact", active: parameters == .deterministicCode) {
-                            parameters = .deterministicCode
-                        }
-                        presetChip("Balanced", active: parameters == .balanced) {
-                            parameters = .balanced
-                        }
-                        presetChip("Creative", active: parameters == .creative) {
-                            parameters = .creative
-                        }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { presetButtons.fixedSize(horizontal: true, vertical: false) }
+                        VStack(alignment: .leading, spacing: 8) { presetButtons }
                     }
                     .padding(.vertical, 2)
                 }
@@ -51,16 +46,11 @@ struct InferenceInspectorSheet: View {
                 // MARK: - Inkling Reasoning Effort
                 if isLocalInkling {
                     Section {
-                        Picker("Thinking Effort", selection: $effort) {
-                            ForEach(ReasoningEffort.allCases) { item in
-                                Text(item.label).tag(item)
-                            }
-                        }
-                        .pickerStyle(.segmented)
+                        ReasoningEffortPicker(selection: $effort)
                     } header: {
                         Text("Inkling 2 Mini Reasoning")
                     } footer: {
-                        Text("Sets Inkling's native chat_template thinking effort level (0 / 0.2 / 0.7 / 0.9).")
+                        Text("Choose how much time Inkling spends reasoning before it answers.")
                     }
                 }
 
@@ -91,6 +81,9 @@ struct InferenceInspectorSheet: View {
                             Spacer()
                             Text(parameters.topK == 0 ? "Off" : "\(parameters.topK)")
                                 .font(.regentMono(13))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                                .animation(reduceMotion ? nil : RegentMotion.snappy, value: parameters.topK)
                                 .foregroundStyle(Color.regentAccent)
                         }
                         Slider(
@@ -101,6 +94,8 @@ struct InferenceInspectorSheet: View {
                             in: 0...100,
                             step: 5
                         )
+                        .accessibilityLabel("Top K")
+                        .accessibilityValue(parameters.topK == 0 ? "Off" : "\(parameters.topK)")
                     }
 
                     sliderRow(
@@ -118,6 +113,9 @@ struct InferenceInspectorSheet: View {
                             Spacer()
                             Text("\(parameters.maxTokens)")
                                 .font(.regentMono(13))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                                .animation(reduceMotion ? nil : RegentMotion.snappy, value: parameters.maxTokens)
                                 .foregroundStyle(Color.regentAccent)
                         }
                         Slider(
@@ -128,6 +126,8 @@ struct InferenceInspectorSheet: View {
                             in: 128...4096,
                             step: 128
                         )
+                        .accessibilityLabel("Maximum output tokens")
+                        .accessibilityValue("\(parameters.maxTokens)")
                     }
 
                     TextField("Stop sequences (comma-separated)", text: $stopSequencesText)
@@ -161,6 +161,7 @@ struct InferenceInspectorSheet: View {
                     TextEditor(text: $systemPrompt)
                         .font(.regentBody(14))
                         .frame(minHeight: 100)
+                        .accessibilityLabel("System prompt")
                 } header: {
                     Text("System Prompt")
                 } footer: {
@@ -203,14 +204,34 @@ struct InferenceInspectorSheet: View {
                 }
             }
         }
+        .sensoryFeedback(.selection, trigger: presetSelection)
+        .regentSheet()
+    }
+
+    @ViewBuilder
+    private var presetButtons: some View {
+        presetChip("Exact", active: parameters == .deterministicCode) {
+            parameters = .deterministicCode
+        }
+        presetChip("Balanced", active: parameters == .balanced) {
+            parameters = .balanced
+        }
+        presetChip("Creative", active: parameters == .creative) {
+            parameters = .creative
+        }
     }
 
     private func presetChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .font(.regentMedium(12))
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .tint(active ? Color.regentAccent : Color.regentTextMuted)
+        Button(title) {
+            guard !active else { return }
+            action()
+            presetSelection += 1
+        }
+        .font(.regentMedium(12))
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(active ? Color.regentAccent : Color.regentTextMuted)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func sliderRow(
@@ -226,9 +247,14 @@ struct InferenceInspectorSheet: View {
                 Spacer()
                 Text(readout)
                     .font(.regentMono(13))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : RegentMotion.snappy, value: readout)
                     .foregroundStyle(Color.regentAccent)
             }
             Slider(value: value, in: range, step: step)
+                .accessibilityLabel(title)
+                .accessibilityValue(readout)
         }
     }
 }

@@ -8,7 +8,9 @@ struct WalletTabView: View {
     @State private var showingSendSheet = false
     @State private var showingReceiveSheet = false
     @State private var showingVeniceTopUpSheet = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copiedAddress = false
+    @State private var addressCopies = 0
 
     var body: some View {
         NavigationStack {
@@ -26,6 +28,7 @@ struct WalletTabView: View {
             }
             .background(Color.regentBg)
             .refreshable {
+                guard model.allowsLiveActions else { return }
                 await model.refreshPortfolio()
                 await model.refreshVeniceBalance()
             }
@@ -55,129 +58,161 @@ struct WalletTabView: View {
     }
 
     private var signedOutCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Base Smart Account")
-                .font(.regentDisplay(24, relativeTo: .title2))
-                .foregroundStyle(Color.regentText)
-            Text("Sign in with Privy to open your gasless Coinbase CDP Smart Account on Base. Fund with Coinbase Onramp, send USDC to agents, or top up Venice x402.")
-                .font(.regentBody(14))
-                .foregroundStyle(Color.regentTextMuted)
-            Button("Sign In") {
-                model.showingSignInSheet = true
-            }
-            .buttonStyle(RegentPrimaryButtonStyle())
-        }
-        .regentCard()
+        RegentEmptyState(
+            symbol: "wallet.bifold",
+            title: "Your Base wallet",
+            detail: "Sign in to fund your smart account, send USDC, and review requests from your agents.",
+            actionTitle: "Sign In"
+        ) { model.showingSignInSheet = true }
     }
 
     private var baseWalletHeroCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label("BASE MAINNET", systemImage: "checkmark.shield.fill")
-                    .font(.regentMono(11, relativeTo: .caption2))
+        let shape = RoundedRectangle(cornerRadius: RegentRadius.outer, style: .continuous)
+        return VStack(alignment: .leading, spacing: RegentSpacing.lg) {
+            HStack(spacing: RegentSpacing.sm) {
+                Image(systemName: "wallet.bifold.fill")
                     .foregroundStyle(Color.regentAccent)
+                    .accessibilityHidden(true)
+                Text("Base Smart Account")
+                    .font(.regentSemiBold(15))
                 Spacer()
-                if model.isRefreshingWallet {
-                    ProgressView().controlSize(.small)
-                }
+                if model.isRefreshingWallet { ProgressView().controlSize(.small) }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("$\(model.primaryHoldings?.usdcBalance ?? "0.00")")
-                    .font(.regentDisplay(40, relativeTo: .largeTitle))
-                    .foregroundStyle(Color.regentText)
-                Text("USDC · \(model.primaryHoldings?.ethBalance ?? "0.0000") ETH")
-                    .font(.regentMono(13, relativeTo: .footnote))
+            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                Text("USDC balance")
+                    .font(.regentMedium(13, relativeTo: .caption))
                     .foregroundStyle(Color.regentTextMuted)
+                Text(displayBalance)
+                    .font(.regentSemiBold(44, relativeTo: .largeTitle))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : RegentMotion.snappy, value: displayBalance)
+                    .accessibilityLabel(model.primaryHoldings.map { "\($0.usdcBalance) USDC" } ?? "Balance unavailable")
+                if let eth = model.primaryHoldings?.ethBalance {
+                    Text("\(eth) ETH")
+                        .font(.regentMono(14))
+                        .foregroundStyle(Color.regentTextMuted)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .animation(reduceMotion ? nil : RegentMotion.snappy, value: eth)
+                }
             }
 
-            if let addr = model.session?.smartAccountAddress {
+            if let address = model.session?.smartAccountAddress {
                 Button {
-                    UIPasteboard.general.string = addr.rawValue
+                    UIPasteboard.general.string = address.rawValue
                     copiedAddress = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        copiedAddress = false
-                    }
+                    addressCopies += 1
                 } label: {
-                    HStack(spacing: 6) {
-                        Text(addr.shortDisplay)
-                            .font(.regentMono(13, relativeTo: .footnote))
+                    HStack(spacing: RegentSpacing.xs) {
+                        Text(copiedAddress ? "Copied" : address.shortDisplay)
+                            .font(.regentMono(12, relativeTo: .caption))
                         Image(systemName: copiedAddress ? "checkmark" : "doc.on.doc")
-                            .font(.caption)
+                            .font(.caption.weight(.medium))
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                            .symbolEffect(.bounce, value: reduceMotion ? 0 : addressCopies)
                     }
-                    .foregroundStyle(copiedAddress ? Color.regentSuccess : Color.regentTextMuted)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.regentSurfaceElevated)
-                    .clipShape(Capsule())
+                    .foregroundStyle(copiedAddress ? Color.regentSuccess : Color.regentText)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(.thinMaterial, in: Capsule())
+                    .frame(minHeight: 44)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RegentPressScaleButtonStyle())
                 .accessibilityLabel("Copy Base Smart Account address")
+                .accessibilityHint("Copies the full wallet address.")
+                .sensoryFeedback(.success, trigger: addressCopies)
+                .task(id: addressCopies) {
+                    guard copiedAddress else { return }
+                    do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+                    copiedAddress = false
+                }
             }
         }
+        .padding(RegentSpacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .regentCard()
+        .foregroundStyle(Color.regentText)
+        .background {
+            shape.fill(Color.regentSurface)
+            shape.fill(LinearGradient(
+                colors: [Color.regentAccent.opacity(0.17), Color.regentAccent.opacity(0.05), .clear],
+                startPoint: .topTrailing, endPoint: .bottomLeading
+            ))
+        }
+        .overlay { shape.strokeBorder(Color.regentAccent.opacity(0.26), lineWidth: 1) }
+        .staggeredEntrance(0)
+    }
+
+    private var displayBalance: String {
+        guard let raw = model.primaryHoldings?.usdcBalance else { return "—" }
+        guard let usdc = BaseUSDC.parse(raw, allowZero: true) else { return "$" + raw }
+        return usdc.decimalValue.formatted(.currency(code: "USD").precision(.fractionLength(2...6)))
     }
 
     private var actionButtonsRow: some View {
-        VStack(spacing: 10) {
+        HStack(alignment: .top, spacing: RegentSpacing.sm) {
             Button {
                 Task { await model.openHostedOnramp() }
             } label: {
-                if model.isOpeningOnramp {
-                    ProgressView().tint(Color.regentOnAccent)
-                } else {
-                    Label("Add USDC via Coinbase", systemImage: "plus.circle.fill")
-                }
+                walletAction("Fund", symbol: "plus", busy: model.isOpeningOnramp)
             }
-            .buttonStyle(RegentPrimaryButtonStyle())
-            .disabled(model.isOpeningOnramp || model.session?.smartAccountAddress == nil)
+            .disabled(model.isOpeningOnramp || !model.allowsLiveActions)
+            .accessibilityHint("Opens Coinbase to add funds to your wallet.")
 
-            HStack(spacing: 10) {
-                Button {
-                    showingSendSheet = true
-                } label: {
-                    Label("Send", systemImage: "arrow.up.right")
-                }
-                .buttonStyle(RegentSecondaryButtonStyle())
-                .disabled(model.session?.smartAccountAddress == nil)
-
-                Button {
-                    showingReceiveSheet = true
-                } label: {
-                    Label("Receive", systemImage: "qrcode")
-                }
-                .buttonStyle(RegentSecondaryButtonStyle())
-                .disabled(model.session?.smartAccountAddress == nil)
+            Button { showingSendSheet = true } label: {
+                walletAction("Send", symbol: "arrow.up.right")
             }
+            .accessibilityHint("Enter a recipient and amount in Base USDC.")
+
+            Button { showingReceiveSheet = true } label: {
+                walletAction("Receive", symbol: "qrcode")
+            }
+            .accessibilityHint("Shows your Base address and QR code.")
         }
+        .buttonStyle(RegentPressScaleButtonStyle())
+        .disabled(model.session?.smartAccountAddress == nil)
+    }
+
+    private func walletAction(_ title: String, symbol: String, busy: Bool = false) -> some View {
+        VStack(spacing: 8) {
+            if busy {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: symbol)
+                    .font(.headline)
+                    .foregroundStyle(Color.regentAccent)
+            }
+            Text(title)
+                .font(.regentMedium(14, relativeTo: .subheadline))
+                .foregroundStyle(Color.regentText)
+        }
+        .frame(maxWidth: .infinity)
+        .regentCard(padding: 12)
     }
 
     private var veniceX402Card: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Venice Private Cloud (x402)", systemImage: "lock.icloud")
-                    .font(.regentSemiBold(15))
+        VStack(alignment: .leading, spacing: RegentSpacing.md) {
+            Label("Venice credit", systemImage: "lock.icloud")
+                .font(.regentSemiBold(17))
+                .foregroundStyle(Color.regentText)
+            if let usd = model.veniceCreditUSD {
+                Text(usd.formatted(.currency(code: "USD")))
+                    .font(.regentSemiBold(28, relativeTo: .title))
                     .foregroundStyle(Color.regentText)
-                Spacer()
-                if let usd = model.veniceBalance?.usd {
-                    Text(usd.formatted(.currency(code: "USD")))
-                        .font(.regentMono(13))
-                        .foregroundStyle(Color.regentSuccess)
-                }
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : RegentMotion.snappy, value: usd)
+                    .accessibilityLabel("Available credit, \(usd.formatted(.currency(code: "USD")))")
             }
-
-            Text("Fund accountless Venice Private & TEE inference directly from Base USDC using EIP-3009 x402 authorization.")
-                .font(.regentBody(13))
+            Text("Pay for private cloud inference with Base USDC using x402.")
+                .font(.regentBody(14, relativeTo: .subheadline))
                 .foregroundStyle(Color.regentTextMuted)
-
-            Button("Top Up Venice with Base USDC") {
-                showingVeniceTopUpSheet = true
-            }
-            .buttonStyle(RegentSecondaryButtonStyle())
-            .disabled(model.session?.ownerEOAAddress == nil)
+            Button("Top Up Credit") { showingVeniceTopUpSheet = true }
+                .buttonStyle(RegentSecondaryButtonStyle())
+                .disabled(model.session?.ownerEOAAddress == nil)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .regentCard()
     }
 }
@@ -252,7 +287,7 @@ struct SendUSDCSheet: View {
                                 .frame(maxWidth: .infinity)
                         }
                     }
-                    .disabled(isSending || EVMAddress(recipientAddress) == nil || BaseUSDC.parse(amountText) == nil)
+                    .disabled(!model.allowsLiveActions || isSending || EVMAddress(recipientAddress) == nil || BaseUSDC.parse(amountText) == nil)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -265,6 +300,7 @@ struct SendUSDCSheet: View {
                 }
             }
         }
+        .regentSheet()
     }
 
     private func submitTransfer() async {
@@ -291,38 +327,49 @@ struct SendUSDCSheet: View {
 struct ReceiveUSDCSheet: View {
     let address: String
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var copies = 0
     @State private var copied = false
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                Text("Send USDC or ETH on Base Mainnet only.")
-                    .font(.regentBody(14))
-                    .foregroundStyle(Color.regentTextMuted)
-                    .multilineTextAlignment(.center)
+            ScrollView {
+                VStack(spacing: 20) {
+                    Text("Send USDC or ETH on Base Mainnet only.")
+                        .font(.regentBody(14))
+                        .foregroundStyle(Color.regentTextMuted)
+                        .multilineTextAlignment(.center)
 
-                QRCodeView(payload: address)
-                    .frame(width: 220, height: 220)
+                    QRCodeView(payload: address)
+                        .frame(width: 220, height: 220)
+                        .accessibilityLabel("QR code for your Base wallet address")
 
-                Text(address)
-                    .font(.regentMono(13, relativeTo: .footnote))
-                    .foregroundStyle(Color.regentText)
-                    .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 16)
+                    Text(address)
+                        .font(.regentMono(13, relativeTo: .footnote))
+                        .foregroundStyle(Color.regentText)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 16)
 
-                Button {
-                    UIPasteboard.general.string = address
-                    copied = true
-                } label: {
-                    Label(copied ? "Copied!" : "Copy Base Address", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Button {
+                        UIPasteboard.general.string = address
+                        copied = true
+                        copies += 1
+                    } label: {
+                        Label(copied ? "Copied!" : "Copy Base Address", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    }
+                    .buttonStyle(RegentPrimaryButtonStyle())
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                    .sensoryFeedback(.success, trigger: copies)
+                    .task(id: copies) {
+                        guard copied else { return }
+                        do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+                        copied = false
+                    }
+                    .padding(.horizontal, 20)
                 }
-                .buttonStyle(RegentPrimaryButtonStyle())
-                .padding(.horizontal, 20)
-
-                Spacer()
+                .padding(.top, 24)
             }
-            .padding(.top, 24)
             .background(Color.regentBg)
             .navigationTitle("Receive on Base")
             .navigationBarTitleDisplayMode(.inline)
@@ -332,6 +379,7 @@ struct ReceiveUSDCSheet: View {
                 }
             }
         }
+        .regentSheet()
     }
 }
 
@@ -376,7 +424,7 @@ private struct VeniceX402TopUpSheet: View {
                                 .frame(maxWidth: .infinity)
                         }
                     }
-                    .disabled(isSubmitting || BaseUSDC.parse(amountText) == nil)
+                    .disabled(!model.allowsLiveActions || isSubmitting || BaseUSDC.parse(amountText) == nil)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -389,6 +437,7 @@ private struct VeniceX402TopUpSheet: View {
                 }
             }
         }
+        .regentSheet()
     }
 
     private func topUp() async {

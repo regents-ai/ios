@@ -5,54 +5,70 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Bindable var model: AppModel
-    @AppStorage("regents.appearance") private var appearanceRaw = RegentAppearance.dark.rawValue
+    @AppStorage("regents.appearance") private var appearanceRaw = RegentAppearance.system.rawValue
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmDeleteWeights = false
     @State private var showingFolderImporter = false
     @State private var showingLocalMemoryEditor = false
+
+    private var appearanceSelection: Binding<RegentAppearance> {
+        #if DEBUG
+        if model.previewMode != nil { return $model.previewAppearance }
+        #endif
+        return Binding(
+            get: { RegentAppearance(rawValue: appearanceRaw) ?? .system },
+            set: { appearanceRaw = $0.rawValue }
+        )
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 // MARK: - Appearance
                 Section("Appearance") {
-                    Picker("Theme", selection: $appearanceRaw) {
+                    Picker("Theme", selection: appearanceSelection) {
                         ForEach(RegentAppearance.allCases) { item in
-                            Text(item.label).tag(item.rawValue)
+                            Text(item.label).tag(item)
                         }
                     }
                     .pickerStyle(.segmented)
+                    .sensoryFeedback(.selection, trigger: appearanceRaw)
                 }
 
                 // MARK: - Cloak Security Profile & Privacy Shield
                 Section {
-                    Picker("Allowed Connections", selection: $model.allowedConnections) {
+                    Picker("Allowed connections", selection: $model.allowedConnections) {
                         ForEach(AllowedConnectionsPolicy.allCases) { policy in
                             Text(policy.shortTitle).tag(policy)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
+                    .sensoryFeedback(.selection, trigger: model.allowedConnections)
 
                     Text(model.allowedConnections.summary)
                         .font(.regentBody(12))
                         .foregroundStyle(Color.regentTextMuted)
 
-                    Toggle("Secret Tripwire (Block Keys & Seeds)", isOn: $model.privacyShieldPolicy.blockSecrets)
-                    Toggle("Reversible Entity Shield (Emails, 0x, .eth, IPs)", isOn: $model.privacyShieldPolicy.maskEntities)
-                    Toggle("Review Cloud Requests Before Sending", isOn: $model.reviewBeforeCloudSend)
+                    Toggle("Block keys and seed phrases", isOn: $model.privacyShieldPolicy.blockSecrets)
+                        .sensoryFeedback(.selection, trigger: model.privacyShieldPolicy.blockSecrets)
+                    Toggle("Mask identifying details", isOn: $model.privacyShieldPolicy.maskEntities)
+                        .accessibilityHint("Replaces emails, wallet addresses, ENS names, and IP addresses before sending.")
+                        .sensoryFeedback(.selection, trigger: model.privacyShieldPolicy.maskEntities)
+                    Toggle("Review before sending to cloud", isOn: $model.reviewBeforeCloudSend)
                         .disabled(!model.allowedConnections.allowsRemoteAI)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Private Terms (comma-separated)")
+                        Text("Private terms, separated by commas")
                             .font(.regentMedium(12, relativeTo: .caption))
                             .foregroundStyle(Color.regentTextMuted)
-                        TextField("e.g. Acme Corp, Sean, Project Atlas", text: $model.privateTermsText)
+                        TextField("Organization, name, project", text: $model.privateTermsText)
                             .font(.regentBody(14))
                     }
                 } header: {
-                    Text("Cloak Privacy Shield")
+                    Label("Cloak Privacy Shield", systemImage: "lock.shield")
                 } footer: {
-                    Text("Shielded terms are replaced with [ENTITY_1] before cloud sends and restored on-device in replies. Nothing is logged.")
+                    Text("Cloak can mask email, wallet and IP addresses, ENS names, and your private terms. Originals are restored on this iPhone when a reply arrives.")
                 }
 
                 // MARK: - Local-Only Memory (USER.md / MEMORY.md)
@@ -61,7 +77,7 @@ struct SettingsView: View {
                         showingLocalMemoryEditor = true
                     } label: {
                         HStack {
-                            Label("Edit Local USER.md & MEMORY.md", systemImage: "memorychip")
+                            Label("Edit local memory", systemImage: "memorychip")
                             Spacer()
                             Text(model.localMemory.isEmpty ? "Empty" : "Active")
                                 .font(.regentMono(11, relativeTo: .caption2))
@@ -69,9 +85,9 @@ struct SettingsView: View {
                         }
                     }
                 } header: {
-                    Text("Local-Only Memory")
+                    Label("Local memory", systemImage: "memorychip")
                 } footer: {
-                    Text("Stored on this iPhone only (excluded from iCloud Backup) and injected strictly into On-Device Inkling 2 Mini — never sent to Venice or Boundless.")
+                    Text("Inkling uses USER.md and MEMORY.md on this iPhone. These files stay out of cloud requests and iCloud Backup.")
                 }
 
                 // MARK: - On-Device Inkling-2-Mini Checkpoint
@@ -84,13 +100,15 @@ struct SettingsView: View {
                             .foregroundStyle(Color.regentTextMuted)
                     }
 
-                    checkpointActionControls
+                    Group { checkpointActionControls }
+                        .disabled(!model.allowsLiveActions)
 
                     Button {
                         showingFolderImporter = true
                     } label: {
-                        Label("Import Checkpoint Folder from Files…", systemImage: "folder.badge.plus")
+                        Label("Import checkpoint folder", systemImage: "folder.badge.plus")
                     }
+                    .disabled(!model.allowsLiveActions)
                 } header: {
                     Text("On-Device Model (Apple Silicon MLX)")
                 } footer: {
@@ -106,14 +124,18 @@ struct SettingsView: View {
 
                     Toggle("Prefer Base USDC Wallet (x402)", isOn: $model.useVeniceWalletX402)
 
-                    if let balance = model.veniceBalance?.usd {
-                        LabeledContent("Venice Balance", value: balance.formatted(.currency(code: "USD")))
+                    if let balance = model.veniceCreditUSD {
+                        LabeledContent("Venice credit") {
+                            Text(balance.formatted(.currency(code: "USD")))
+                                .monospacedDigit()
+                                .contentTransition(reduceMotion ? .identity : .numericText())
+                        }
                     }
 
                     Button("Refresh Venice Balance & Models") {
                         Task { await model.refreshPrivateCloudCatalogs() }
                     }
-                    .disabled(!model.allowedConnections.allowsRemoteAI)
+                    .disabled(!model.allowsLiveActions || !model.allowedConnections.allowsRemoteAI)
                 } header: {
                     Text("Venice AI · Private & TEE")
                 } footer: {
@@ -169,6 +191,7 @@ struct SettingsView: View {
                                 dismiss()
                             }
                         }
+                        .disabled(!model.allowsLiveActions)
                     } else {
                         Button("Sign In with Privy") {
                             dismiss()
@@ -180,7 +203,6 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Color.regentBg)
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -221,6 +243,7 @@ struct SettingsView: View {
                 Text("This frees local disk space. You can re-download or import the checkpoint anytime.")
             }
         }
+        .regentSheet()
     }
 
     @ViewBuilder
@@ -228,6 +251,8 @@ struct SettingsView: View {
         switch model.modelInstallState {
         case .installed(let totalBytes, let fileCount):
             LabeledContent("Installed", value: "\(ByteFormatters.formatBytes(totalBytes)) (\(fileCount) files)")
+                .monospacedDigit()
+                .contentTransition(reduceMotion ? .identity : .numericText())
             if model.engineSnapshot.phase == .ready {
                 Button("Eject From RAM") {
                     Task { await model.ejectLocalModel() }
@@ -250,7 +275,8 @@ struct SettingsView: View {
                 Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes)) · \(progress.currentFile)")
                     .font(.regentMono(11, relativeTo: .caption2))
                     .foregroundStyle(Color.regentTextMuted)
-                    .lineLimit(1)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
             }
             Button("Pause Download") {
                 Task { await model.modelManager.pauseDownload() }
@@ -267,11 +293,14 @@ struct SettingsView: View {
                 ProgressView().controlSize(.small)
                 Text("Verifying (\(completed)/\(total)): \(file)")
                     .font(.regentMono(11, relativeTo: .caption2))
-                    .lineLimit(1)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
             }
 
         case .paused(let downloaded, _):
             LabeledContent("Partial Download", value: ByteFormatters.formatBytes(downloaded))
+                .monospacedDigit()
+                .contentTransition(reduceMotion ? .identity : .numericText())
             Button("Resume Download") {
                 Task { await model.modelManager.startDownload() }
             }
@@ -297,6 +326,7 @@ struct SettingsView: View {
 }
 
 private struct LocalMemoryEditorSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var userProfile: String
     @State private var memoryNotes: String
     let onSave: (LocalMemoryStore.Contents) -> Void
@@ -320,8 +350,11 @@ private struct LocalMemoryEditorSheet: View {
                     TextEditor(text: $userProfile)
                         .font(.regentBody(14))
                         .frame(minHeight: 110)
+                        .accessibilityLabel("Your local user profile")
                 } header: {
                     Text("USER.md (\(userProfile.count)/\(LocalMemoryStore.userLimit))")
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
                 } footer: {
                     Text("Your role, preferences, and style notes. Strictly local to this iPhone.")
                 }
@@ -330,8 +363,11 @@ private struct LocalMemoryEditorSheet: View {
                     TextEditor(text: $memoryNotes)
                         .font(.regentBody(14))
                         .frame(minHeight: 140)
+                        .accessibilityLabel("Local memory notes")
                 } header: {
                     Text("MEMORY.md (\(memoryNotes.count)/\(LocalMemoryStore.memoryLimit))")
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
                 } footer: {
                     Text("Persistent working notes injected ONLY into On-Device Inkling 2 Mini turns — never transmitted to Venice or Boundless.")
                 }
@@ -354,5 +390,6 @@ private struct LocalMemoryEditorSheet: View {
                 }
             }
         }
+        .regentSheet()
     }
 }
