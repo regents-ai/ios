@@ -559,13 +559,18 @@ private struct ChatMessageRow: View {
                     .foregroundStyle(Color.regentTextMuted)
                     .accessibilityElement(children: .combine)
                 } else if message.wasStopped || (message.text.isEmpty && message.toolCalls.isEmpty) {
-                    Text(message.wasStopped ? "Response stopped." : "No answer was generated.")
-                        .font(.regentBody(13))
-                        .foregroundStyle(Color.regentTextMuted)
+                    HStack(spacing: 8) {
+                        Text(message.wasStopped ? "Response stopped." : "No answer was generated.")
+                            .font(.regentBody(13))
+                            .foregroundStyle(Color.regentTextMuted)
+                        if message.text.isEmpty { retryAction }
+                    }
                 }
 
                 if !message.text.isEmpty {
                     assistantFooterRow
+                } else {
+                    receiptAction
                 }
 
                 if let metrics = message.metrics {
@@ -647,12 +652,7 @@ private struct ChatMessageRow: View {
                 }
                 .accessibilityHint("Copies the entire answer.")
 
-                // Regenerate (LM Studio)
-                if !model.isStreaming {
-                    actionPill("Retry", symbol: "arrow.clockwise", tint: .regentTextMuted) {
-                        model.regenerateAssistantMessage(messageID: message.id, in: thread.id)
-                    }
-                }
+                retryAction
 
                 // Offline Read-Aloud (Cloak LocalVoice)
                 let isSpeaking = model.speechPlayer.speakingMessageID == message.id
@@ -669,12 +669,7 @@ private struct ChatMessageRow: View {
                     model.forkThread(atMessageID: message.id, in: thread.id)
                 }
 
-                // Cloak Immutable Cloud Receipt ("What Regents Sent")
-                if let receipt = message.cloudReceipt {
-                    actionPill(receipt.pillLabel, symbol: "eye", tint: .regentAccent) {
-                        onInspectReceipt(receipt)
-                    }
-                }
+                receiptAction
 
                 // Cloak "Try a cloud model…" linked continuation on local replies
                 if !thread.route.privacyBoundary.leavesDevice,
@@ -697,6 +692,22 @@ private struct ChatMessageRow: View {
             guard copyCount > 0 else { return }
             do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
             copied = false
+        }
+    }
+
+    @ViewBuilder private var retryAction: some View {
+        if !model.isStreaming {
+            actionPill("Retry", symbol: "arrow.clockwise", tint: .regentTextMuted) {
+                model.regenerateAssistantMessage(messageID: message.id, in: thread.id)
+            }
+        }
+    }
+
+    @ViewBuilder private var receiptAction: some View {
+        if let receipt = message.cloudReceipt {
+            actionPill(receipt.pillLabel, symbol: "eye", tint: .regentAccent) {
+                onInspectReceipt(receipt)
+            }
         }
     }
 

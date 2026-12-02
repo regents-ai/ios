@@ -992,7 +992,9 @@ final class AppModel {
         else { return }
         var thread = source
         let preceding = Array(source.messages[..<pos])
-        if pos + 1 < source.messages.count {
+        // A stopped cloud turn may already have uploaded its prompt, even before a receipt arrives.
+        let keepCloudTurn = source.route.privacyBoundary.leavesDevice || source.messages[pos].cloudReceipt != nil
+        if pos + 1 < source.messages.count || keepCloudTurn {
             thread = branch(of: source, messages: preceding)
         } else {
             thread.messages = preceding
@@ -1015,10 +1017,16 @@ final class AppModel {
     func stopStreaming() {
         streamingTask?.cancel()
         streamingTask = nil
-        if let t = threads.firstIndex(where: { $0.id == streamingThreadID }),
-           let m = threads[t].messages.firstIndex(where: { $0.id == streamingMessageID }) {
-            restoreCloudAliases(threadIndex: t, messageIndex: m)
-            threads[t].messages[m].wasStopped = true
+        if let t = threads.firstIndex(where: { $0.id == streamingThreadID }) {
+            if let m = threads[t].messages.firstIndex(where: { $0.id == streamingMessageID }) {
+                restoreCloudAliases(threadIndex: t, messageIndex: m)
+                threads[t].messages[m].wasStopped = true
+            } else if streamingMessageID == nil {
+                // Stop can arrive before the generation task creates its first reply.
+                var reply = ChatMessage(role: .assistant, text: "")
+                reply.wasStopped = true
+                threads[t].messages.append(reply)
+            }
             persistThreads()
         }
         streamingMessageID = nil
