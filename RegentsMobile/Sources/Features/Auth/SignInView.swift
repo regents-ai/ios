@@ -1,5 +1,6 @@
 import RegentsWallet
 import SwiftUI
+import UIKit
 
 struct SignInView: View {
     enum AuthMethod: String, CaseIterable, Identifiable {
@@ -20,10 +21,8 @@ struct SignInView: View {
 
     @Namespace private var selector
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @FocusState private var focusedField: Field?
-    @ScaledMetric(relativeTo: .title3) private var cellHeight: CGFloat = 50
-
-    private enum Field { case identifier, code }
+    @FocusState private var identifierFocused: Bool
+    @ScaledMetric(relativeTo: .title3) private var codeFieldHeight: CGFloat = 50
 
     private var showsForm: Bool {
         #if DEBUG
@@ -157,7 +156,7 @@ struct SignInView: View {
                     .textContentType(method == .email ? .emailAddress : .telephoneNumber)
                     .font(.regentBody(16))
                     .accessibilityLabel(method == .email ? "Email address" : "Phone number with country code")
-                    .focused($focusedField, equals: .identifier)
+                    .focused($identifierFocused)
                     .disabled(isSubmitting)
             }
             .regentCard()
@@ -176,37 +175,11 @@ struct SignInView: View {
         VStack(alignment: .leading, spacing: RegentSpacing.md) {
             VStack(alignment: .leading, spacing: RegentSpacing.sm) {
                 Text("Verification code").font(.regentMedium(14, relativeTo: .subheadline))
-                ZStack {
-                    HStack(spacing: 5) {
-                        let digits = Array(code)
-                        ForEach(0..<6, id: \.self) { index in
-                            Text(index < digits.count ? String(digits[index]) : " ")
-                                .font(.regentMono(22, relativeTo: .title3))
-                                .monospacedDigit()
-                                .frame(maxWidth: .infinity, minHeight: cellHeight)
-                                .background(Color.regentSurfaceElevated, in: RoundedRectangle(cornerRadius: RegentRadius.chip))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: RegentRadius.chip)
-                                        .strokeBorder(focusedField == .code && index == digits.count ? Color.regentAccent : Color.regentBorder)
-                                }
-                        }
-                    }
-                    .accessibilityHidden(true)
-                    TextField("", text: Binding(get: { code }, set: { input in
-                        code = String(input.filter { $0.isASCII && $0.isNumber }.prefix(6))
-                    }))
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
-                        .focused($focusedField, equals: .code)
-                        .foregroundStyle(.clear)
-                        .tint(.clear)
-                        .frame(maxWidth: .infinity, minHeight: cellHeight)
-                        .contentShape(Rectangle())
-                        .onTapGesture { focusedField = .code }
-                        .disabled(isSubmitting)
-                        .accessibilityLabel("Six-digit verification code")
-                }
-                .onAppear { focusedField = .code }
+                VerificationCodeField(code: $code)
+                    .frame(height: codeFieldHeight)
+                    .padding(.horizontal, RegentSpacing.sm)
+                    .background(Color.regentSurfaceElevated, in: RoundedRectangle(cornerRadius: RegentRadius.chip))
+                    .disabled(isSubmitting)
             }
             .regentCard()
             Button {
@@ -223,7 +196,7 @@ struct SignInView: View {
                     code = ""
                     localError = nil
                 }
-                focusedField = .identifier
+                identifierFocused = true
             }
             .buttonStyle(RegentSecondaryButtonStyle())
             .disabled(isSubmitting)
@@ -278,6 +251,53 @@ struct SignInView: View {
             dismiss()
         } catch {
             localError = error.localizedDescription
+        }
+    }
+}
+
+private struct VerificationCodeField: UIViewRepresentable {
+    @Binding var code: String
+
+    func makeUIView(context: Context) -> CodeField {
+        let field = CodeField()
+        field.delegate = field
+        field.keyboardType = .numberPad
+        field.textContentType = .oneTimeCode
+        field.accessibilityLabel = "Six-digit verification code"
+        let font = UIFont(name: "GeistMono-Regular", size: 22) ?? .monospacedDigitSystemFont(ofSize: 22, weight: .regular)
+        field.font = UIFontMetrics(forTextStyle: .title3).scaledFont(for: font)
+        field.adjustsFontForContentSizeCategory = true
+        field.textColor = UIColor(.regentText)
+        field.tintColor = UIColor(.regentAccent)
+        field.addAction(UIAction { [binding = $code, weak field] _ in
+            binding.wrappedValue = field?.text ?? ""
+        }, for: .editingChanged)
+        return field
+    }
+
+    func updateUIView(_ field: CodeField, context: Context) {
+        field.isEnabled = context.environment.isEnabled
+        if field.text != code { field.text = code }
+    }
+
+    final class CodeField: UITextField, UITextFieldDelegate {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { becomeFirstResponder() }
+        }
+
+        func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+            let current = (text ?? "") as NSString
+            let digits = string.filter { $0.isASCII && $0.isNumber }
+            // A full code from AutoFill or Paste replaces any digits already in the field.
+            let edited = digits.count >= 6 ? digits : current.replacingCharacters(in: range, with: digits)
+            let next = String(edited.prefix(6))
+            if next == current.replacingCharacters(in: range, with: string) { return true }
+            if next != text {
+                text = next
+                sendActions(for: .editingChanged)
+            }
+            return false
         }
     }
 }
