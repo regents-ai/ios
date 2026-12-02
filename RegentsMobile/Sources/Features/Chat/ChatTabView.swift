@@ -13,6 +13,11 @@ struct ChatTabView: View {
         return route.displayTitle
     }
 
+    private var localEffort: ReasoningEffort? {
+        if case .onDeviceInkling(let effort) = model.activeThread?.route { return effort }
+        return nil
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -48,11 +53,16 @@ struct ChatTabView: View {
                         model.showingModelPicker = true
                     } label: {
                         HStack(spacing: 5) {
-                            Text(modelTitle)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .fixedSize(horizontal: model.activeThread?.route.privacyBoundary.leavesDevice == false
-                                           && !typeSize.isAccessibilitySize, vertical: false)
+                            VStack(spacing: 0) {
+                                Text(modelTitle)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                if let localEffort, !typeSize.isAccessibilitySize {
+                                    Text(localEffort.label)
+                                        .font(.regentMedium(11, relativeTo: .caption))
+                                        .foregroundStyle(Color.regentTextMuted)
+                                }
+                            }
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Color.regentTextMuted)
@@ -67,7 +77,8 @@ struct ChatTabView: View {
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .disabled(model.activeThread == nil)
                     .accessibilityLabel("Choose model, \(modelTitle)")
-                    .accessibilityHint("Shows local and cloud models with their privacy details.")
+                    .accessibilityValue(localEffort.map { "\($0.label) reasoning" } ?? "")
+                    .accessibilityHint("Choose a model or change Inkling’s reasoning effort.")
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {

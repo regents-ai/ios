@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 final class ChatDraft {
     var text = ""
     var attachments: [LocalAttachment] = []
+    var isImporting = false
 }
 
 struct ChatDetailView: View {
@@ -18,13 +19,14 @@ struct ChatDetailView: View {
     let openControlDeck: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var sentCount = 0
     @State private var followsLatest = true
     @Bindable var draft: ChatDraft
     @State private var showingFileImporter = false
     @State private var showingPhotoPicker = false
     @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var isExtractingAttachment = false
     @State private var inspectedReceipt: SentCloudReceipt?
     @State private var editingMessage: ChatMessage?
     @State private var editDraftText = ""
@@ -32,6 +34,11 @@ struct ChatDetailView: View {
 
     private var isLocalRoute: Bool {
         !thread.route.privacyBoundary.leavesDevice
+    }
+
+    private var canSend: Bool {
+        !model.isStreaming && !draft.isImporting &&
+            (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.attachments.isEmpty)
     }
 
     private var needsModelDownload: Bool {
@@ -78,9 +85,10 @@ struct ChatDetailView: View {
                             EmptyChatWelcomeView(
                                 thread: thread,
                                 hasLocalMemory: !model.localMemory.isEmpty,
+                                showSuggestions: draft.text.isEmpty && draft.attachments.isEmpty && !draft.isImporting,
                                 onSelectPrompt: { prompt in
                                     draft.text = prompt
-                                    sendDraft()
+                                    composerFocused = true
                                 }
                             )
                             .padding(.top, RegentSpacing.md)
@@ -129,6 +137,15 @@ struct ChatDetailView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composerArea }
+        .toolbar {
+            if composerFocused {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") {
+                        composerFocused = false
+                    }
+                }
+            }
+        }
         .sensoryFeedback(.impact(weight: .light), trigger: sentCount)
         .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: needsModelDownload)
         .fileImporter(
@@ -137,14 +154,14 @@ struct ChatDetailView: View {
             allowsMultipleSelection: true
         ) { result in
             if case .success(let urls) = result {
-                Task { await ingestFiles(urls) }
+                importAttachment { await ingestFiles(urls) }
             }
         }
         .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItem, matching: .images)
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
             selectedPhotoItem = nil
-            Task { await ingestPhotoItem(newItem) }
+            importAttachment { await ingestPhotoItem(newItem) }
         }
         .sheet(item: $inspectedReceipt) { receipt in
             SentCloudReceiptSheet(receipt: receipt)
@@ -210,19 +227,23 @@ struct ChatDetailView: View {
     }
 
     private var composerArea: some View {
-        VStack(spacing: 4) {
-            if case .onDeviceInkling(let effort) = thread.route {
-                ReasoningEffortPicker(selection: Binding(
-                    get: { effort },
-                    set: { model.updateRoute(.onDeviceInkling(effort: $0), for: thread.id) }
-                ))
+        VStack(alignment: .leading, spacing: 6) {
+            if let activeID = model.streamingThreadID, activeID != thread.id {
+                Button {
+                    model.selectedThreadID = activeID
+                } label: {
+                    Label("View reply in progress", systemImage: "bubble.left.and.bubble.right")
+                        .font(.regentMedium(14, relativeTo: .callout))
+                        .frame(minHeight: 44)
+                }
+                .accessibilityHint("Opens the chat generating a reply. Your draft stays here.")
             }
 
             CoverageNotices(attachments: draft.attachments)
-            if !draft.attachments.isEmpty || isExtractingAttachment {
+            if !draft.attachments.isEmpty || draft.isImporting {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        if isExtractingAttachment {
+                        if draft.isImporting {
                             HStack(spacing: 6) {
                                 ProgressView().controlSize(.small)
                                 Text("Extracting locally…")
@@ -267,91 +288,104 @@ struct ChatDetailView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 if isLocalRoute {
                     Menu {
-                        Button {
+                        Button("Attach File", systemImage: "doc.badge.plus") {
                             showingFileImporter = true
-                        } label: {
-                            Label("Attach PDF / Code / Text (Local)", systemImage: "doc.badge.plus")
                         }
-                        Button {
+                        Button("Read Text from Photo", systemImage: "text.viewfinder") {
                             showingPhotoPicker = true
-                        } label: {
-                            Label("Scan Photo / Screenshot (On-Device OCR)", systemImage: "text.viewfinder")
                         }
                     } label: {
                         Image(systemName: "plus")
-                            .font(.headline.weight(.medium))
+                            .font(.title3.weight(.medium))
                             .foregroundStyle(Color.regentText)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Circle())
+                            .frame(width: 44, height: 44)
+                            .background(Color.regentSurface, in: Circle())
+                            .overlay { Circle().strokeBorder(Color.regentBorder, lineWidth: 1) }
                     }
+                    .disabled(draft.isImporting)
                     .accessibilityLabel("Attach local file or scan photo with on-device OCR")
                 }
 
-                TextField(
-                    thread.toolsEnabled ? "Ask your assistant" : "Message \(modelTitle)",
-                    text: $draft.text,
-                    axis: .vertical
-                )
-                .lineLimit(1...6)
-                .font(.regentBody(16))
-                .foregroundStyle(Color.regentText)
-                .focused($composerFocused)
-                .accessibilityLabel("Message")
-                .frame(minHeight: 44)
-                .padding(.horizontal, 2)
+                HStack(alignment: .bottom, spacing: 2) {
+                    TextField(
+                        thread.toolsEnabled ? "Ask your assistant" : "Message \(modelTitle)",
+                        text: $draft.text,
+                        axis: .vertical
+                    )
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...((verticalSizeClass == .compact || typeSize.isAccessibilitySize) ? 3 : 6))
+                    .font(.regentBody(17))
+                    .foregroundStyle(Color.regentText)
+                    .focused($composerFocused)
+                    .onSubmit {
+                        // Command-Return also ends native editing. Restore it after submission.
+                        Task { @MainActor in
+                            if model.pendingCloudReview == nil { composerFocused = true }
+                        }
+                    }
+                    .accessibilityLabel("Message")
+                    .padding(.vertical, 9)
+                    .frame(minHeight: 44)
+                    .padding(.leading, 15)
 
-                if model.streamingThreadID == thread.id {
-                    Button(action: model.stopStreaming) {
-                        Label("Stop", systemImage: "stop.fill")
-                            .font(.regentSemiBold(14))
-                            .foregroundStyle(Color.regentOnAccent)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
-                            .background(Color.regentError, in: Capsule())
+                    if model.streamingThreadID == thread.id {
+                        Button(action: model.stopStreaming) {
+                            Label("Stop", systemImage: "stop.fill")
+                                .font(.regentSemiBold(13, relativeTo: .callout))
+                                .foregroundStyle(Color.regentOnAccent)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 32)
+                                .background(Color.regentError, in: Capsule())
+                                .padding(.trailing, 6)
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(RegentPressScaleButtonStyle())
+                        .accessibilityLabel("Stop generating")
+                    } else {
+                        Button(action: sendDraft) {
+                            Image(systemName: "arrow.up")
+                                .font(.headline.weight(.semibold))
+                                .foregroundStyle(canSend ? Color.regentOnAccent : Color.regentTextMuted)
+                                .frame(width: 32, height: 32)
+                                .background(canSend ? Color.regentAccent : Color.regentSurfaceElevated, in: Circle())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RegentPressScaleButtonStyle())
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(!canSend)
+                        .accessibilityLabel("Send message")
                     }
-                    .buttonStyle(RegentPressScaleButtonStyle())
-                    .accessibilityLabel("Stop generating")
-                } else {
-                    let empty = draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.attachments.isEmpty
-                    Button(action: sendDraft) {
-                        Image(systemName: "arrow.up")
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(empty ? Color.regentTextMuted : Color.regentOnAccent)
-                            .frame(width: 40, height: 40)
-                            .background(empty ? Color.regentSurfaceElevated : Color.regentAccent, in: Circle())
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .buttonStyle(RegentPressScaleButtonStyle())
-                    .disabled(empty)
-                    .accessibilityLabel("Send message")
+                }
+                .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: 22))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22)
+                        .strokeBorder(Color.regentBorder, lineWidth: 1)
+                        .allowsHitTesting(false)
                 }
             }
-            .padding(.horizontal, 3)
-        }
-        .padding(6)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: RegentRadius.outer))
-        .overlay {
-            RoundedRectangle(cornerRadius: RegentRadius.outer)
-                .strokeBorder(Color.regentBorder, lineWidth: 0.75)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.vertical, 6)
+        .background(Color.regentBg)
         .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: draft.attachments.count)
     }
 
     private func sendDraft() {
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !draft.attachments.isEmpty else { return }
-        let attachments = draft.attachments
-        composerFocused = false
         followsLatest = true
-        model.sendUserMessage(text, attachments: attachments, in: thread.id)
+        model.sendUserMessage(draft.text, attachments: draft.attachments, in: thread.id)
         if model.errorMessage == nil { sentCount += 1 }
     }
 
+    private func importAttachment(_ read: @escaping @MainActor () async -> Void) {
+        draft.isImporting = true
+        Task {
+            defer { draft.isImporting = false }
+            await read()
+        }
+    }
+
     private func ingestFiles(_ urls: [URL]) async {
-        isExtractingAttachment = true
-        defer { isExtractingAttachment = false }
         for url in urls {
             do {
                 let extracted = try await LocalDocumentExtractor.extractFromFile(at: url)
@@ -363,8 +397,6 @@ struct ChatDetailView: View {
     }
 
     private func ingestPhotoItem(_ item: PhotosPickerItem) async {
-        isExtractingAttachment = true
-        defer { isExtractingAttachment = false }
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else { return }
             let extracted = try await LocalDocumentExtractor.extractFromImageData(data, suggestedName: "Photo OCR")
@@ -941,6 +973,7 @@ private struct OnDeviceDownloadBanner: View {
 private struct EmptyChatWelcomeView: View {
     let thread: ChatThread
     let hasLocalMemory: Bool
+    let showSuggestions: Bool
     let onSelectPrompt: (String) -> Void
 
     private var suggestions: [(symbol: String, prompt: String)] {
@@ -986,32 +1019,38 @@ private struct EmptyChatWelcomeView: View {
             }
             .staggeredEntrance(0)
 
-            VStack(spacing: 8) {
-                ForEach(suggestions.indices, id: \.self) { index in
-                    let item = suggestions[index]
-                    Button {
-                        onSelectPrompt(item.prompt)
-                    } label: {
-                        HStack(spacing: RegentSpacing.sm) {
-                            Image(systemName: item.symbol)
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(Color.regentAccent)
-                                .frame(width: 24)
-                            Text(item.prompt)
-                                .font(.regentMedium(14, relativeTo: .callout))
-                                .foregroundStyle(Color.regentText)
-                                .multilineTextAlignment(.leading)
-                            Spacer(minLength: 0)
-                            Image(systemName: "arrow.up.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.regentTextMuted)
-                        }
-                        .regentCard(padding: 14)
+            if showSuggestions {
+                suggestionButtons
+            }
+        }
+    }
+
+    private var suggestionButtons: some View {
+        VStack(spacing: 8) {
+            ForEach(suggestions.indices, id: \.self) { index in
+                let item = suggestions[index]
+                Button {
+                    onSelectPrompt(item.prompt)
+                } label: {
+                    HStack(spacing: RegentSpacing.sm) {
+                        Image(systemName: item.symbol)
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(Color.regentAccent)
+                            .frame(width: 24)
+                        Text(item.prompt)
+                            .font(.regentMedium(14, relativeTo: .callout))
+                            .foregroundStyle(Color.regentText)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.regentTextMuted)
                     }
-                    .buttonStyle(RegentPressScaleButtonStyle())
-                    .accessibilityHint("Sends this question to the selected model.")
-                    .staggeredEntrance(index + 1)
+                    .regentCard(padding: 14)
                 }
+                .buttonStyle(RegentPressScaleButtonStyle())
+                .accessibilityHint("Puts this question in your message to edit or send.")
+                .staggeredEntrance(index + 1)
             }
         }
     }
