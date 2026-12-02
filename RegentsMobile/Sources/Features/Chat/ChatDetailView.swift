@@ -563,7 +563,17 @@ private struct ChatMessageRow: View {
                         Text(message.wasStopped ? "Response stopped." : "No answer was generated.")
                             .font(.regentBody(13))
                             .foregroundStyle(Color.regentTextMuted)
-                        if message.text.isEmpty { retryAction }
+                        if message.text.isEmpty, !model.isStreaming {
+                            Button(action: retryReply) {
+                                Label("Retry", systemImage: "arrow.clockwise")
+                                    .font(.regentMedium(14, relativeTo: .callout))
+                                    .padding(.horizontal, 6)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Color.regentAccent)
+                        }
                     }
                 }
 
@@ -652,7 +662,9 @@ private struct ChatMessageRow: View {
                 }
                 .accessibilityHint("Copies the entire answer.")
 
-                retryAction
+                if !model.isStreaming {
+                    actionPill("Retry", symbol: "arrow.clockwise", tint: .regentTextMuted, action: retryReply)
+                }
 
                 // Offline Read-Aloud (Cloak LocalVoice)
                 let isSpeaking = model.speechPlayer.speakingMessageID == message.id
@@ -695,12 +707,8 @@ private struct ChatMessageRow: View {
         }
     }
 
-    @ViewBuilder private var retryAction: some View {
-        if !model.isStreaming {
-            actionPill("Retry", symbol: "arrow.clockwise", tint: .regentTextMuted) {
-                model.regenerateAssistantMessage(messageID: message.id, in: thread.id)
-            }
-        }
+    private func retryReply() {
+        model.regenerateAssistantMessage(messageID: message.id, in: thread.id)
     }
 
     @ViewBuilder private var receiptAction: some View {
