@@ -240,6 +240,8 @@ struct SendUSDCSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var recipientAddress: String
+    @Environment(\.locale) private var locale
+    private var enteredAmount: BaseUSDC? { BaseUSDC.parseUserAmount(amountText, locale: locale) }
     @State private var amountText = ""
     @State private var isSending = false
     @State private var localError: String?
@@ -278,9 +280,14 @@ struct SendUSDCSheet: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
-                    TextField("Amount (USDC, e.g. 5.00)", text: $amountText)
+                    TextField("Amount (USDC)", text: $amountText)
                         .keyboardType(.decimalPad)
                         .font(.regentMono(16))
+                    if !amountText.isEmpty && enteredAmount == nil {
+                        Text("Enter a positive amount with up to six decimal places. Use \(locale.decimalSeparator ?? ".") for decimals and omit thousands separators.")
+                            .font(.regentBody(12))
+                            .foregroundStyle(Color.regentTextMuted)
+                    }
                 }
 
                 if let localError {
@@ -298,11 +305,11 @@ struct SendUSDCSheet: View {
                         if isSending {
                             ProgressView()
                         } else {
-                            Text("Sign & Send Base USDC")
+                            Text(enteredAmount.map { "Sign & Send \($0.description)" } ?? "Sign & Send Base USDC")
                                 .frame(maxWidth: .infinity)
                         }
                     }
-                    .disabled(!model.allowsLiveActions || isSending || EVMAddress(recipientAddress) == nil || BaseUSDC.parse(amountText) == nil)
+                    .disabled(!model.allowsLiveActions || isSending || EVMAddress(recipientAddress) == nil || enteredAmount == nil)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -320,7 +327,7 @@ struct SendUSDCSheet: View {
 
     private func submitTransfer() async {
         guard let to = EVMAddress(recipientAddress),
-              let amount = BaseUSDC.parse(amountText)
+              let amount = enteredAmount
         else {
             localError = "Enter a valid Base 0x address and positive USDC amount (up to 6 decimals)."
             return
@@ -405,7 +412,9 @@ struct ReceiveUSDCSheet: View {
 private struct VeniceX402TopUpSheet: View {
     @Bindable var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var amountText = "5.00"
+    @Environment(\.locale) private var locale
+    private var enteredAmount: BaseUSDC? { BaseUSDC.parseUserAmount(amountText, locale: locale) }
+    @State private var amountText = "5"
     @State private var isSubmitting = false
     @State private var localError: String?
 
@@ -413,9 +422,14 @@ private struct VeniceX402TopUpSheet: View {
         NavigationStack {
             Form {
                 Section("Base USDC x402 Top-Up") {
-                    TextField("Amount (USDC, e.g. 5.00)", text: $amountText)
+                    TextField("Amount (USDC)", text: $amountText)
                         .keyboardType(.decimalPad)
                         .font(.regentMono(16))
+                    if !amountText.isEmpty && enteredAmount == nil {
+                        Text("Enter a positive amount with up to six decimal places. Use \(locale.decimalSeparator ?? ".") for decimals and omit thousands separators.")
+                            .font(.regentBody(12))
+                            .foregroundStyle(Color.regentTextMuted)
+                    }
 
                     Text("Signs an EIP-3009 USDC authorization on Base mainnet (chain 8453) with your CDP wallet so Venice credits your accountless balance immediately.")
                         .font(.regentBody(12))
@@ -437,11 +451,11 @@ private struct VeniceX402TopUpSheet: View {
                         if isSubmitting {
                             ProgressView()
                         } else {
-                            Text("Sign EIP-3009 Top-Up")
+                            Text(enteredAmount.map { "Sign \($0.description) Top-Up" } ?? "Sign USDC Top-Up")
                                 .frame(maxWidth: .infinity)
                         }
                     }
-                    .disabled(!model.allowsLiveActions || isSubmitting || BaseUSDC.parse(amountText) == nil)
+                    .disabled(!model.allowsLiveActions || isSubmitting || enteredAmount == nil)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -460,7 +474,7 @@ private struct VeniceX402TopUpSheet: View {
     }
 
     private func topUp() async {
-        guard let amount = BaseUSDC.parse(amountText) else { return }
+        guard let amount = enteredAmount else { return }
         localError = nil
         isSubmitting = true
         defer { isSubmitting = false }

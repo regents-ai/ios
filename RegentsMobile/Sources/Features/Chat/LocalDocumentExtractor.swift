@@ -36,8 +36,9 @@ enum LocalDocumentExtractor {
         let byteCount = (attrs?[.size] as? Int) ?? 0
 
         if ext == "pdf" {
-            let text = try extractPDFText(at: url)
-            return LocalAttachment(name: name, kind: .pdf, extractedText: clamp(text), byteCount: byteCount)
+            return try await Task.detached(priority: .userInitiated) {
+                try extractPDF(at: url, byteCount: byteCount)
+            }.value
         }
 
         if ["png", "jpg", "jpeg", "heic", "webp", "tiff"].contains(ext) {
@@ -55,8 +56,9 @@ enum LocalDocumentExtractor {
         return LocalAttachment(
             name: name,
             kind: .textFile,
-            extractedText: clamp(trimmed),
-            byteCount: data.count
+            extractedText: String(trimmed.prefix(maxExtractedCharacters)),
+            byteCount: data.count,
+            coverageNotice: trimmed.count > maxExtractedCharacters ? "Only the first 16,000 characters are included." : nil
         )
     }
 
@@ -72,35 +74,64 @@ enum LocalDocumentExtractor {
         return LocalAttachment(
             name: suggestedName,
             kind: .imageOCR,
-            extractedText: clamp(trimmed),
-            byteCount: data.count
+            extractedText: String(trimmed.prefix(maxExtractedCharacters)),
+            byteCount: data.count,
+            coverageNotice: trimmed.count > maxExtractedCharacters ? "Only the first 16,000 characters are included." : nil
         )
     }
 
-    private static func extractPDFText(at url: URL) throws -> String {
-        guard let doc = PDFDocument(url: url) else {
-            throw LocalAttachmentError.unreadableFile
-        }
-        var pages: [String] = []
-        let pageLimit = min(doc.pageCount, 40)
-        for index in 0 ..< pageLimit {
-            guard let page = doc.page(at: index) else { continue }
-            let text = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !text.isEmpty {
-                pages.append("--- Page \(index + 1) ---\n\(text)")
-            } else if let thumbnail = page.thumbnail(of: CGSize(width: 1400, height: 1800), for: .mediaBox).cgImage,
-                      let ocr = try? recognizeText(in: thumbnail),
-                      !ocr.isEmpty
-            {
-                pages.append("--- Page \(index + 1) (OCR) ---\n\(ocr)")
-            }
-            if pages.reduce(0, { $0 + $1.count }) >= maxExtractedCharacters {
+    private static func extractPDF(at url: URL, byteCount: Int) throws -> LocalAttachment {
+        guard let doc = PDFDocument(url: url) else { throw LocalAttachmentError.unreadableFile }
+        var output = ""
+        var remaining = maxExtractedCharacters
+        var unreadable: [ClosedRange<Int>] = []
+        var notice: [String] = []
+        for index in 0 ..< doc.pageCount {
+            try Task.checkCancellation()
+            let number = index + 1
+            let header = (output.isEmpty ? "" : "\n\n") + "--- Page \(number) ---\n"
+            if remaining <= header.count {
+                notice.append(number == doc.pageCount
+                    ? "Page \(number) was omitted at the 16,000-character limit."
+                    : "Pages \(number)–\(doc.pageCount) were omitted at the 16,000-character limit.")
                 break
             }
+            let text: String? = autoreleasepool {
+                guard let page = doc.page(at: index) else { return nil }
+                if let text = page.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                    return text
+                }
+                guard let image = page.thumbnail(of: CGSize(width: 1400, height: 1800), for: .mediaBox).cgImage else { return nil }
+                return try? recognizeText(in: image)
+            }
+            guard let text, !text.isEmpty else {
+                if let previous = unreadable.last, previous.upperBound == number - 1 {
+                    unreadable[unreadable.count - 1] = previous.lowerBound...number
+                } else {
+                    unreadable.append(number...number)
+                }
+                continue
+            }
+            remaining -= header.count
+            output += header + text.prefix(remaining)
+            if text.count > remaining {
+                notice.append("Only part of page \(number) of \(doc.pageCount) is included at the 16,000-character limit.")
+                if number < doc.pageCount { notice.append("Later pages were omitted.") }
+                break
+            }
+            remaining -= text.count
         }
-        let combined = pages.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !combined.isEmpty else { throw LocalAttachmentError.emptyContent }
-        return combined
+        guard !output.isEmpty else { throw LocalAttachmentError.emptyContent }
+        if !unreadable.isEmpty {
+            let numbers = unreadable.map { range in
+                range.lowerBound == range.upperBound ? String(range.lowerBound) : "\(range.lowerBound)–\(range.upperBound)"
+            }.joined(separator: ", ")
+            notice.append("Pages without readable text: \(numbers).")
+        }
+        return LocalAttachment(
+            name: url.lastPathComponent, kind: .pdf, extractedText: output, byteCount: byteCount,
+            coverageNotice: notice.isEmpty ? nil : notice.joined(separator: " ")
+        )
     }
 
     private static func recognizeText(in cgImage: CGImage) throws -> String {
@@ -111,10 +142,5 @@ enum LocalDocumentExtractor {
         try handler.perform([request])
         let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
         return lines.joined(separator: "\n")
-    }
-
-    private static func clamp(_ text: String) -> String {
-        guard text.count > maxExtractedCharacters else { return text }
-        return String(text.prefix(maxExtractedCharacters)) + "\n\n[Truncated to fit on-device context window]"
     }
 }

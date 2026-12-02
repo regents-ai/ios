@@ -149,7 +149,7 @@ struct CloakControlDeckSheet: View {
                 } header: {
                     Text("Model weights · 9.45 GB")
                 } footer: {
-                    Text("Import an existing checkpoint folder from Files, or download the 72 model files here.")
+                    Text("A first install needs 13 GB free. You can also import an existing checkpoint folder from Files.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .disabled(!model.allowsLiveActions)
@@ -376,7 +376,7 @@ struct CloakControlDeckSheet: View {
             }
         case .notInstalled:
             HStack {
-                Text("Not downloaded yet")
+                Text("Download Inkling for offline chat")
                     .font(.regentBody(13))
                     .foregroundStyle(Color.regentTextMuted)
                 Spacer()

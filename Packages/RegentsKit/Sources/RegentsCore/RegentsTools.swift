@@ -41,7 +41,7 @@ public struct RegentsToolSpec: Sendable, Equatable {
         RegentsToolSpec(
             name: "draft_agent_payment",
             description: "Draft a Base USDC transfer to an agent or Base address for the user to review and sign on their phone. Never moves funds automatically.",
-            parametersJSON: #"{"type":"object","properties":{"recipient":{"type":"string","description":"Agent name or 0x Base address"},"amount_usdc":{"type":"string","description":"USDC amount, e.g. 5.00"},"note":{"type":"string","description":"Short reason shown on the approval card"}},"required":["recipient","amount_usdc"],"additionalProperties":false}"#
+            parametersJSON: #"{"type":"object","properties":{"recipient":{"type":"string","description":"Agent name or 0x Base address"},"amount_usdc":{"type":"string","description":"Positive USDC amount with a decimal point and no grouping separators, e.g. 5.00"},"note":{"type":"string","description":"Short reason shown on the approval card"}},"required":["recipient","amount_usdc"],"additionalProperties":false}"#
         ),
     ]
 
@@ -136,10 +136,10 @@ public enum RegentsToolExecutor {
             guard let rawRecipient = (args["recipient"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !rawRecipient.isEmpty,
                   let rawAmount = args["amount_usdc"] as? String,
-                  let amount = BaseUSDC.parse(rawAmount)
+                  let amount = BaseUSDC.parseUserAmount(rawAmount, locale: Locale(identifier: "en_US_POSIX"))
             else {
                 return RegentsToolExecutionResult(
-                    outputJSON: encodeJSON(["error": "recipient and positive amount_usdc (up to 6 decimals) are required"])
+                    outputJSON: encodeJSON(["error": "recipient and a positive amount_usdc with up to 6 decimals and no grouping separators are required"])
                 )
             }
 

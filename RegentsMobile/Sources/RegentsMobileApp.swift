@@ -273,10 +273,17 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         let center = UNUserNotificationCenter.current()
         center.setNotificationCategories([category])
         Task {
-            let granted = (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false
-            if granted {
+            let status = await center.notificationSettings().authorizationStatus
+            if status == .authorized || status == .provisional || status == .ephemeral {
                 UIApplication.shared.registerForRemoteNotifications()
             }
+        }
+    }
+
+    static func requestPaymentNotifications() async {
+        let center = UNUserNotificationCenter.current()
+        if (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) == true {
+            UIApplication.shared.registerForRemoteNotifications()
         }
     }
 

@@ -103,7 +103,7 @@ struct SettingsView: View {
                 } header: {
                     Text("On-Device Model (Apple Silicon MLX)")
                 } footer: {
-                    Text("Weights (~9.45 GB, 72 files) are stored in Application Support with iCloud Backup disabled and verified via streaming SHA-256.")
+                    Text("The 9.45 GB download needs 13 GB free for a first install. Files are stored in Application Support with iCloud Backup disabled and verified via streaming SHA-256.")
                 }
 
                 // MARK: - Venice AI Private Cloud
@@ -305,7 +305,7 @@ struct SettingsView: View {
             }
 
         case .notInstalled:
-            Button("Download Inkling 2 Mini (9.45 GB)") {
+            Button("Download Inkling for offline chat") {
                 Task { await model.modelManager.startDownload() }
             }
             .disabled(!model.hardwareStatus.canRunOnDevice)

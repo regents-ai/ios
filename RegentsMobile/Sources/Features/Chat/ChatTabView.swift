@@ -19,7 +19,8 @@ struct ChatTabView: View {
                 if let thread = model.activeThread {
                     ChatDetailView(model: model, thread: thread, modelTitle: modelTitle, openControlDeck: {
                         model.showingControlDeckSheet = true
-                    })
+                    }, draft: model.draft(for: thread.id))
+                    .id(thread.id)
                 } else {
                     RegentEmptyState(
                         symbol: "bubble.left.and.text.bubble.right",
@@ -100,7 +101,7 @@ struct ChatTabView: View {
             .sheet(isPresented: $model.showingControlDeckSheet) {
                 CloakControlDeckSheet(model: model)
             }
-            .sheet(item: $model.pendingCloudReview) { prepared in
+            .sheet(item: $model.pendingCloudReview, onDismiss: model.cancelPendingCloudReview) { prepared in
                 CloudRequestReviewSheet(
                     prepared: prepared,
                     onSend: { model.approvePendingCloudReview() },
@@ -114,18 +115,18 @@ struct ChatTabView: View {
                     set: { if !$0 { model.cancelProviderSwitch() } }
                 ),
                 presenting: model.pendingProviderSwitch
-            ) { _ in
+            ) { pending in
                 Button("Start New Thread") {
-                    model.confirmProviderSwitchNewThread()
+                    model.confirmProviderSwitchNewThread(pending)
                 }
                 Button("Send All Thread Context") {
-                    model.confirmProviderSwitchSendContext()
+                    model.confirmProviderSwitchSendContext(pending)
                 }
                 Button("Cancel", role: .cancel) {
                     model.cancelProviderSwitch()
                 }
             } message: { pending in
-                Text("This thread has \(pending.priorMessageCount) earlier message(s) from \(pending.from.shortProviderName). Start a fresh thread on \(pending.to.shortProviderName), or send the existing context (shielded by Privacy Shield)?")
+                Text("Start a fresh thread on \(pending.to.shortProviderName), or include this thread’s instructions and \(pending.priorMessageCount) earlier messages in the cloud request?")
             }
         }
     }

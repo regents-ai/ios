@@ -61,9 +61,12 @@ struct CloudRequestReviewSheet: View {
 
                 Section("Included Context") {
                     Text(prepared.priorTurnCount == 0
-                         ? "Current message only (no earlier turns)."
-                         : "Current message plus \(prepared.priorTurnCount) earlier message(s).")
-                        .font(.regentBody(13))
+                         ? "No earlier messages included."
+                         : "Includes \(prepared.priorTurnCount) earlier messages.")
+                    if prepared.wireMessages.contains(where: { $0.role == "system" }) {
+                        Text("Thread instructions are included.")
+                            .font(.regentBody(13))
+                    }
 
                     if prepared.wireMessages.count > 1 {
                         DisclosureGroup("Inspect all \(prepared.wireMessages.count) wire messages", isExpanded: $showWireMessages) {

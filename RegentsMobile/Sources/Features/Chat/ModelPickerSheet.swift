@@ -292,7 +292,7 @@ struct ModelPickerSheet: View {
 
         case .notInstalled:
             HStack {
-                Text("9.45 GB checkpoint not downloaded")
+                Text("Offline chat · 9.45 GB download. A first install needs 13 GB free.")
                     .font(.regentMono(11, relativeTo: .caption2))
                     .foregroundStyle(Color.regentTextMuted)
                 Spacer()

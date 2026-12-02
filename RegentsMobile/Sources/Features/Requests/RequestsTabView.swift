@@ -28,7 +28,7 @@ struct RequestsTabView: View {
                         .padding(RegentSpacing.md)
                     }
                     .background(Color.regentBg)
-                } else if model.paymentRequests.isEmpty && !model.isRefreshingRequests {
+                } else if model.paymentRequests.isEmpty && model.requestsLoadState == .loaded {
                     ScrollView {
                         RegentEmptyState(
                             symbol: "checkmark.seal", title: "You’re all caught up",
@@ -40,6 +40,15 @@ struct RequestsTabView: View {
                     .background(Color.regentBg)
                 } else {
                     List {
+                        if case .failed(let message) = model.requestsLoadState {
+                            RegentEmptyState(symbol: "arrow.clockwise", title: "Couldn’t load requests",
+                                             detail: message, actionTitle: "Retry") {
+                                Task { await model.refreshPaymentRequests() }
+                            }
+                            .listRowSeparator(.hidden)
+                        } else if model.paymentRequests.isEmpty {
+                            ProgressView("Loading requests…")
+                        }
                         if !waitingRequests.isEmpty {
                             Section("Waiting for Your Signature") {
                                 ForEach(waitingRequests) { request in

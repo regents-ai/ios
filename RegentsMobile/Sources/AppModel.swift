@@ -76,7 +76,11 @@ final class AppModel {
     private(set) var agentBalancesAvailable = true
     private(set) var paymentRequests: [MobilePaymentRequest] = []
     private(set) var isRefreshingAgents = false
-    private(set) var isRefreshingRequests = false
+    enum RequestsLoadState: Equatable {
+        case idle, loading, loaded, failed(String)
+    }
+    private(set) var requestsLoadState: RequestsLoadState = .idle
+    private var latestRequestsRefresh: UUID?
 
     var waitingPaymentRequestCount: Int {
         paymentRequests.filter { $0.status == .waiting }.count
@@ -139,8 +143,20 @@ final class AppModel {
 
     var pendingCloudReview: PreparedCloudRequest?
     var pendingProviderSwitch: PendingProviderSwitch?
-    private var pendingReviewThreadID: UUID?
-    private var pendingReviewUserMessageText: String?
+    private struct ProposedTurn {
+        let thread: ChatThread
+        let sourceID: UUID
+        let clearsDraft: Bool
+    }
+    private var pendingTurn: (proposed: ProposedTurn, source: ChatThread)?
+    @ObservationIgnored private var drafts: [UUID: ChatDraft] = [:]
+
+    func draft(for threadID: UUID) -> ChatDraft {
+        if let draft = drafts[threadID] { return draft }
+        let draft = ChatDraft()
+        drafts[threadID] = draft
+        return draft
+    }
 
     // MARK: - Cloak Private Remote Models (Venice & Boundless)
 
@@ -511,6 +527,8 @@ final class AppModel {
         portfolio = nil
         agents = []
         paymentRequests = []
+        requestsLoadState = .idle
+        latestRequestsRefresh = nil
         veniceBalance = nil
         statusMessage = "Signed out."
     }
@@ -558,13 +576,18 @@ final class AppModel {
     }
 
     func refreshPaymentRequests() async {
-        guard let api = apiClient else { return }
-        isRefreshingRequests = true
-        defer { isRefreshingRequests = false }
+        guard let userID = session?.privyUserID, let api = apiClient else { return }
+        let refreshID = UUID()
+        latestRequestsRefresh = refreshID
+        requestsLoadState = .loading
         do {
-            paymentRequests = try await api.listPaymentRequests()
+            let result = try await api.listPaymentRequests()
+            guard session?.privyUserID == userID, latestRequestsRefresh == refreshID else { return }
+            paymentRequests = result
+            requestsLoadState = .loaded
         } catch {
-            errorMessage = error.localizedDescription
+            guard session?.privyUserID == userID, latestRequestsRefresh == refreshID else { return }
+            requestsLoadState = .failed(error.localizedDescription)
         }
     }
 
@@ -660,6 +683,7 @@ final class AppModel {
     func confirmAgentPairing(code: String) async throws -> MobileAgent {
         guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
         let agent = try await api.confirmPairing(code: code)
+        await RegentsAppDelegate.requestPaymentNotifications()
         await refreshAgents()
         return agent
     }
@@ -823,7 +847,7 @@ final class AppModel {
             title: "New Chat",
             route: chosen,
             toolsEnabled: toolsEnabled,
-            systemPrompt: activeThread?.systemPrompt ?? "",
+            systemPrompt: "",
             parameters: activeThread?.parameters ?? .balanced
         )
         threads.insert(thread, at: 0)
@@ -833,6 +857,8 @@ final class AppModel {
     }
 
     func deleteThread(id: UUID) {
+        drafts[id] = nil
+        if pendingTurn?.proposed.sourceID == id { cancelPendingCloudReview() }
         threads.removeAll { $0.id == id }
         if threads.isEmpty {
             _ = createNewThread()
@@ -857,7 +883,7 @@ final class AppModel {
 
         let current = threads[idx].route
         let crossesPrivacyBoundary = (current.shortProviderName != newRoute.shortProviderName)
-            && !threads[idx].messages.isEmpty
+            && (!threads[idx].messages.isEmpty || !threads[idx].systemPrompt.isEmpty)
             && newRoute.privacyBoundary.leavesDevice
 
         if crossesPrivacyBoundary {
@@ -873,14 +899,12 @@ final class AppModel {
         updateRoute(newRoute, for: threadID)
     }
 
-    func confirmProviderSwitchNewThread() {
-        guard let pending = pendingProviderSwitch else { return }
+    func confirmProviderSwitchNewThread(_ pending: PendingProviderSwitch) {
         pendingProviderSwitch = nil
         _ = createNewThread(route: pending.to, toolsEnabled: activeThread?.toolsEnabled ?? false)
     }
 
-    func confirmProviderSwitchSendContext() {
-        guard let pending = pendingProviderSwitch else { return }
+    func confirmProviderSwitchSendContext(_ pending: PendingProviderSwitch) {
         pendingProviderSwitch = nil
         updateRoute(pending.to, for: pending.threadID)
     }
@@ -933,19 +957,22 @@ final class AppModel {
         guard let source = threads.first(where: { $0.id == threadID }),
               let pos = source.messages.firstIndex(where: { $0.id == messageID })
         else { return }
-        let sliced = Array(source.messages[...pos])
-        let forked = ChatThread(
+        let forked = branch(of: source, messages: Array(source.messages[...pos]))
+        threads.insert(forked, at: 0)
+        selectedThreadID = forked.id
+        persistThreads()
+        statusMessage = "Forked chat at selected message."
+    }
+
+    private func branch(of source: ChatThread, messages: [ChatMessage]) -> ChatThread {
+        ChatThread(
             title: "\(source.title) (Fork)",
             route: source.route,
             toolsEnabled: source.toolsEnabled,
             systemPrompt: source.systemPrompt,
             parameters: source.parameters,
-            messages: sliced
+            messages: messages
         )
-        threads.insert(forked, at: 0)
-        selectedThreadID = forked.id
-        persistThreads()
-        statusMessage = "Forked chat at selected message."
     }
 
     /// Cloak's "Try a cloud model…" linked continuation: takes the user's question from a local
@@ -960,32 +987,29 @@ final class AppModel {
     }
 
     func regenerateAssistantMessage(messageID: UUID, in threadID: UUID) {
-        guard let idx = threads.firstIndex(where: { $0.id == threadID }),
-              let mIdx = threads[idx].messages.firstIndex(where: { $0.id == messageID })
+        guard let source = threads.first(where: { $0.id == threadID }),
+              let pos = source.messages.firstIndex(where: { $0.id == messageID && $0.role == .assistant })
         else { return }
-        stopStreaming()
-        threads[idx].messages.removeSubrange(mIdx...)
-        threads[idx].updatedAt = Date()
-        persistThreads()
-        Task { await inklingEngine.clearKVCache() }
-        dispatchCurrentTurn(threadID: threadID)
+        var thread = source
+        let preceding = Array(source.messages[..<pos])
+        if pos + 1 < source.messages.count {
+            thread = branch(of: source, messages: preceding)
+        } else {
+            thread.messages = preceding
+        }
+        dispatch(ProposedTurn(thread: thread, sourceID: source.id, clearsDraft: false))
     }
 
     func editAndResendUserMessage(messageID: UUID, newText: String, in threadID: UUID) {
         let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let idx = threads.firstIndex(where: { $0.id == threadID }),
-              let mIdx = threads[idx].messages.firstIndex(where: { $0.id == messageID })
+        guard !trimmed.isEmpty, let source = threads.first(where: { $0.id == threadID }),
+              let pos = source.messages.firstIndex(where: { $0.id == messageID && $0.role == .user })
         else { return }
-        stopStreaming()
-        threads[idx].messages[mIdx].text = trimmed
-        if mIdx + 1 < threads[idx].messages.count {
-            threads[idx].messages.removeSubrange((mIdx + 1)...)
-        }
-        threads[idx].updatedAt = Date()
-        persistThreads()
-        Task { await inklingEngine.clearKVCache() }
-        dispatchCurrentTurn(threadID: threadID)
+        var thread = pos + 1 < source.messages.count
+            ? branch(of: source, messages: Array(source.messages[...pos]))
+            : source
+        thread.messages[pos].text = trimmed
+        dispatch(ProposedTurn(thread: thread, sourceID: source.id, clearsDraft: false))
     }
 
     func stopStreaming() {
@@ -1005,70 +1029,87 @@ final class AppModel {
     func sendUserMessage(_ text: String, attachments: [LocalAttachment] = [], in threadID: UUID) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (!trimmed.isEmpty || !attachments.isEmpty),
-              let idx = threads.firstIndex(where: { $0.id == threadID })
+              var thread = threads.first(where: { $0.id == threadID })
         else { return }
-
-        let thread = threads[idx]
-        if thread.route.privacyBoundary.leavesDevice && !allowedConnections.allowsRemoteAI {
-            errorMessage = allowedConnections.refusalMessage(for: thread.route.shortProviderName)
+        if thread.route.privacyBoundary.leavesDevice && !attachments.isEmpty {
+            errorMessage = "Attachments stay on this device. Remove them or choose Inkling to send."
             return
         }
+        thread.messages.append(ChatMessage(role: .user, text: trimmed, attachments: attachments))
+        if thread.title == "New Chat" {
+            thread.title = String((trimmed.isEmpty ? attachments.first?.name ?? "Attachment" : trimmed).prefix(42))
+        }
+        dispatch(ProposedTurn(thread: thread, sourceID: threadID, clearsDraft: true))
+    }
 
-        // Cloak Secret Tripwire: block private keys / seed phrases / API keys BEFORE leaving device.
-        if thread.route.privacyBoundary.leavesDevice && privacyShieldPolicy.blockSecrets {
-            let findings = SecretTripwire.scan(trimmed)
-            if !findings.isEmpty {
-                errorMessage = PrivacyShieldError.secretBlocked(findings).localizedDescription
+    private func dispatch(_ turn: ProposedTurn) {
+        let thread = turn.thread
+        var prepared: PreparedCloudRequest?
+        if thread.route.privacyBoundary.leavesDevice {
+            guard allowedConnections.allowsRemoteAI else {
+                errorMessage = allowedConnections.refusalMessage(for: thread.route.shortProviderName)
+                return
+            }
+            do {
+                prepared = try prepareCloudRequest(for: thread)
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+            if reviewBeforeCloudSend, let source = threads.first(where: { $0.id == turn.sourceID }) {
+                pendingTurn = (turn, source)
+                pendingCloudReview = prepared
                 return
             }
         }
-
-        let userMsg = ChatMessage(
-            role: .user,
-            text: trimmed,
-            attachments: thread.route.privacyBoundary.leavesDevice ? [] : attachments
-        )
-        threads[idx].messages.append(userMsg)
-        if threads[idx].title == "New Chat" {
-            let titleSource = trimmed.isEmpty ? (attachments.first?.name ?? "Attachment") : trimmed
-            threads[idx].title = String(titleSource.prefix(42))
-        }
-        threads[idx].updatedAt = Date()
-        persistThreads()
-
-        dispatchCurrentTurn(threadID: threadID)
+        commit(turn, cloudPrepared: prepared)
     }
 
-    private func dispatchCurrentTurn(threadID: UUID) {
-        guard allowsLiveActions, let thread = threads.first(where: { $0.id == threadID }) else { return }
-
-        if thread.route.privacyBoundary.leavesDevice {
-            do {
-                let prepared = try prepareCloudRequest(for: thread)
-                if reviewBeforeCloudSend {
-                    pendingCloudReview = prepared
-                    pendingReviewThreadID = threadID
-                    return
-                }
-                startAssistantStreaming(threadID: threadID, cloudPrepared: prepared)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
+    private func commit(_ turn: ProposedTurn, cloudPrepared: PreparedCloudRequest?) {
+        guard let idx = threads.firstIndex(where: { $0.id == turn.sourceID }) else { return }
+        if cloudPrepared != nil && !allowedConnections.allowsRemoteAI {
+            errorMessage = allowedConnections.refusalMessage(for: turn.thread.route.shortProviderName)
+            return
+        }
+        stopStreaming()
+        var thread = turn.thread
+        thread.updatedAt = Date()
+        if thread.id == turn.sourceID {
+            threads[idx].messages = thread.messages
+            threads[idx].updatedAt = thread.updatedAt
+            if threads[idx].title == "New Chat" { threads[idx].title = thread.title }
         } else {
-            startAssistantStreaming(threadID: threadID, cloudPrepared: nil)
+            threads.insert(thread, at: 0)
+            selectedThreadID = thread.id
+        }
+        if turn.clearsDraft {
+            drafts[turn.sourceID]?.text = ""
+            drafts[turn.sourceID]?.attachments = []
+        }
+        persistThreads()
+        if allowsLiveActions {
+            startAssistantStreaming(threadID: thread.id, cloudPrepared: cloudPrepared)
         }
     }
 
     func approvePendingCloudReview() {
-        guard let prepared = pendingCloudReview, let threadID = pendingReviewThreadID else { return }
-        pendingCloudReview = nil
-        pendingReviewThreadID = nil
-        startAssistantStreaming(threadID: threadID, cloudPrepared: prepared)
+        guard let prepared = pendingCloudReview, let pending = pendingTurn else { return }
+        cancelPendingCloudReview()
+        guard let current = threads.first(where: { $0.id == pending.source.id }),
+              current.messages == pending.source.messages,
+              current.route == pending.source.route,
+              current.toolsEnabled == pending.source.toolsEnabled,
+              current.systemPrompt == pending.source.systemPrompt,
+              current.parameters == pending.source.parameters else {
+            errorMessage = "This conversation changed during review. Review your message again before sending."
+            return
+        }
+        commit(pending.proposed, cloudPrepared: prepared)
     }
 
     func cancelPendingCloudReview() {
         pendingCloudReview = nil
-        pendingReviewThreadID = nil
+        pendingTurn = nil
     }
 
     private func prepareCloudRequest(for thread: ChatThread) throws -> PreparedCloudRequest {
@@ -1076,30 +1117,29 @@ final class AppModel {
         var totalReplacements = 0
         var wireMessages: [CloudWireMessage] = []
 
-        let combinedSystem = buildSystemPrompt(for: thread, includeLocalMemory: false)
-        if !combinedSystem.isEmpty {
-            wireMessages.append(CloudWireMessage(index: wireMessages.count, role: "system", content: combinedSystem))
-        }
-
-        for msg in thread.messages where msg.role == .user || msg.role == .assistant {
-            if msg.wasStopped && msg.text.isEmpty { continue }
-            var content = msg.text
-            if privacyShieldPolicy.blockSecrets && msg.role == .user {
+        func append(_ text: String, role: String) throws {
+            var content = text
+            if privacyShieldPolicy.blockSecrets {
                 let findings = SecretTripwire.scan(content)
-                if !findings.isEmpty {
-                    throw PrivacyShieldError.secretBlocked(findings)
-                }
+                if !findings.isEmpty { throw PrivacyShieldError.secretBlocked(findings) }
             }
             if privacyShieldPolicy.maskEntities {
                 let (masked, count) = redaction.mask(content, privateTerms: privacyShieldPolicy.privateTerms)
                 content = masked
                 totalReplacements += count
             }
-            wireMessages.append(CloudWireMessage(
-                index: wireMessages.count,
-                role: msg.role.rawValue,
-                content: content
-            ))
+            wireMessages.append(CloudWireMessage(index: wireMessages.count, role: role, content: content))
+        }
+
+        let system = buildSystemPrompt(for: thread, includeLocalMemory: false)
+        if !system.isEmpty { try append(system, role: "system") }
+        let turns = thread.messages.filter { $0.role == .user || $0.role == .assistant }
+        for (index, msg) in turns.enumerated() {
+            // Older builds saved canceled cloud drafts as consecutive user messages.
+            // Only the current user turn and user turns with a following reply have send consent.
+            if msg.role == .user, index + 1 < turns.count, turns[index + 1].role == .user { continue }
+            if msg.wasStopped && msg.text.isEmpty { continue }
+            try append(msg.text, role: msg.role.rawValue)
         }
 
         let outgoingText = wireMessages.last(where: { $0.role == "user" })?.content ?? ""
@@ -1130,7 +1170,6 @@ final class AppModel {
     }
 
     private func startAssistantStreaming(threadID: UUID, cloudPrepared: PreparedCloudRequest?) {
-        stopStreaming()
         streamingThreadID = threadID
         streamingTask = Task { [weak self] in
             guard let self else { return }

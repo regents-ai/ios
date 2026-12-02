@@ -5,6 +5,12 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+@Observable
+final class ChatDraft {
+    var text = ""
+    var attachments: [LocalAttachment] = []
+}
+
 struct ChatDetailView: View {
     @Bindable var model: AppModel
     let thread: ChatThread
@@ -14,8 +20,7 @@ struct ChatDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sentCount = 0
     @State private var followsLatest = true
-    @State private var draftText = ""
-    @State private var draftAttachments: [LocalAttachment] = []
+    @Bindable var draft: ChatDraft
     @State private var showingFileImporter = false
     @State private var showingPhotoPicker = false
     @State private var selectedPhotoItem: PhotosPickerItem?
@@ -74,7 +79,7 @@ struct ChatDetailView: View {
                                 thread: thread,
                                 hasLocalMemory: !model.localMemory.isEmpty,
                                 onSelectPrompt: { prompt in
-                                    draftText = prompt
+                                    draft.text = prompt
                                     sendDraft()
                                 }
                             )
@@ -120,7 +125,6 @@ struct ChatDetailView: View {
                         }
                     }
                 }
-                .id(thread.id)
                 .onChange(of: thread.id) { followsLatest = true }
             }
         }
@@ -214,7 +218,8 @@ struct ChatDetailView: View {
                 ))
             }
 
-            if !draftAttachments.isEmpty || isExtractingAttachment {
+            CoverageNotices(attachments: draft.attachments)
+            if !draft.attachments.isEmpty || isExtractingAttachment {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if isExtractingAttachment {
@@ -229,7 +234,7 @@ struct ChatDetailView: View {
                             .background(Color.regentSurface)
                             .clipShape(Capsule())
                         }
-                        ForEach(draftAttachments) { item in
+                        ForEach(draft.attachments) { item in
                             HStack(spacing: 6) {
                                 Image(systemName: item.kind.symbol)
                                     .font(.caption)
@@ -238,7 +243,7 @@ struct ChatDetailView: View {
                                     .font(.regentMono(11, relativeTo: .caption2))
                                     .fixedSize(horizontal: false, vertical: true)
                                 Button {
-                                    draftAttachments.removeAll { $0.id == item.id }
+                                    draft.attachments.removeAll { $0.id == item.id }
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(.caption)
@@ -284,7 +289,7 @@ struct ChatDetailView: View {
 
                 TextField(
                     thread.toolsEnabled ? "Ask your assistant" : "Message \(modelTitle)",
-                    text: $draftText,
+                    text: $draft.text,
                     axis: .vertical
                 )
                 .lineLimit(1...6)
@@ -307,7 +312,7 @@ struct ChatDetailView: View {
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .accessibilityLabel("Stop generating")
                 } else {
-                    let empty = draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draftAttachments.isEmpty
+                    let empty = draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.attachments.isEmpty
                     Button(action: sendDraft) {
                         Image(systemName: "arrow.up")
                             .font(.headline.weight(.semibold))
@@ -331,15 +336,13 @@ struct ChatDetailView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: draftAttachments.count)
+        .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: draft.attachments.count)
     }
 
     private func sendDraft() {
-        let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !draftAttachments.isEmpty else { return }
-        let attachments = draftAttachments
-        draftText = ""
-        draftAttachments = []
+        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !draft.attachments.isEmpty else { return }
+        let attachments = draft.attachments
         composerFocused = false
         followsLatest = true
         model.sendUserMessage(text, attachments: attachments, in: thread.id)
@@ -352,7 +355,7 @@ struct ChatDetailView: View {
         for url in urls {
             do {
                 let extracted = try await LocalDocumentExtractor.extractFromFile(at: url)
-                draftAttachments.append(extracted)
+                draft.attachments.append(extracted)
             } catch {
                 model.errorMessage = error.localizedDescription
             }
@@ -365,7 +368,7 @@ struct ChatDetailView: View {
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else { return }
             let extracted = try await LocalDocumentExtractor.extractFromImageData(data, suggestedName: "Photo OCR")
-            draftAttachments.append(extracted)
+            draft.attachments.append(extracted)
         } catch {
             model.errorMessage = error.localizedDescription
         }
@@ -443,6 +446,7 @@ private struct ChatMessageRow: View {
         switch message.role {
         case .user:
             VStack(alignment: .trailing, spacing: 6) {
+                CoverageNotices(attachments: message.attachments)
                 if !message.attachments.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(message.attachments) { item in
@@ -876,6 +880,22 @@ private struct MetricsCaptionView: View {
     }
 }
 
+private struct CoverageNotices: View {
+    let attachments: [LocalAttachment]
+
+    var body: some View {
+        ForEach(attachments) { item in
+            if let notice = item.coverageNotice {
+                Text("\(item.name): \(notice)")
+                    .font(.regentBody(12))
+                    .foregroundStyle(Color.regentTextMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+            }
+        }
+    }
+}
+
 private struct OnDeviceDownloadBanner: View {
     @Bindable var model: AppModel
     let openControlDeck: () -> Void
@@ -883,7 +903,7 @@ private struct OnDeviceDownloadBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Inkling 2 Mini Weights Required (9.45 GB)", systemImage: "arrow.down.circle")
+                Label("Download Inkling for offline chat", systemImage: "arrow.down.circle")
                     .font(.regentSemiBold(13))
                     .foregroundStyle(Color.regentText)
                 Spacer()
@@ -900,7 +920,7 @@ private struct OnDeviceDownloadBanner: View {
                     .fixedSize(horizontal: false, vertical: true)
             default:
                 HStack(spacing: 10) {
-                    Text("Download from Hugging Face or import an existing folder via Control Deck.")
+                    Text("9.45 GB download. A first install needs 13 GB free.")
                         .font(.regentBody(12))
                         .foregroundStyle(Color.regentTextMuted)
                     Spacer()

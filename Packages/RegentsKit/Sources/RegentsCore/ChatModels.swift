@@ -187,6 +187,7 @@ public struct LocalAttachment: Codable, Sendable, Equatable, Identifiable {
     public let name: String
     public let kind: Kind
     public let extractedText: String
+    public let coverageNotice: String?
     public let byteCount: Int
 
     public init(
@@ -194,11 +195,13 @@ public struct LocalAttachment: Codable, Sendable, Equatable, Identifiable {
         name: String,
         kind: Kind,
         extractedText: String,
-        byteCount: Int
+        byteCount: Int,
+        coverageNotice: String? = nil
     ) {
         self.id = id
         self.name = name
         self.kind = kind
+        self.coverageNotice = coverageNotice
         self.extractedText = extractedText
         self.byteCount = byteCount
     }
@@ -296,7 +299,8 @@ public struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
     public var effectivePromptText: String {
         guard !attachments.isEmpty else { return text }
         let blocks = attachments.map { item in
-            "[Attachment: \(item.name)]\n\(item.extractedText)"
+            let notice = item.coverageNotice.map { "\n[Document coverage: \($0)]" } ?? ""
+            return "[Attachment: \(item.name)]\(notice)\n\(item.extractedText)"
         }.joined(separator: "\n\n")
         return text.isEmpty ? blocks : "\(blocks)\n\n\(text)"
     }

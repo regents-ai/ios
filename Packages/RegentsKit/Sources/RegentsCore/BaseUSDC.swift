@@ -80,12 +80,32 @@ public struct BaseUSDC: Hashable, Comparable, Codable, Sendable, CustomStringCon
         try container.encode(String(microUnits))
     }
 
+    /// Text entered on the decimal keypad has no grouping separators. Reject pasted
+    /// grouping instead of interpreting a decimal in the wrong locale as a larger payment.
+    public static func parseUserAmount(_ input: String, locale: Locale) -> BaseUSDC? {
+        let separator = locale.decimalSeparator ?? "."
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = text.components(separatedBy: separator)
+        guard parts.count <= 2, parts.allSatisfy({ $0.utf8.allSatisfy { (48...57).contains($0) } }) else {
+            return nil
+        }
+        return parse(parts.joined(separator: "."))
+    }
+
     /// Parses a human decimal string such as `"5"`, `"$12.50"`, or `"0.000001"`.
     /// Rejects negatives, >6 decimal places, non-ASCII digits, or overflow.
     public static func parse(_ input: String, allowZero: Bool = false) -> BaseUSDC? {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("$") { text.removeFirst() }
-        text = text.replacingOccurrences(of: ",", with: "")
+        if text.contains(",") {
+            let decimal = text.components(separatedBy: ".")
+            let groups = decimal[0].components(separatedBy: ",")
+            guard decimal.count <= 2, groups.count > 1, (1...3).contains(groups[0].count),
+                  groups.dropFirst().allSatisfy({ $0.count == 3 }),
+                  decimal.dropFirst().allSatisfy({ !$0.contains(",") })
+            else { return nil }
+            text = text.replacingOccurrences(of: ",", with: "")
+        }
         guard !text.isEmpty, !text.hasPrefix("-") else { return nil }
 
         let parts = text.split(separator: ".", maxSplits: 2, omittingEmptySubsequences: false)
