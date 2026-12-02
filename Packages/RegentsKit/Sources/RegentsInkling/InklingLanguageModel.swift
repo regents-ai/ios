@@ -74,6 +74,7 @@ public struct InklingLanguageModel: LanguageModel {
                 threadID: model.threadID, generationID: model.generationID ?? request.id, messages: messages,
                 effort: effort, tools: [], modelDirectory: model.executorConfiguration, parameters: parameters
             )
+            var completion: GenerationMetrics?
             for try await event in events {
                 try Task.checkCancellation()
                 // Parsed text fragments may split or combine tokenizer outputs. The
@@ -84,6 +85,7 @@ public struct InklingLanguageModel: LanguageModel {
                 case .text(let text):
                     await channel.send(.response(action: .appendText(text, tokenCount: 0)))
                 case .completed(let metrics):
+                    completion = metrics
                     if let prompt = metrics.promptTokens, let generated = metrics.generatedTokens,
                        let reasoning = metrics.reasoningTokens, let cached = metrics.cachedPrefixTokens {
                         await channel.send(.response(action: .updateUsage(
@@ -91,12 +93,15 @@ public struct InklingLanguageModel: LanguageModel {
                             output: .init(totalTokenCount: generated, reasoningTokenCount: reasoning)
                         )))
                     }
+                    continue
                 case .toolCall:
                     throw LanguageModelError.unsupportedCapability(.init(capability: .toolCalling, debugDescription: "This Inkling session has no tools."))
                 }
                 model.onEvent?(event)
             }
             try Task.checkCancellation()
+            // The engine closes its stream after finishing the turn's cache cleanup.
+            if let completion { model.onEvent?(.completed(completion)) }
         }
     }
 
