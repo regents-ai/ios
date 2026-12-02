@@ -1,0 +1,27 @@
+uv run --no-project --with regents-cli==1.16.0 python -c '
+import sys
+from getpass import getpass
+from regents_cli import siwa
+from regents_cli.http import Request, send
+
+site = "regents-mobile"
+base = sys.argv[1].rstrip("/")
+timeout_ms = 30000
+try:
+    key = siwa.load_key()
+    if key is None:
+        sys.exit("Set up your agent identity first. Follow https://siwa.regents.sh/skill.md and run this command again.")
+    siwa.signs_for(site, base, timeout_ms)
+    code = getpass("Code shown on your iPhone: ") if sys.stdin.isatty() else sys.stdin.readline()
+    if not code.strip():
+        sys.exit("Enter the pairing code shown on your iPhone.")
+    receipt = siwa.load_receipt(site)
+    if receipt is None or not receipt.signed_by(key) or not receipt.fresh(60):
+        receipt = siwa.sign_in_with_key(site, key, timeout_ms)
+    request = Request("POST", "/agent/pair", body={"code": code.strip()})
+    request.headers.update(siwa.sign(request, receipt, base))
+    result = send(base, request, timeout_ms)
+    print(result["message"])
+except siwa.CommandError as error:
+    sys.exit(error.message)
+' '{MOBILE_API_URL}'

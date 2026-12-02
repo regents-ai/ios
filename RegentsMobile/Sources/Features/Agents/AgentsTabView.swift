@@ -269,6 +269,7 @@ private struct PairAgentSheet: View {
                     Section("Run on your agent") {
                         Text(issued.code)
                             .font(.regentMono(24, relativeTo: .title2))
+                            .textSelection(.enabled)
                             .foregroundStyle(Color.regentAccent)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, 6)
@@ -285,19 +286,17 @@ private struct PairAgentSheet: View {
                             }
                         }
 
-                        let command = "regents pair --code \(issued.code)"
-                        Text(command)
-                            .font(.regentMono(12, relativeTo: .caption))
+                        Text("Run the command in a terminal with uv and your agent’s signing key. Enter the code above when prompted, then check the wallet address here before confirming.")
+                            .font(.regentBody(13))
                             .foregroundStyle(Color.regentTextMuted)
-                            .textSelection(.enabled)
 
                         Button {
-                            UIPasteboard.general.string = command
-                            copies += 1
+                            copyPairingCommand()
                         } label: {
                             Label(copies > 0 ? "Copied Command" : "Copy Pair Command", systemImage: copies > 0 ? "checkmark" : "doc.on.doc")
                         }
-                        .disabled(expired || status?.status == .gone)
+                        .disabled(expired || status?.status == .gone || status?.status == .awaitingConfirmation)
+                        Link("Set up an agent signing key", destination: URL(string: "https://siwa.regents.sh/skill.md")!)
                     }
 
                     Section("Verification") {
@@ -402,6 +401,18 @@ private struct PairAgentSheet: View {
         .sensoryFeedback(.success, trigger: paired)
         .sensoryFeedback(.success, trigger: copies)
         .regentSheet()
+    }
+
+    private func copyPairingCommand() {
+        guard let url = Bundle.main.url(forResource: "pair-agent", withExtension: "txt"),
+              let template = try? String(contentsOf: url, encoding: .utf8) else {
+            localError = "The pairing command is missing from this installation."
+            return
+        }
+        let base = model.apiBaseURL.absoluteString.replacingOccurrences(of: "'", with: "%27")
+        UIPasteboard.general.string = template.replacingOccurrences(of: "{MOBILE_API_URL}", with: base)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        copies += 1
     }
 
     private func issueCode() async {

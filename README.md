@@ -33,6 +33,7 @@ Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Rege
   - Fund Base USDC via one hosted **Coinbase Onramp** button (`ASWebAuthenticationSession`), send gasless Base USDC, receive via native QR code, or top up Venice `x402`.
 - **My Agents:**
   - Add an agent by Base address or pair it with a 10-minute single-use SIWA code (`POST /agent/pair`), inspect live Base USDC balances, rename, remove, or fund directly.
+  - In **Pair Agent**, copy the command to a terminal with `uv` and the agent’s SIWA key. Enter the code at the prompt, then confirm the displayed wallet address on your iPhone. The command also accepts the code on standard input for agent hosts.
 - **Payment Requests:**
   - Review, pay (human-signed CDP UserOp after strict Base USDC calldata verification), or decline payment requests from paired agents, including directly from APNs notifications.
 

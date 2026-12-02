@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0D5C4AD671A649548C622801 /* pair-agent.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0D5C4AD671A649548C622802 /* pair-agent.txt */; };
 		1349F6B1D4EA3F50A38F6CB3 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100AC53164E0491E5848643A /* AppModel.swift */; };
 		686EB26B9E27B1B2CB115AA7 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E405F68467772FDE26443DE8 /* DesignSystem.swift */; };
 		6BC26F68EA3B1DD0D5DDDD99 /* AgentsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */; };
@@ -38,6 +39,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0D5C4AD671A649548C622802 /* pair-agent.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Resources/pair-agent.txt"; sourceTree = "<group>"; };
 		03B9AF5F3303904BF092A7DF /* RegentsMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RegentsMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FF5B1FB86C68641CC591A516 /* RegentsMobile.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/RegentsMobile.xcconfig; sourceTree = "<group>"; };
 		3FB6BD64A997C517BC11CC6E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -131,6 +133,7 @@
 			isa = PBXGroup;
 			children = (
 				5B15DB5AF2A709DD87F02198 /* Assets.xcassets */,
+				0D5C4AD671A649548C622802 /* pair-agent.txt */,
 				9931E363DE1366E8771C8468 /* PrivacyInfo.xcprivacy */,
 				56F99B971ACF559A721BA009 /* Geist-Medium.ttf */,
 				5C1E342EB0061822C7AA7CC8 /* Geist-Regular.ttf */,
@@ -217,6 +220,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1029A0BE8FBD5986A9935B4D /* Assets.xcassets in Resources */,
+				0D5C4AD671A649548C622801 /* pair-agent.txt in Resources */,
 				C7671E47670F9A9582FCFAB4 /* PrivacyInfo.xcprivacy in Resources */,
 				A23D91A84929845DBB28E48F /* Geist-Medium.ttf in Resources */,
 				920789D117C014D794F2C13C /* Geist-Regular.ttf in Resources */,
