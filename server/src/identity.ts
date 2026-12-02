@@ -1,10 +1,12 @@
 import { createPrivateKey, createPublicKey, randomUUID } from 'node:crypto';
 
 import { verifyAccessToken } from '@privy-io/node';
-import { SignJWT } from 'jose';
+import { createRemoteJWKSet, SignJWT } from 'jose';
 
 const privyAppId = process.env.PRIVY_APP_ID;
-const privyVerificationKey = process.env.PRIVY_VERIFICATION_KEY;
+const privySigningKeys = privyAppId
+  ? createRemoteJWKSet(new URL(`https://api.privy.io/v1/apps/${encodeURIComponent(privyAppId)}/jwks.json`))
+  : undefined;
 const cdpIssuer = process.env.REGENTS_CDP_JWT_ISSUER;
 const cdpAudience = process.env.REGENTS_CDP_JWT_AUDIENCE;
 const cdpPrivateKeyPem = process.env.REGENTS_CDP_JWT_PRIVATE_KEY?.replace(/\\n/g, '\n');
@@ -15,12 +17,6 @@ const privateKey = cdpPrivateKeyPem ? createPrivateKey(cdpPrivateKeyPem) : null;
 const publicKey = privateKey ? createPublicKey(privateKey) : null;
 const publicJwk = publicKey ? publicKey.export({ format: 'jwk' }) : null;
 
-function requirePrivyConfig() {
-  if (!privyAppId || !privyVerificationKey) {
-    throw new Error('Missing Privy server configuration.');
-  }
-}
-
 function requireCdpJwtConfig() {
   if (!cdpIssuer || !cdpAudience || !privateKey || !publicJwk) {
     throw new Error('Missing Coinbase custom sign-in configuration.');
@@ -28,12 +24,14 @@ function requireCdpJwtConfig() {
 }
 
 export async function verifyPrivyAccessToken(accessToken: string) {
-  requirePrivyConfig();
+  if (!privyAppId || !privySigningKeys) {
+    throw new Error('Missing Privy server configuration.');
+  }
 
   return verifyAccessToken({
     access_token: accessToken,
-    app_id: privyAppId!,
-    verification_key: privyVerificationKey!,
+    app_id: privyAppId,
+    verification_key: privySigningKeys,
   });
 }
 
