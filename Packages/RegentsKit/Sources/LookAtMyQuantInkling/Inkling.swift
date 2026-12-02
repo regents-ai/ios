@@ -1434,6 +1434,32 @@ public final class Inkling2Model {
         )
     }
 
+    /// Supplies the same split-checkpoint rows to both implementations of the embedding normalization.
+    @_spi(InklingBenchmark)
+    public func benchmarkEmbeddingRows(_ ids: [Int]) -> [Float]? {
+        (embed as? InklingInt8Embed)?.dequantizedRows(ids)
+    }
+
+    @_spi(InklingBenchmark)
+    public func benchmarkNormalizedEmbedding(_ ids: [Int]) -> [Float] {
+        embed(ids).asArray(Float.self)
+    }
+
+    /// A single greedy step for the benchmark's fixed prompt or one decoded token.
+    @_spi(InklingBenchmark)
+    public func benchmarkGreedyStep(_ ids: [Int], normalizedEmbedding: [Float]?, cache: Inkling2Cache) throws -> Int {
+        if let normalizedEmbedding {
+            precondition(ids.count <= prefillChunk && normalizedEmbedding.count == ids.count * cfg.hiddenSize)
+            let prepared = MLXArray(normalizedEmbedding, [1, ids.count, cfg.hiddenSize])
+            let (result, _) = try forwardStep(
+                ids, cache: cache, allPositions: false, computeHead: true, greedyArgmax: true,
+                tapVisits: [], preparedEmbedding: prepared, checkCancellation: { try Task.checkCancellation() }
+            )
+            return Int(result.item(Int32.self))
+        }
+        return Int(try forwardLast(ids, cache: cache, greedy: true).item(Int32.self))
+    }
+
     private func forwardStep(
         _ inputIds: [Int],
         cache: Inkling2Cache,
@@ -1441,10 +1467,11 @@ public final class Inkling2Model {
         computeHead: Bool,
         greedyArgmax: Bool,
         tapVisits: [Int],
+        preparedEmbedding: MLXArray? = nil,
         checkCancellation: () throws -> Void
     ) rethrows -> (MLXArray, MLXArray?) {
         try checkCancellation()
-        var h = embed(inputIds) // [1, T, H]
+        var h = preparedEmbedding ?? embed(inputIds) // [1, T, H]
         let T = h.dim(1)
         let positionIds = MLXArray(Int32(cache.seqLen) ..< Int32(cache.seqLen + T)).reshaped(1, T)
         var blockStates: [MLXArray] = []

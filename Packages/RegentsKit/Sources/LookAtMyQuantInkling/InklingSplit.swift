@@ -367,7 +367,7 @@ final class InklingInt8Embed: InklingEmbedding {
     }
 
     /// A row is its int8 values times its float16 scale: the original table's row, with no rotation to undo.
-    func callAsFunction(_ inputIds: [Int]) -> MLXArray {
+    func dequantizedRows(_ inputIds: [Int]) -> [Float] {
         let T = inputIds.count, n = dim
         var z = [Float](repeating: 0, count: T * n)
         mapped.withUnsafeBytes { raw in
@@ -379,7 +379,12 @@ final class InklingInt8Embed: InklingEmbedding {
                 for j in 0 ..< n { z[t * n + j] = Float(row[j]) * scale }
             }
         }
-        return InklingOps.rmsNorm(MLXArray(z, [1, T, n]), weight: embedNormW, eps: eps)
+        return z
+    }
+
+    func callAsFunction(_ inputIds: [Int]) -> MLXArray {
+        let rows = MLXArray(dequantizedRows(inputIds), [1, inputIds.count, dim])
+        return InklingOps.rmsNorm(rows, weight: embedNormW, eps: eps)
     }
 }
 

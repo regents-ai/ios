@@ -1,0 +1,425 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		19EDFED81F86BF591868F88B /* Mac.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4774E994F656EF242FC8D43 /* Mac.swift */; };
+		249C40E570E4CF090188497A /* LookAtMyQuantInkling in Frameworks */ = {isa = PBXBuildFile; productRef = 42D2A8D1EC92790A8CE49B57 /* LookAtMyQuantInkling */; };
+		65A86CB27CAEF6F1C26B1177 /* Benchmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 597D5B5CB3CD0F8A581846A7 /* Benchmark.swift */; };
+		77331A2994E6C119306B5960 /* InklingHardwareGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A15CC2D82D497DB48A26E3EB /* InklingHardwareGate.swift */; };
+		8AF15733735FADAC186EF929 /* InklingHardwareGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A15CC2D82D497DB48A26E3EB /* InklingHardwareGate.swift */; };
+		8B97C8076F014649F0AB4958 /* LookAtMyQuantInkling in Frameworks */ = {isa = PBXBuildFile; productRef = 18AE899340C1E6DD7BE2E95E /* LookAtMyQuantInkling */; };
+		C8BED876EF9600EF2953C6C5 /* Phone.swift in Sources */ = {isa = PBXBuildFile; fileRef = F738CF50D305226DABF307C6 /* Phone.swift */; };
+		F543CB330A322FA1B6E35390 /* Benchmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 597D5B5CB3CD0F8A581846A7 /* Benchmark.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		597D5B5CB3CD0F8A581846A7 /* Benchmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Benchmark.swift; sourceTree = "<group>"; };
+		86C019CB5A687FCE87CC1A0C /* InklingBenchmarkMac */ = {isa = PBXFileReference; includeInIndex = 0; path = InklingBenchmarkMac; sourceTree = BUILT_PRODUCTS_DIR; };
+		9262A7F09B65DEA368FFF067 /* RegentsKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RegentsKit; path = ../../Packages/RegentsKit; sourceTree = SOURCE_ROOT; };
+		A15CC2D82D497DB48A26E3EB /* InklingHardwareGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InklingHardwareGate.swift; sourceTree = "<group>"; };
+		CF0B48FDFE8A6280497D30E4 /* InklingBenchmarkPhone.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = InklingBenchmarkPhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E4774E994F656EF242FC8D43 /* Mac.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mac.swift; sourceTree = "<group>"; };
+		F738CF50D305226DABF307C6 /* Phone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Phone.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A666D98761CC29332C5928E2 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8B97C8076F014649F0AB4958 /* LookAtMyQuantInkling in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E02A68EB91B3D4754903CE1F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				249C40E570E4CF090188497A /* LookAtMyQuantInkling in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		3E9CF9A937C3F8FF9C0324DC /* RegentsInkling */ = {
+			isa = PBXGroup;
+			children = (
+				A15CC2D82D497DB48A26E3EB /* InklingHardwareGate.swift */,
+			);
+			name = RegentsInkling;
+			path = ../../Packages/RegentsKit/Sources/RegentsInkling;
+			sourceTree = "<group>";
+		};
+		45C86442EFD72840FCB10422 = {
+			isa = PBXGroup;
+			children = (
+				597D5B5CB3CD0F8A581846A7 /* Benchmark.swift */,
+				E4774E994F656EF242FC8D43 /* Mac.swift */,
+				F738CF50D305226DABF307C6 /* Phone.swift */,
+				46B4EEA70F52AF057FBBB806 /* Packages */,
+				3E9CF9A937C3F8FF9C0324DC /* RegentsInkling */,
+				B979C6D492318E4C83118B58 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		46B4EEA70F52AF057FBBB806 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				9262A7F09B65DEA368FFF067 /* RegentsKit */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		B979C6D492318E4C83118B58 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				86C019CB5A687FCE87CC1A0C /* InklingBenchmarkMac */,
+				CF0B48FDFE8A6280497D30E4 /* InklingBenchmarkPhone.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		145B7FF28030B459181AC3D8 /* InklingBenchmarkPhone */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C126E6E9C09563BC6991FAEF /* Build configuration list for PBXNativeTarget "InklingBenchmarkPhone" */;
+			buildPhases = (
+				65A8B357B9FA2D1432D21629 /* Sources */,
+				E02A68EB91B3D4754903CE1F /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = InklingBenchmarkPhone;
+			packageProductDependencies = (
+				42D2A8D1EC92790A8CE49B57 /* LookAtMyQuantInkling */,
+			);
+			productName = InklingBenchmarkPhone;
+			productReference = CF0B48FDFE8A6280497D30E4 /* InklingBenchmarkPhone.app */;
+			productType = "com.apple.product-type.application";
+		};
+		255347AE4BB613DF1A82CBAB /* InklingBenchmarkMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9E06010886A2E692E1F3B0E0 /* Build configuration list for PBXNativeTarget "InklingBenchmarkMac" */;
+			buildPhases = (
+				15433854C98781B2CAA756BF /* Sources */,
+				A666D98761CC29332C5928E2 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = InklingBenchmarkMac;
+			packageProductDependencies = (
+				18AE899340C1E6DD7BE2E95E /* LookAtMyQuantInkling */,
+			);
+			productName = InklingBenchmarkMac;
+			productReference = 86C019CB5A687FCE87CC1A0C /* InklingBenchmarkMac */;
+			productType = "com.apple.product-type.tool";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		70815C074BC5B8267D769EAE /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = 1F19BCC009BA52608383C592 /* Build configuration list for PBXProject "InklingBenchmark" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 45C86442EFD72840FCB10422;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				544BAD1E758748868F85DEC1 /* XCLocalSwiftPackageReference "../../Packages/RegentsKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = B979C6D492318E4C83118B58 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				255347AE4BB613DF1A82CBAB /* InklingBenchmarkMac */,
+				145B7FF28030B459181AC3D8 /* InklingBenchmarkPhone */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		15433854C98781B2CAA756BF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F543CB330A322FA1B6E35390 /* Benchmark.swift in Sources */,
+				77331A2994E6C119306B5960 /* InklingHardwareGate.swift in Sources */,
+				19EDFED81F86BF591868F88B /* Mac.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		65A8B357B9FA2D1432D21629 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				65A86CB27CAEF6F1C26B1177 /* Benchmark.swift in Sources */,
+				8AF15733735FADAC186EF929 /* InklingHardwareGate.swift in Sources */,
+				C8BED876EF9600EF2953C6C5 /* Phone.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		10B546120EF019302DCE5BC3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Benchmark.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
+				INFOPLIST_KEY_UIFileSharingEnabled = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportsDocumentBrowser = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.regentslabs.inkling-benchmark";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		1264FFC4AAFC6957D3A52B3E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		815F7EB1FB9440BAABA389F1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Benchmark.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
+				INFOPLIST_KEY_UIFileSharingEnabled = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportsDocumentBrowser = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.regentslabs.inkling-benchmark";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B5B6E637D66EA89597644446 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		DD5BFCF374E58D3D36FA97E4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		E395807209D38C3B9B53C7BF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1F19BCC009BA52608383C592 /* Build configuration list for PBXProject "InklingBenchmark" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E395807209D38C3B9B53C7BF /* Debug */,
+				DD5BFCF374E58D3D36FA97E4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		9E06010886A2E692E1F3B0E0 /* Build configuration list for PBXNativeTarget "InklingBenchmarkMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B5B6E637D66EA89597644446 /* Debug */,
+				1264FFC4AAFC6957D3A52B3E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C126E6E9C09563BC6991FAEF /* Build configuration list for PBXNativeTarget "InklingBenchmarkPhone" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				10B546120EF019302DCE5BC3 /* Debug */,
+				815F7EB1FB9440BAABA389F1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		544BAD1E758748868F85DEC1 /* XCLocalSwiftPackageReference "../../Packages/RegentsKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../Packages/RegentsKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		18AE899340C1E6DD7BE2E95E /* LookAtMyQuantInkling */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LookAtMyQuantInkling;
+		};
+		42D2A8D1EC92790A8CE49B57 /* LookAtMyQuantInkling */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LookAtMyQuantInkling;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 70815C074BC5B8267D769EAE /* Project object */;
+}
