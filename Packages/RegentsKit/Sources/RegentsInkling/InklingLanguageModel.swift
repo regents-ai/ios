@@ -110,7 +110,12 @@ public struct InklingLanguageModel: LanguageModel {
                 do {
                     var model = self
                     model.generationID = generationID
-                    model.onEvent = { continuation.yield($0) }
+                    model.onEvent = { event in
+                        continuation.yield(event)
+                        // A token limit can produce only reasoning. Native completion is valid
+                        // even when Foundation Models subsequently reports an empty answer.
+                        if case .completed = event { continuation.finish() }
+                    }
                     let session = LanguageModelSession(model: model, transcript: history)
                     for try await _ in session.streamResponse(to: prompt.effectivePromptText) {
                         try Task.checkCancellation()
@@ -121,7 +126,9 @@ public struct InklingLanguageModel: LanguageModel {
                     continuation.finish(throwing: error)
                 }
             }
-            continuation.onTermination = { _ in task.cancel() }
+            continuation.onTermination = { termination in
+                if case .cancelled = termination { task.cancel() }
+            }
         }
     }
 
