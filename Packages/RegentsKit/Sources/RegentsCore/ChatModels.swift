@@ -414,11 +414,13 @@ public struct EncryptedChatStore: Sendable {
         self.key = key
     }
 
-    public func load() throws -> [ChatThread] {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+    public func load(allowMissingFile: Bool = true) throws -> [ChatThread] {
+        let sealed: Data
+        do {
+            sealed = try Data(contentsOf: fileURL)
+        } catch CocoaError.fileReadNoSuchFile where allowMissingFile {
             return []
         }
-        let sealed = try Data(contentsOf: fileURL)
         let box = try ChaChaPoly.SealedBox(combined: sealed)
         let plaintext = try ChaChaPoly.open(box, using: key, authenticating: Self.authTag)
         return try JSONDecoder().decode([ChatThread].self, from: plaintext)

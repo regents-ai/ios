@@ -7,6 +7,7 @@ import RegentsCore
 import RegentsInkling
 import RegentsPrivateCloud
 import RegentsWallet
+import Security
 import SwiftUI
 import UIKit
 
@@ -220,7 +221,17 @@ final class AppModel {
 
     // MARK: - Encrypted Dual-Mode Chat
 
-    private let chatStore: EncryptedChatStore?
+    @ObservationIgnored private var chatStore: EncryptedChatStore?
+    @ObservationIgnored private var hasUnsavedHistoryChanges = false
+    private var pendingChatWalletApprovals = 0
+    var historySwitchUnavailableReason: String? {
+        if pendingChatWalletApprovals > 0 { return "Finish the pending wallet approval to switch histories." }
+        if isStreaming { return "Stop the current reply to switch histories." }
+        return nil
+    }
+    private(set) var chatHistoryRecoveryMessage: String?
+    private static let historySelectionKey = "regents.chat.historyID"
+    private(set) var chatHistoryURL = URL.applicationSupportDirectory.appending(path: "RegentsChat/threads.sealed")
     private(set) var threads: [ChatThread] = []
     var selectedThreadID: UUID?
     private(set) var streamingThreadID: UUID?
@@ -335,25 +346,105 @@ final class AppModel {
         self.boundlessGatewayURL = PrivateCloudKeychain.loadString(for: .boundlessGatewayURL) ?? ""
         self.boundlessGatewayKey = PrivateCloudKeychain.loadString(for: .boundlessGatewayKey) ?? ""
 
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let threadsURL = appSupport.appending(path: "RegentsChat/threads.sealed")
-        let key = PrivateCloudKeychain.loadOrCreateChatKey()
-        self.chatStore = EncryptedChatStore(fileURL: threadsURL, key: key)
-
-        if let loaded = try? chatStore?.load(), !loaded.isEmpty {
-            self.threads = loaded.sorted { $0.updatedAt > $1.updatedAt }
-        } else {
-            let defaultRoute: InferenceRoute = hardwareStatus.canRunOnDevice || hardwareStatus.isSimulatorMock
-                ? .onDeviceInkling(effort: .medium)
-                : .venice(modelID: "llama-3.3-70b", modelName: "Llama 3.3 70B", tier: .private)
-            let starter = ChatThread(title: "New Chat", route: defaultRoute, toolsEnabled: false)
-            self.threads = [starter]
+        if let saved = defaults.string(forKey: Self.historySelectionKey), let id = UUID(uuidString: saved) {
+            chatHistoryURL = chatHistoryURL.deletingLastPathComponent().appending(path: "\(id.uuidString).sealed")
         }
-        self.selectedThreadID = self.sortedThreads.first?.id
-
+        openChatHistory()
         startObservingModelState()
         startObservingTelemetry()
+    }
+
+    func openChatHistory() {
+        guard chatStore == nil else { return }
+        do {
+            let firstOpen = UserDefaults.standard.string(forKey: Self.historySelectionKey) == nil
+            try openChatHistory(at: chatHistoryURL, mode: firstOpen ? .initial : .existing)
+        } catch {
+            let message = Self.chatHistoryExplanation(for: error)
+            if chatHistoryRecoveryMessage != nil { errorMessage = message }
+            chatHistoryRecoveryMessage = message
+        }
+    }
+
+    func startSeparateChatHistory() {
+        guard chatStore == nil else { return }
+        let url = chatHistoryURL.deletingLastPathComponent().appending(path: "\(UUID().uuidString).sealed")
+        do {
+            try openChatHistory(at: url, mode: .separate)
+        } catch {
+            errorMessage = "The separate history couldn’t be saved. Your previous history is unchanged."
+        }
+    }
+
+    func otherChatHistoryURLs() -> [URL] {
+        guard allowsLiveActions else { return [] }
+        let files = (try? FileManager.default.contentsOfDirectory(at: chatHistoryURL.deletingLastPathComponent(),
+            includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)) ?? []
+        return files.filter { url in
+            url.lastPathComponent != chatHistoryURL.lastPathComponent && url.pathExtension == "sealed" &&
+                (url.lastPathComponent == "threads.sealed" || UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil)
+        }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// Returns an explanation when the working history must stay open.
+    func reopenChatHistory(at url: URL) -> String? {
+        if let historySwitchUnavailableReason { return historySwitchUnavailableReason }
+        if hasUnsavedHistoryChanges, let chatStore {
+            do { try saveCurrentHistory(in: chatStore) }
+            catch { return "Your latest chat changes couldn’t be saved. This history stays open." }
+        }
+        do {
+            try openChatHistory(at: url, mode: .existing)
+            return nil
+        } catch {
+            return Self.chatHistoryExplanation(for: error)
+        }
+    }
+
+    private enum HistoryOpenMode { case initial, existing, separate }
+
+    private func openChatHistory(at url: URL, mode: HistoryOpenMode) throws {
+        let key = try PrivateCloudKeychain.loadOrCreateChatKey(forHistoryAt: url, allowCreation: mode != .existing)
+        let store = EncryptedChatStore(fileURL: url, key: key)
+        var loaded = try store.load(allowMissingFile: mode != .existing)
+        let shouldRemember = mode != .initial || !loaded.isEmpty
+        if loaded.isEmpty {
+            let route: InferenceRoute = hardwareStatus.canRunOnDevice || hardwareStatus.isSimulatorMock
+                ? .onDeviceInkling(effort: .medium)
+                : .venice(modelID: "llama-3.3-70b", modelName: "Llama 3.3 70B", tier: .private)
+            loaded = [ChatThread(title: "New Chat", route: route, toolsEnabled: false)]
+        }
+        if mode == .separate { try store.save(loaded) }
+
+        // A failed read or first save leaves the active history and its selection intact.
+        if shouldRemember { rememberSavedHistory(at: url) }
+        chatStore = store
+        chatHistoryURL = url
+        threads = loaded.sorted { $0.updatedAt > $1.updatedAt }
+        selectedThreadID = sortedThreads.first?.id
+        chatHistoryRecoveryMessage = nil
+    }
+
+    private func rememberSavedHistory(at url: URL) {
+        let name = url.deletingPathExtension().lastPathComponent
+        if UserDefaults.standard.string(forKey: Self.historySelectionKey) != name {
+            UserDefaults.standard.set(name, forKey: Self.historySelectionKey)
+        }
+    }
+
+    private static func chatHistoryExplanation(for error: Error) -> String {
+        let failure = error as NSError
+        switch (failure.domain, failure.code) {
+        case (NSOSStatusErrorDomain, Int(errSecInteractionNotAllowed)),
+             (NSCocoaErrorDomain, CocoaError.fileReadNoPermission.rawValue):
+            return "Regents couldn’t access chat storage. If this iPhone just restarted, unlock it and retry. Any saved history is preserved."
+        case (NSCocoaErrorDomain, CocoaError.fileReadNoSuchFile.rawValue):
+            return "The selected history file is unavailable. Retry when the original file is back on this iPhone."
+        case (NSOSStatusErrorDomain, Int(errSecItemNotFound)), (NSOSStatusErrorDomain, Int(errSecDecode)):
+            return "The original device key is unavailable. Your encrypted history is preserved and needs that key to open."
+        default:
+            return "Regents couldn’t read the encrypted history. Any saved file is preserved on this iPhone."
+        }
     }
 
     // MARK: - Startup & Lifecycle
@@ -1426,9 +1517,8 @@ final class AppModel {
     // MARK: - Human Approval Card Actions (Chat Tool Drafts)
 
     func approveWalletDraft(threadID: UUID, messageID: UUID) async {
-        guard let tIdx = threads.firstIndex(where: { $0.id == threadID }),
-              let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == messageID }),
-              let approval = threads[tIdx].messages[mIdx].walletApproval,
+        guard let thread = threads.first(where: { $0.id == threadID }),
+              let approval = thread.messages.first(where: { $0.id == messageID })?.walletApproval,
               approval.state == .awaitingUser
         else { return }
 
@@ -1439,8 +1529,14 @@ final class AppModel {
             return
         }
 
+        pendingChatWalletApprovals += 1
+        defer { pendingChatWalletApprovals -= 1 }
         do {
             let result = try await sendBaseUSDC(to: recipient, amount: amount)
+            guard let tIdx = threads.firstIndex(where: { $0.id == threadID }),
+                  let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == messageID }),
+                  threads[tIdx].messages[mIdx].walletApproval?.id == approval.id
+            else { return }
             threads[tIdx].messages[mIdx].walletApproval?.state = .signed
             threads[tIdx].messages[mIdx].walletApproval?.txHash = result.transactionHash ?? result.userOperationHash
             persistThreads()
@@ -1457,10 +1553,18 @@ final class AppModel {
         persistThreads()
     }
 
+    private func saveCurrentHistory(in store: EncryptedChatStore) throws {
+        try store.save(threads)
+        rememberSavedHistory(at: store.fileURL)
+        hasUnsavedHistoryChanges = false
+    }
+
     private func persistThreads() {
+        guard let chatStore else { return }
         do {
-            try chatStore?.save(threads)
+            try saveCurrentHistory(in: chatStore)
         } catch {
+            hasUnsavedHistoryChanges = true
             Self.logger.error("Failed to persist encrypted chat store: \(error.localizedDescription, privacy: .public)")
         }
     }

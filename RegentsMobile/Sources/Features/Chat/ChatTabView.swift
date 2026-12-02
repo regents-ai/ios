@@ -6,6 +6,7 @@ struct ChatTabView: View {
     @Bindable var model: AppModel
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingThreadsDrawer = false
+    @State private var confirmingSeparateHistory = false
 
     private var modelTitle: String {
         guard let route = model.activeThread?.route else { return "Inkling 2 Mini" }
@@ -19,6 +20,36 @@ struct ChatTabView: View {
     }
 
     var body: some View {
+        if let explanation = model.chatHistoryRecoveryMessage {
+            NavigationStack {
+                VStack(spacing: RegentSpacing.md) {
+                    RegentEmptyState(
+                        symbol: "lock.doc",
+                        title: "Saved chats unavailable",
+                        detail: explanation,
+                        actionTitle: "Retry",
+                        action: model.openChatHistory
+                    )
+                    Button("Start separate history…") { confirmingSeparateHistory = true }
+                    if FileManager.default.isReadableFile(atPath: model.chatHistoryURL.path) {
+                        ShareLink("Save an encrypted copy", item: model.chatHistoryURL)
+                    }
+                }
+                .padding(RegentSpacing.md)
+                .navigationTitle("Chats")
+                .alert("Start a separate chat history?", isPresented: $confirmingSeparateHistory) {
+                    Button("Start separate history") { model.startSeparateChatHistory() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Your previous encrypted history stays on this iPhone. Open Chat threads to retry it or save a copy.")
+                }
+            }
+        } else {
+            chat
+        }
+    }
+
+    private var chat: some View {
         NavigationStack {
             Group {
                 if let thread = model.activeThread {
@@ -147,6 +178,8 @@ private struct ThreadListSheet: View {
     @Bindable var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var searchQuery = ""
+    @State private var otherHistories: [URL] = []
+    @State private var historyError: String?
 
     private var filteredThreads: [ChatThread] {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -235,7 +268,30 @@ private struct ThreadListSheet: View {
                         }
                     }
                 }
+                if !otherHistories.isEmpty {
+                    Section("Other encrypted histories") {
+                        ForEach(otherHistories, id: \.self) { url in
+                            let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                            let title = url.lastPathComponent == "threads.sealed" ? "Original history" : date?.formatted() ?? "Earlier history"
+                            HStack {
+                                Button(title) {
+                                    historyError = model.reopenChatHistory(at: url)
+                                    if historyError == nil { dismiss() }
+                                }
+                                .disabled(model.historySwitchUnavailableReason != nil)
+                                .accessibilityIdentifier("open-saved-chat-history")
+                                Spacer()
+                                ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                                    .accessibilityLabel("Save an encrypted copy of \(title)")
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        if let reason = model.historySwitchUnavailableReason { Text(reason) }
+                        if let historyError { Text(historyError) }
+                    }
+                }
             }
+            .onAppear { otherHistories = model.otherChatHistoryURLs() }
             .searchable(text: $searchQuery, prompt: "Search encrypted chats")
             .scrollContentBackground(.hidden)
             .background(Color.regentBg)
