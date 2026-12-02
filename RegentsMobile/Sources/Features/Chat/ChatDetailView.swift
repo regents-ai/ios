@@ -160,7 +160,7 @@ struct ChatDetailView: View {
     private var boundaryStatus: some View {
         HStack(spacing: 6) {
             PrivacyBoundaryPill(route: thread.route)
-            if model.isStreaming {
+            if model.streamingThreadID == thread.id {
                 Image(systemName: "waveform")
                     .font(.caption)
                     .foregroundStyle(Color.regentAccent)
@@ -173,7 +173,7 @@ struct ChatDetailView: View {
     private var memoryReading: some View {
         HStack(spacing: 5) {
             Circle()
-                .fill(model.engineSnapshot.phase == .ready || model.engineSnapshot.phase == .generating
+                .fill(model.engineSnapshot.phase.hasLoadedWeights
                       ? Color.regentSuccess : Color.regentTextMuted)
                 .frame(width: 5, height: 5)
             Text(String(format: "%.1f GB", model.engineSnapshot.footprintCurrentGB))
@@ -295,22 +295,31 @@ struct ChatDetailView: View {
                 .frame(minHeight: 44)
                 .padding(.horizontal, 2)
 
-                let empty = draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draftAttachments.isEmpty
-                Button {
-                    if model.isStreaming { model.stopStreaming() } else { sendDraft() }
-                } label: {
-                    Image(systemName: model.isStreaming ? "stop.fill" : "arrow.up")
-                        .font(.headline.weight(.semibold))
-                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                        .foregroundStyle(model.isStreaming || !empty ? Color.regentOnAccent : Color.regentTextMuted)
-                        .frame(width: 40, height: 40)
-                        .background(model.isStreaming ? Color.regentError : (empty ? Color.regentSurfaceElevated : Color.regentAccent), in: Circle())
-                        .frame(minWidth: 44, minHeight: 44)
+                if model.streamingThreadID == thread.id {
+                    Button(action: model.stopStreaming) {
+                        Label("Stop", systemImage: "stop.fill")
+                            .font(.regentSemiBold(14))
+                            .foregroundStyle(Color.regentOnAccent)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(Color.regentError, in: Capsule())
+                    }
+                    .buttonStyle(RegentPressScaleButtonStyle())
+                    .accessibilityLabel("Stop generating")
+                } else {
+                    let empty = draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draftAttachments.isEmpty
+                    Button(action: sendDraft) {
+                        Image(systemName: "arrow.up")
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(empty ? Color.regentTextMuted : Color.regentOnAccent)
+                            .frame(width: 40, height: 40)
+                            .background(empty ? Color.regentSurfaceElevated : Color.regentAccent, in: Circle())
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(RegentPressScaleButtonStyle())
+                    .disabled(empty)
+                    .accessibilityLabel("Send message")
                 }
-                .buttonStyle(RegentPressScaleButtonStyle())
-                .disabled(!model.isStreaming && empty)
-                .accessibilityLabel(model.isStreaming ? "Stop generating" : "Send message")
-                .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: model.isStreaming)
             }
             .padding(.horizontal, 3)
         }
@@ -498,13 +507,25 @@ private struct ChatMessageRow: View {
 
                 if !message.text.isEmpty {
                     AnswerTextView(text: message.text)
-                } else if message.toolCalls.isEmpty {
+                }
+
+                if model.streamingMessageID == message.id {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("Thinking…")
-                            .font(.regentBody(13))
-                            .foregroundStyle(Color.regentTextMuted)
+                        Text(activeStatus)
+                        if model.engineSnapshot.generationID == message.id,
+                           model.engineSnapshot.phase == .generating,
+                           let rate = model.engineSnapshot.lastTokensPerSecond {
+                            Text(String(format: "%.1f tok/s", rate)).monospacedDigit()
+                        }
                     }
+                    .font(.regentBody(13))
+                    .foregroundStyle(Color.regentTextMuted)
+                    .accessibilityElement(children: .combine)
+                } else if message.wasStopped || (message.text.isEmpty && message.toolCalls.isEmpty) {
+                    Text(message.wasStopped ? "Response stopped." : "No answer was generated.")
+                        .font(.regentBody(13))
+                        .foregroundStyle(Color.regentTextMuted)
                 }
 
                 if !message.text.isEmpty {
@@ -559,6 +580,20 @@ private struct ChatMessageRow: View {
         case .system:
             EmptyView()
         }
+    }
+
+    private var activeStatus: String {
+        if !message.text.isEmpty { return "Answering…" }
+        let runtime = model.engineSnapshot
+        if runtime.generationID == message.id {
+            switch runtime.phase {
+            case .loading: return runtime.loadProgress ?? "Loading model…"
+            case .preparingPrompt: return "Reading prompt…"
+            case .generating: return "Thinking…"
+            default: break
+            }
+        }
+        return "Preparing response…"
     }
 
     private var assistantFooterRow: some View {

@@ -244,13 +244,10 @@ struct SettingsView: View {
             LabeledContent("Installed", value: "\(ByteFormatters.formatBytes(totalBytes)) (\(fileCount) files)")
                 .monospacedDigit()
                 .contentTransition(reduceMotion ? .identity : .numericText())
-            if model.engineSnapshot.phase == .ready {
+            InklingWarmUpControl(model: model)
+            if model.engineSnapshot.phase.hasLoadedWeights {
                 Button("Eject From RAM") {
                     Task { await model.ejectLocalModel() }
-                }
-            } else {
-                Button("Warm Up Into RAM") {
-                    Task { await model.warmUpLocalModel() }
                 }
             }
             Button("Verify SHA-256 Integrity") {

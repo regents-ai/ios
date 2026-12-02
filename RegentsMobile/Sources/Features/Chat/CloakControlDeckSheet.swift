@@ -14,7 +14,6 @@ struct CloakControlDeckSheet: View {
     @ScaledMetric(relativeTo: .title) private var dialSize: CGFloat = 138
     @State private var commandCount = 0
     @State private var showingFolderImporter = false
-    @State private var isWarmingUp = false
     @State private var isVerifying = false
 
     private var snap: InklingRuntimeSnapshot { model.engineSnapshot }
@@ -26,7 +25,7 @@ struct CloakControlDeckSheet: View {
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 10) {
-                            Image(systemName: snap.phase == .ready || snap.phase == .generating ? "cpu.fill" : "cpu")
+                            Image(systemName: snap.phase.hasLoadedWeights ? "cpu.fill" : "cpu")
                                 .font(.title3)
                                 .foregroundStyle(phaseColor)
                                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
@@ -62,7 +61,7 @@ struct CloakControlDeckSheet: View {
                             ? AnyLayout(VStackLayout(spacing: 8))
                             : AnyLayout(HStackLayout(spacing: 8))
                         controls {
-                            if snap.phase == .ready || snap.phase == .generating {
+                            if snap.phase.hasLoadedWeights {
                                 Button {
                                     commandCount += 1
                                     Task { await model.ejectLocalModel() }
@@ -79,26 +78,10 @@ struct CloakControlDeckSheet: View {
                                 }
                                 .buttonStyle(RegentSecondaryButtonStyle())
                             } else {
-                                Button {
-                                    commandCount += 1
-                                    Task {
-                                        isWarmingUp = true
-                                        await model.warmUpLocalModel()
-                                        isWarmingUp = false
-                                    }
-                                } label: {
-                                    if isWarmingUp || snap.phase == .loading {
-                                        ProgressView().tint(Color.regentOnAccent)
-                                    } else {
-                                        Label("Load into RAM", systemImage: "bolt.fill")
-                                    }
-                                }
-                                .buttonStyle(RegentPrimaryButtonStyle())
-                                .disabled(
-                                    isWarmingUp
-                                        || (!model.hardwareStatus.isSimulatorMock
-                                            && (!model.hardwareStatus.canRunOnDevice || !model.modelInstallState.isInstalled))
-                                )
+                                InklingWarmUpControl(model: model)
+                                    .buttonStyle(RegentPrimaryButtonStyle())
+                                    .disabled(!model.hardwareStatus.isSimulatorMock
+                                              && (!model.hardwareStatus.canRunOnDevice || !model.modelInstallState.isInstalled))
                             }
                         }
                     }
@@ -293,7 +276,7 @@ struct CloakControlDeckSheet: View {
     private var phaseColor: Color {
         switch snap.phase {
         case .ready: .regentSuccess
-        case .generating, .loading: .regentAccent
+        case .generating, .preparingPrompt, .loading: .regentAccent
         case .unloaded: .regentTextMuted
         case .failed: .regentError
         }

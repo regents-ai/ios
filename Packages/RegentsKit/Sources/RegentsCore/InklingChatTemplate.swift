@@ -5,6 +5,8 @@ import Foundation
 public enum InklingChatTemplate {
     public static let eosTokenID = 200_006
     public static let padTokenID = 199_999
+    /// A section's <|end_message|> can be followed by another section in the same response.
+    public static let endOfTurnTokenIDs: Set<Int> = [eosTokenID, padTokenID]
 
     public static let systemToken = "<|message_system|>"
     public static let userToken = "<|message_user|>"

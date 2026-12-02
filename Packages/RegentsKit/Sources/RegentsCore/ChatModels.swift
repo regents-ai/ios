@@ -237,6 +237,7 @@ public struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
     public let role: ChatRole
     public var text: String
     public var thinking: String?
+    public var wasStopped = false
     public var toolName: String?
     public var toolCalls: [ChatToolCall]
     public var attachments: [LocalAttachment]
@@ -272,7 +273,7 @@ public struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, role, text, thinking, toolName, toolCalls, attachments, walletApproval, cloudReceipt, metrics, createdAt
+        case id, role, text, thinking, wasStopped, toolName, toolCalls, attachments, walletApproval, cloudReceipt, metrics, createdAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -281,6 +282,7 @@ public struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
         role = try c.decode(ChatRole.self, forKey: .role)
         text = try c.decode(String.self, forKey: .text)
         thinking = try c.decodeIfPresent(String.self, forKey: .thinking)
+        wasStopped = try c.decodeIfPresent(Bool.self, forKey: .wasStopped) ?? false
         toolName = try c.decodeIfPresent(String.self, forKey: .toolName)
         toolCalls = try c.decodeIfPresent([ChatToolCall].self, forKey: .toolCalls) ?? []
         attachments = try c.decodeIfPresent([LocalAttachment].self, forKey: .attachments) ?? []

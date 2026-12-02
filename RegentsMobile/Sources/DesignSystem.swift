@@ -297,7 +297,7 @@ struct PrivacyBoundaryPill: View {
     private var boundary: PrivacyBoundary { route.privacyBoundary }
     private var compactLabel: String {
         switch route {
-        case .onDeviceInkling: "On-Device · 0 B"
+        case .onDeviceInkling: boundary.badge
         case .venice(_, _, let tier): "Venice \(tier.label)"
         case .boundless: "Boundless MPP"
         }
@@ -313,9 +313,11 @@ struct PrivacyBoundaryPill: View {
                 Image(systemName: boundary.leavesDevice ? "network.badge.shield.half.filled" : "lock.shield.fill")
                     .font(.caption.weight(.semibold))
                     .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                Text(compactLabel)
-                    .font(.regentMono(11, relativeTo: .caption2))
-                    .fixedSize(horizontal: true, vertical: false)
+                if boundary.leavesDevice {
+                    Text(compactLabel)
+                        .font(.regentMono(11, relativeTo: .caption2))
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
             .foregroundStyle(boundary.leavesDevice ? Color.regentAccent : Color.regentSuccess)
             .padding(.horizontal, 10)
@@ -325,30 +327,41 @@ struct PrivacyBoundaryPill: View {
                     .opacity(0.12)
             )
             .clipShape(Capsule())
-            .frame(minHeight: 44)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(RegentPressScaleButtonStyle())
         .accessibilityLabel("Privacy boundary: \(boundary.badge)")
         .accessibilityHint("Shows what data stays on your iPhone and what crosses the network.")
-        .popover(isPresented: $showExplanation) {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(boundary.badge, systemImage: boundary.leavesDevice ? "network.badge.shield.half.filled" : "lock.shield.fill")
-                    .font(.regentSemiBold(15))
-                    .foregroundStyle(boundary.leavesDevice ? Color.regentAccent : Color.regentSuccess)
-                Text(boundary.detail)
-                    .font(.regentBody(14))
-                    .foregroundStyle(Color.regentText)
-                if boundary.leavesDevice {
-                    Text("Regents Mobile uses ephemeral direct HTTPS (no cookies or cache). To mask your IP address, route this app through a VPN such as WireGuard or Orbot in iOS Settings. iCloud Private Relay does not cover these HTTPS requests.")
-                        .font(.regentBody(13, relativeTo: .footnote))
-                        .foregroundStyle(Color.regentTextMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+        .sheet(isPresented: $showExplanation) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label(boundary.badge, systemImage: boundary.leavesDevice ? "network.badge.shield.half.filled" : "lock.shield.fill")
+                            .font(.regentSemiBold(15))
+                            .foregroundStyle(boundary.leavesDevice ? Color.regentAccent : Color.regentSuccess)
+                        Text(boundary.detail)
+                            .font(.regentBody(14))
+                            .foregroundStyle(Color.regentText)
+                        if boundary.leavesDevice {
+                            Text("Regents Mobile uses ephemeral direct HTTPS (no cookies or cache). To mask your IP address, route this app through a VPN such as WireGuard or Orbot in iOS Settings. iCloud Private Relay does not cover these HTTPS requests.")
+                                .font(.regentBody(13, relativeTo: .footnote))
+                                .foregroundStyle(Color.regentTextMuted)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                }
+                .navigationTitle("Chat privacy")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showExplanation = false }
+                    }
                 }
             }
-            .padding(16)
-            .frame(maxWidth: 320, alignment: .leading)
-            .presentationCompactAdaptation(.popover)
+            .presentationDetents([.medium, .large])
         }
     }
 }

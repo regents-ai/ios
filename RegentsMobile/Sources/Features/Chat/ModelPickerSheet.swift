@@ -207,7 +207,7 @@ struct ModelPickerSheet: View {
     private var localRuntimeDescription: String {
         switch model.hardwareStatus {
         case .supported:
-            model.engineSnapshot.phase == .ready ? "Local MLX ready · 0 bytes sent" : "Local Apple Silicon MLX runtime"
+            "Local Apple Silicon MLX runtime"
         case .simulatorMock:
             "On-device model preview"
         case .unsupported:
@@ -227,14 +227,10 @@ struct ModelPickerSheet: View {
                 .font(.regentMono(11, relativeTo: .caption2))
                 .foregroundStyle(Color.regentSuccess)
                 Spacer()
-                if model.engineSnapshot.phase != .ready {
-                    Button("Warm Up") {
-                        Task { await model.warmUpLocalModel() }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
             }
+            InklingWarmUpControl(model: model)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
 
         case .checkingManifest:
             HStack(spacing: 8) {
@@ -306,6 +302,37 @@ struct ModelPickerSheet: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(!model.hardwareStatus.canRunOnDevice)
+            }
+        }
+    }
+}
+
+
+/// Shared feedback for an installed checkpoint in the picker, Settings and Control Deck.
+struct InklingWarmUpControl: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        let runtime = model.engineSnapshot
+        switch runtime.phase {
+        case .loading:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(runtime.loadProgress ?? "Loading model…")
+            }
+            .accessibilityElement(children: .combine)
+        case .ready, .preparingPrompt, .generating:
+            Label("Loaded into RAM", systemImage: "checkmark.circle")
+                .foregroundStyle(Color.regentSuccess)
+        case .unloaded, .failed:
+            VStack(alignment: .leading, spacing: 6) {
+                Button("Warm Up") { Task { await model.warmUpLocalModel() } }
+                if case .failed(let detail) = runtime.phase {
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(Color.regentError)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

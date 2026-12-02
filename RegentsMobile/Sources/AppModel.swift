@@ -207,7 +207,9 @@ final class AppModel {
     private let chatStore: EncryptedChatStore?
     private(set) var threads: [ChatThread] = []
     var selectedThreadID: UUID?
-    private(set) var isStreaming = false
+    private(set) var streamingThreadID: UUID?
+    private(set) var streamingMessageID: UUID?
+    var isStreaming: Bool { streamingThreadID != nil }
     private var streamingTask: Task<Void, Never>?
     private var pendingDeviceTokenHex: String?
 
@@ -396,7 +398,7 @@ final class AppModel {
             try await inklingEngine.prepare(modelDirectory: modelManager.storage.modelDirectory)
             statusMessage = "Inkling 2 Mini loaded into RAM."
         } catch {
-            errorMessage = error.localizedDescription
+            if !(error is CancellationError) { errorMessage = error.localizedDescription }
         }
     }
 
@@ -988,7 +990,13 @@ final class AppModel {
     func stopStreaming() {
         streamingTask?.cancel()
         streamingTask = nil
-        isStreaming = false
+        if let t = threads.firstIndex(where: { $0.id == streamingThreadID }),
+           let m = threads[t].messages.firstIndex(where: { $0.id == streamingMessageID }) {
+            threads[t].messages[m].wasStopped = true
+            persistThreads()
+        }
+        streamingMessageID = nil
+        streamingThreadID = nil
     }
 
     func sendUserMessage(_ text: String, attachments: [LocalAttachment] = [], in threadID: UUID) {
@@ -1073,6 +1081,7 @@ final class AppModel {
         }
 
         for msg in thread.messages where msg.role == .user || msg.role == .assistant {
+            if msg.wasStopped && msg.text.isEmpty { continue }
             var content = msg.text
             if privacyShieldPolicy.blockSecrets && msg.role == .user {
                 let findings = SecretTripwire.scan(content)
@@ -1120,11 +1129,14 @@ final class AppModel {
     }
 
     private func startAssistantStreaming(threadID: UUID, cloudPrepared: PreparedCloudRequest?) {
-        isStreaming = true
+        stopStreaming()
+        streamingThreadID = threadID
         streamingTask = Task { [weak self] in
             guard let self else { return }
             await self.runAssistantLoop(threadID: threadID, initialCloudPrepared: cloudPrepared, maxToolRounds: 3)
-            self.isStreaming = false
+            guard !Task.isCancelled else { return }
+            self.streamingMessageID = nil
+            self.streamingThreadID = nil
             self.streamingTask = nil
         }
     }
@@ -1168,7 +1180,7 @@ final class AppModel {
                     ChatMessage(role: ChatRole(rawValue: wire.role) ?? .user, text: wire.content)
                 }
             } else {
-                var msgs = thread.messages
+                var msgs = thread.messages.filter { !$0.wasStopped || !$0.text.isEmpty }
                 let sys = buildSystemPrompt(for: thread, includeLocalMemory: true)
                 if !sys.isEmpty {
                     msgs.insert(ChatMessage(role: .system, text: sys), at: 0)
@@ -1177,6 +1189,7 @@ final class AppModel {
             }
 
             let assistantID = UUID()
+            streamingMessageID = assistantID
             threads[idx].messages.append(ChatMessage(
                 id: assistantID,
                 role: .assistant,
@@ -1189,6 +1202,7 @@ final class AppModel {
             do {
                 let stream = try await makeInferenceStream(
                     threadID: threadID,
+                    messageID: assistantID,
                     route: thread.route,
                     messages: promptMessages,
                     tools: tools,
@@ -1215,6 +1229,7 @@ final class AppModel {
                     }
                 }
 
+                try Task.checkCancellation()
                 // Restore any shielded aliases cleanly in the final cloud reply on-device.
                 if isCloud, !activeRedaction.isEmpty,
                    let tIdx = threads.firstIndex(where: { $0.id == threadID }),
@@ -1224,10 +1239,8 @@ final class AppModel {
                     threads[tIdx].messages[mIdx].text = restoredText
                     threads[tIdx].messages[mIdx].cloudReceipt?.restoredPlaceholderCount = count
                 }
-            } catch is CancellationError {
-                persistThreads()
-                return
             } catch {
+                if Task.isCancelled || error is CancellationError { return }
                 if let tIdx = threads.firstIndex(where: { $0.id == threadID }),
                    let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == assistantID })
                 {
@@ -1281,6 +1294,7 @@ final class AppModel {
 
     private func makeInferenceStream(
         threadID: UUID,
+        messageID: UUID,
         route: InferenceRoute,
         messages: [ChatMessage],
         tools: [RegentsToolSpec],
@@ -1291,6 +1305,7 @@ final class AppModel {
             let modelDir = modelManager.storage.modelDirectory
             return inklingEngine.streamChat(
                 threadID: threadID,
+                generationID: messageID,
                 messages: messages,
                 effort: effort,
                 tools: tools,

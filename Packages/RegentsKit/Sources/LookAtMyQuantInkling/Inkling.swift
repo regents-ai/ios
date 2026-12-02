@@ -1291,7 +1291,7 @@ public final class Inkling2Model {
     private let messageInQ: MLXArray
     private let layers: [InklingDecoderLayer]
 
-    public init(directory: URL) throws {
+    public init(directory: URL, didLoadLayer: (Int, Int) -> Void = { _, _ in }) throws {
         let localCfg = try Inkling2Config.load(from: directory.appending(path: "config.json"))
         cfg = localCfg
         let lutsRaw = try loadArrays(url: directory.appending(path: "luts.safetensors"))
@@ -1336,13 +1336,16 @@ public final class Inkling2Model {
         var builtLayers: [InklingDecoderLayer] = []
         builtLayers.reserveCapacity(localCfg.numHiddenLayers)
         for i in 0 ..< localCfg.numHiddenLayers {
+            try Task.checkCancellation()
             let layer = try autoreleasepool {
                 try InklingDecoderLayer(layerIdx: i, cfg: localCfg, dir: directory, luts: lutsRaw, st: st, split: store)
             }
             eval(layer.allArrays)
             Memory.clearCache()
             builtLayers.append(layer)
+            didLoadLayer(i + 1, localCfg.numHiddenLayers)
         }
+        try Task.checkCancellation()
         layers = builtLayers
 
         lmHead = try autoreleasepool {
@@ -1363,7 +1366,7 @@ public final class Inkling2Model {
         allLogits: Bool,
         tapVisits: [Int] = []
     ) -> (logits: MLXArray, taps: MLXArray?) {
-        runCore(inputIds, cache: cache, allPositions: allLogits, greedyArgmax: false, tapVisits: tapVisits)
+        runCore(inputIds, cache: cache, allPositions: allLogits, greedyArgmax: false, tapVisits: tapVisits, checkCancellation: {})
     }
 
     /// Exact greedy token IDs (`int32[1, T]` or `int32[1, 1]`), skipping 200K `invOrder` gather and `softcap` allocations.
@@ -1373,7 +1376,13 @@ public final class Inkling2Model {
         allPositions: Bool,
         tapVisits: [Int] = []
     ) -> (predIds: MLXArray, taps: MLXArray?) {
-        runCore(inputIds, cache: cache, allPositions: allPositions, greedyArgmax: true, tapVisits: tapVisits)
+        runCore(inputIds, cache: cache, allPositions: allPositions, greedyArgmax: true, tapVisits: tapVisits, checkCancellation: {})
+    }
+
+    /// The chat path can stop between layer visits, including during a long prompt prefill.
+    public func forwardLast(_ ids: [Int], cache: Inkling2Cache, greedy: Bool) throws -> MLXArray {
+        try runCore(ids, cache: cache, allPositions: false, greedyArgmax: greedy,
+                    tapVisits: [], checkCancellation: { try Task.checkCancellation() }).0
     }
 
     private func runCore(
@@ -1381,18 +1390,19 @@ public final class Inkling2Model {
         cache: Inkling2Cache,
         allPositions: Bool,
         greedyArgmax: Bool,
-        tapVisits: [Int]
-    ) -> (MLXArray, MLXArray?) {
+        tapVisits: [Int],
+        checkCancellation: () throws -> Void
+    ) rethrows -> (MLXArray, MLXArray?) {
         // Chunk long prefills into <=16-token slices so peak activation RAM stays <40 MB inside iPhone Air's 5.99 GiB cap.
         if !allPositions && inputIds.count > prefillChunk {
             let chunk = prefillChunk
             var tapParts: [MLXArray] = []
             var t0 = 0
             while t0 + chunk < inputIds.count {
-                autoreleasepool {
+                try autoreleasepool {
                     let slice = Array(inputIds[t0 ..< (t0 + chunk)])
-                    let (_, subTaps) = forwardStep(
-                        slice, cache: cache, allPositions: false, computeHead: false, greedyArgmax: greedyArgmax, tapVisits: tapVisits
+                    let (_, subTaps) = try forwardStep(
+                        slice, cache: cache, allPositions: false, computeHead: false, greedyArgmax: greedyArgmax, tapVisits: tapVisits, checkCancellation: checkCancellation
                     )
                     if let subTaps {
                         eval(subTaps)
@@ -1404,8 +1414,8 @@ public final class Inkling2Model {
                 t0 += chunk
             }
             let tail = Array(inputIds[t0...])
-            let (out, lastTaps) = forwardStep(
-                tail, cache: cache, allPositions: false, computeHead: true, greedyArgmax: greedyArgmax, tapVisits: tapVisits
+            let (out, lastTaps) = try forwardStep(
+                tail, cache: cache, allPositions: false, computeHead: true, greedyArgmax: greedyArgmax, tapVisits: tapVisits, checkCancellation: checkCancellation
             )
             if let lastTaps {
                 eval(out, lastTaps)
@@ -1419,8 +1429,8 @@ public final class Inkling2Model {
             cache.evalState()
             return (out, nil)
         }
-        return forwardStep(
-            inputIds, cache: cache, allPositions: allPositions, computeHead: true, greedyArgmax: greedyArgmax, tapVisits: tapVisits
+        return try forwardStep(
+            inputIds, cache: cache, allPositions: allPositions, computeHead: true, greedyArgmax: greedyArgmax, tapVisits: tapVisits, checkCancellation: checkCancellation
         )
     }
 
@@ -1430,8 +1440,10 @@ public final class Inkling2Model {
         allPositions: Bool,
         computeHead: Bool,
         greedyArgmax: Bool,
-        tapVisits: [Int]
-    ) -> (MLXArray, MLXArray?) {
+        tapVisits: [Int],
+        checkCancellation: () throws -> Void
+    ) rethrows -> (MLXArray, MLXArray?) {
+        try checkCancellation()
         var h = embed(inputIds) // [1, T, H]
         let T = h.dim(1)
         let positionIds = MLXArray(Int32(cache.seqLen) ..< Int32(cache.seqLen + T)).reshaped(1, T)
@@ -1444,6 +1456,7 @@ public final class Inkling2Model {
 
         // 1. Pre-loop layers (L0..5)
         for i in 0 ..< cfg.loopStart {
+            try checkCancellation()
             if tapSet.contains(visit) { captured[visit] = h[0].asType(.float32) }
             let L = layers[i]
             let newH = L(h, blockStates: blockStates, positionIds: positionIds, cache: cache, cacheSlot: i)
@@ -1459,6 +1472,7 @@ public final class Inkling2Model {
 
         // 2. Pass 0 over loop layers (L6..17)
         for i in cfg.loopStart ..< cfg.loopEnd {
+            try checkCancellation()
             if tapSet.contains(visit) { captured[visit] = h[0].asType(.float32) }
             let L = layers[i]
             let newH = L(h, blockStates: blockStates, positionIds: positionIds, cache: cache, cacheSlot: i)
@@ -1477,6 +1491,7 @@ public final class Inkling2Model {
             blockStates = preLoopBlocks
             let cacheOffset = cfg.numHiddenLayers + (loopIdx - 1) * numLoop - cfg.loopStart
             for (loopLayerIdx, i) in (cfg.loopStart ..< cfg.loopEnd).enumerated() {
+                try checkCancellation()
                 if tapSet.contains(visit) { captured[visit] = h[0].asType(.float32) }
                 let L = layers[i]
                 let msgs = InklingOps.blockAttnRes(query: messageInQ[loopLayerIdx], blockStates: prevBlocks, partial: prevH)
@@ -1490,6 +1505,7 @@ public final class Inkling2Model {
 
         // 4. Post-loop layers (L18..23)
         for i in cfg.loopEnd ..< cfg.numHiddenLayers {
+            try checkCancellation()
             if tapSet.contains(visit) { captured[visit] = h[0].asType(.float32) }
             let L = layers[i]
             var newH = L(h, blockStates: blockStates, positionIds: positionIds, cache: cache, cacheSlot: i)
