@@ -252,6 +252,7 @@ public actor InklingEngine {
         _ = hardware
         let start = ProcessInfo.processInfo.systemUptime
         try await Task.sleep(for: .milliseconds(150))
+        try Task.checkCancellation()
         simulatorLoaded = true
         snapshot.loadDurationSeconds = ProcessInfo.processInfo.systemUptime - start
         #else
@@ -334,6 +335,16 @@ public actor InklingEngine {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    var completed = false
+                    defer {
+                        if #available(iOS 27, macOS 27, *) {
+                            await withTaskCancellationShield {
+                                await self.finishGenerationState(id: generationID, completed: completed)
+                            }
+                        } else {
+                            await self.finishGenerationState(id: generationID, completed: completed)
+                        }
+                    }
                     try await self.runGeneration(
                         threadID: threadID,
                         generationID: generationID,
@@ -344,14 +355,14 @@ public actor InklingEngine {
                         parameters: parameters,
                         continuation: continuation
                     )
-                    continuation.finish()
+                    completed = true
                 } catch is CancellationError {
-                    await self.finishGenerationState(id: generationID)
-                    continuation.finish()
+                    // Stop closes the stream normally after the partial cache is released.
                 } catch {
-                    await self.finishGenerationState(id: generationID)
                     continuation.finish(throwing: error)
+                    return
                 }
+                continuation.finish()
             }
             continuation.onTermination = { _ in
                 task.cancel()
@@ -359,13 +370,20 @@ public actor InklingEngine {
         }
     }
 
-    private func finishGenerationState(id: UUID) {
+    private func finishGenerationState(id: UUID, completed: Bool) {
         guard snapshot.generationID == id else { return }
-        #if !targetEnvironment(simulator)
-        activeCache = nil
-        cachedThreadID = nil
-        cachedTokenIDs.removeAll(keepingCapacity: false)
-        #endif
+        if !completed {
+            #if !targetEnvironment(simulator)
+            activeCache = nil
+            cachedThreadID = nil
+            cachedTokenIDs.removeAll(keepingCapacity: false)
+            MLX.Memory.clearCache()
+            #else
+            simulatorCachedTokens = 0
+            #endif
+            snapshot.lastTokensPerSecond = nil
+            snapshot.lastTTFTSeconds = nil
+        }
         snapshot.generationID = nil
         if case .failed = snapshot.phase { publishSnapshot(); return }
         if isLoaded() {
@@ -374,6 +392,11 @@ public actor InklingEngine {
             snapshot.phase = .unloaded
         }
         publishSnapshot()
+    }
+
+    private func checkGeneration(_ id: UUID) throws {
+        try Task.checkCancellation()
+        guard snapshot.generationID == id else { throw CancellationError() }
     }
 
     private func runGeneration(
@@ -400,22 +423,20 @@ public actor InklingEngine {
         }
 
         try await prepare(modelDirectory: modelDirectory)
-        try Task.checkCancellation()
-        guard snapshot.generationID == generationID else { throw CancellationError() }
+        try checkGeneration(generationID)
         snapshot.phase = .preparingPrompt
         publishSnapshot()
         #if targetEnvironment(simulator)
         snapshot.phase = .generating
         publishSnapshot()
         try await runSimulatorPreview(
+            generationID: generationID,
             messages: messages,
             effort: effort,
             tools: tools,
             parameters: parameters,
             continuation: continuation
         )
-        snapshot.phase = .ready
-        publishSnapshot()
         #else
         guard let target = model, let tok = tokenizer else {
             throw InklingEngineError.checkpointNotInstalled
@@ -515,8 +536,7 @@ public actor InklingEngine {
             && !InklingChatTemplate.endOfTurnTokenIDs.contains(currentToken)
             && !hitStopSequence
         {
-            try Task.checkCancellation()
-            guard snapshot.generationID == generationID else { throw CancellationError() }
+            try checkGeneration(generationID)
 
             let recent = Array((promptIDs + generatedTokenIDs).suffix(64))
             let nextTok: Int = try autoreleasepool {
@@ -548,7 +568,7 @@ public actor InklingEngine {
             await Task.yield()
         }
 
-        try Task.checkCancellation()
+        try checkGeneration(generationID)
         if !decodeWindowIDs.isEmpty && !hitStopSequence {
             let decoded = tok.decode(tokens: decodeWindowIDs, skipSpecialTokens: false)
             if decoded.count > emittedWindowChars {
@@ -572,9 +592,6 @@ public actor InklingEngine {
 
         snapshot.lastTokensPerSecond = tps
         snapshot.lastTTFTSeconds = ttft
-        snapshot.phase = .ready
-        publishSnapshot()
-
         continuation.yield(.completed(GenerationMetrics(
             tokensPerSecond: tps,
             timeToFirstTokenSeconds: ttft,
@@ -617,6 +634,7 @@ public actor InklingEngine {
 
     #if targetEnvironment(simulator)
     private func runSimulatorPreview(
+        generationID: UUID,
         messages: [ChatMessage],
         effort: ReasoningEffort,
         tools: [RegentsToolSpec],
@@ -636,7 +654,7 @@ public actor InklingEngine {
         var cursor = scripted.startIndex
         var tokenEstimate = 0
         while cursor < scripted.endIndex {
-            try Task.checkCancellation()
+            try checkGeneration(generationID)
             let next = scripted.index(cursor, offsetBy: chunkSize, limitedBy: scripted.endIndex) ?? scripted.endIndex
             let piece = String(scripted[cursor..<next])
             cursor = next
@@ -647,6 +665,7 @@ public actor InklingEngine {
             try await Task.sleep(for: .milliseconds(14))
         }
 
+        try checkGeneration(generationID)
         for event in parser.finish() {
             continuation.yield(event)
         }
