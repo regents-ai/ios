@@ -119,14 +119,17 @@ struct SentCloudReceiptSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Sent Metadata") {
+                Section("Request details") {
+                    if !receipt.hasConfirmedTransmission {
+                        Text("An earlier version recorded this request before checking whether it left your iPhone.")
+                    }
                     LabeledContent("Provider", value: receipt.providerName)
                     LabeledContent("Model", value: receipt.modelName)
                     LabeledContent("Transport", value: receipt.transport)
-                    LabeledContent("Sent At", value: receipt.sentAt.formatted(date: .abbreviated, time: .shortened))
+                    LabeledContent(receipt.hasConfirmedTransmission ? "Sent At" : "Prepared At", value: receipt.sentAt.formatted(date: .abbreviated, time: .shortened))
                 }
 
-                Section("Outgoing Text Sent") {
+                Section(receipt.hasConfirmedTransmission ? "Text sent" : "Prepared text") {
                     Text(receipt.outgoingText)
                         .font(.regentBody(14))
                         .textSelection(.enabled)
@@ -157,8 +160,8 @@ struct SentCloudReceiptSheet: View {
                     }
                 }
 
-                Section("Wire Payload (\(receipt.wireMessages.count) messages)") {
-                    DisclosureGroup("View exact wire messages", isExpanded: $showWireMessages) {
+                Section(receipt.hasConfirmedTransmission ? "Sent messages (\(receipt.wireMessages.count))" : "Prepared messages (\(receipt.wireMessages.count))") {
+                    DisclosureGroup("View messages", isExpanded: $showWireMessages) {
                         ForEach(receipt.wireMessages) { msg in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(msg.role.uppercased())
@@ -175,7 +178,7 @@ struct SentCloudReceiptSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(Color.regentBg)
-            .navigationTitle("What Regents Sent")
+            .navigationTitle(receipt.hasConfirmedTransmission ? "What Regents Sent" : "Earlier Cloud Request")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

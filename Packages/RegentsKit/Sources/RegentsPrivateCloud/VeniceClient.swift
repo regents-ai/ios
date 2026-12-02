@@ -279,7 +279,8 @@ public struct VeniceClient: Sendable {
         messages: [ChatMessage],
         tools: [RegentsToolSpec],
         auth: VeniceAuth,
-        parameters: InferenceParameters = .balanced
+        parameters: InferenceParameters = .balanced,
+        onRequestSent: @escaping @Sendable () async -> Void = {}
     ) -> AsyncThrowingStream<StreamEvent, any Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -299,7 +300,8 @@ public struct VeniceClient: Sendable {
                         ]
                     )
                     let request = try await authorizedRequest(method: "POST", path: "chat/completions", auth: auth, body: body)
-                    let response = try await transport.send(request)
+                    try Task.checkCancellation()
+                    let response = try await transport.send(request, onRequestSent: onRequestSent)
                     guard response.status == 200 else {
                         let errBody = try await response.readAll()
                         throw Self.classifyHTTP(response.status, body: errBody)

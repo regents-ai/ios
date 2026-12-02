@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Transport-layer seam for private remote inference (Venice & Boundless).
 /// v1 uses direct TLS HTTPS (which transparently inherits iOS VPN / Orbot).
@@ -59,6 +60,14 @@ public enum RemoteTransportError: Error, LocalizedError, Sendable {
 
 public protocol RemoteTransport: Sendable {
     func send(_ request: RemoteHTTPRequest) async throws -> RemoteHTTPResponse
+    func send(_ request: RemoteHTTPRequest, onRequestSent: @escaping @Sendable () async -> Void) async throws -> RemoteHTTPResponse
+}
+
+public extension RemoteTransport {
+    /// Existing transports can still send. Confirming an upload requires transport evidence.
+    func send(_ request: RemoteHTTPRequest, onRequestSent: @escaping @Sendable () async -> Void) async throws -> RemoteHTTPResponse {
+        try await send(request)
+    }
 }
 
 /// Ephemeral direct-HTTPS transport (no persistent cookies, no disk cache, no redirects).
@@ -74,10 +83,19 @@ public final class DirectHTTPSTransport: RemoteTransport, Sendable {
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = timeout * 3
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
-        self.session = URLSession(configuration: config, delegate: NoRedirectDelegate.shared, delegateQueue: nil)
+        self.session = URLSession(configuration: config, delegate: RequestDelegate(), delegateQueue: nil)
     }
 
     public func send(_ request: RemoteHTTPRequest) async throws -> RemoteHTTPResponse {
+        try await send(request, delegate: nil)
+    }
+
+    public func send(_ request: RemoteHTTPRequest, onRequestSent: @escaping @Sendable () async -> Void) async throws -> RemoteHTTPResponse {
+        let delegate = RequestDelegate(bodySize: request.body?.count ?? 0, onRequestSent: onRequestSent)
+        return try await send(request, delegate: delegate)
+    }
+
+    private func send(_ request: RemoteHTTPRequest, delegate: RequestDelegate?) async throws -> RemoteHTTPResponse {
         guard request.url.scheme?.lowercased() == "https" else {
             throw RemoteTransportError.insecureScheme
         }
@@ -92,7 +110,7 @@ public final class DirectHTTPSTransport: RemoteTransport, Sendable {
         let bytes: URLSession.AsyncBytes
         let rawResponse: URLResponse
         do {
-            (bytes, rawResponse) = try await session.bytes(for: urlRequest)
+            (bytes, rawResponse) = try await session.bytes(for: urlRequest, delegate: delegate)
         } catch {
             throw RemoteTransportError.unreachable(error.localizedDescription)
         }
@@ -101,6 +119,7 @@ public final class DirectHTTPSTransport: RemoteTransport, Sendable {
             throw RemoteTransportError.nonHTTPResponse
         }
 
+        await delegate?.confirmedUpload(bytes.task.countOfBytesSent)?.value
         var lowerHeaders: [String: String] = [:]
         for (key, value) in http.allHeaderFields {
             if let k = key as? String, let v = value as? String {
@@ -137,8 +156,35 @@ public final class DirectHTTPSTransport: RemoteTransport, Sendable {
     }
 }
 
-private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
-    static let shared = NoRedirectDelegate()
+private final class RequestDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    private let bodySize: Int64
+    private let onRequestSent: (@Sendable () async -> Void)?
+    private let notification = Mutex<Task<Void, Never>?>(nil)
+
+    init(bodySize: Int = 0, onRequestSent: (@Sendable () async -> Void)? = nil) {
+        self.bodySize = Int64(bodySize)
+        self.onRequestSent = onRequestSent
+    }
+
+    /// iOS may report the same upload through progress, response headers, and final metrics.
+    @discardableResult
+    func confirmedUpload(_ bytesSent: Int64) -> Task<Void, Never>? {
+        guard bodySize > 0, bytesSent >= bodySize, let onRequestSent else { return nil }
+        return notification.withLock { task in
+            if task == nil { task = Task { await onRequestSent() } }
+            return task
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        confirmedUpload(totalBytesSent)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        // Also covers an upload that finished just before an error or cancellation.
+        confirmedUpload(task.countOfBytesSent)
+    }
 
     func urlSession(
         _ session: URLSession,

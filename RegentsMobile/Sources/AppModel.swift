@@ -1199,7 +1199,7 @@ final class AppModel {
             let tools = thread.toolsEnabled ? RegentsToolSpec.assistantCatalog : []
 
             let promptMessages: [ChatMessage]
-            var receipt: SentCloudReceipt?
+            let preparedRequest: PreparedCloudRequest?
 
             if isCloud {
                 let prepared: PreparedCloudRequest
@@ -1215,11 +1215,12 @@ final class AppModel {
                     }
                 }
                 streamingRedaction = prepared.redactionMap
-                receipt = SentCloudReceipt(from: prepared)
+                preparedRequest = prepared
                 promptMessages = prepared.wireMessages.map { wire in
                     ChatMessage(role: ChatRole(rawValue: wire.role) ?? .user, text: wire.content)
                 }
             } else {
+                preparedRequest = nil
                 var msgs = thread.messages.filter { !$0.wasStopped || !$0.text.isEmpty }
                 let sys = buildSystemPrompt(for: thread, includeLocalMemory: true)
                 if !sys.isEmpty {
@@ -1233,8 +1234,7 @@ final class AppModel {
             threads[idx].messages.append(ChatMessage(
                 id: assistantID,
                 role: .assistant,
-                text: "",
-                cloudReceipt: receipt
+                text: ""
             ))
 
             var emittedToolCalls: [ChatToolCall] = []
@@ -1246,7 +1246,12 @@ final class AppModel {
                     route: thread.route,
                     messages: promptMessages,
                     tools: tools,
-                    parameters: thread.parameters
+                    parameters: thread.parameters,
+                    onRequestSent: { [weak self] in
+                        if let preparedRequest {
+                            await self?.recordSentRequest(preparedRequest, messageID: assistantID)
+                        }
+                    }
                 )
 
                 for try await event in stream {
@@ -1338,13 +1343,22 @@ final class AppModel {
         threads[threadIndex].messages[messageIndex].cloudReceipt?.restoredPlaceholderCount = result.restoredCount
     }
 
+    private func recordSentRequest(_ request: PreparedCloudRequest, messageID: UUID) {
+        guard let threadIndex = threads.firstIndex(where: { $0.id == request.threadID }),
+              let messageIndex = threads[threadIndex].messages.firstIndex(where: { $0.id == messageID })
+        else { return }
+        threads[threadIndex].messages[messageIndex].cloudReceipt = SentCloudReceipt(from: request)
+        persistThreads()
+    }
+
     private func makeInferenceStream(
         threadID: UUID,
         messageID: UUID,
         route: InferenceRoute,
         messages: [ChatMessage],
         tools: [RegentsToolSpec],
-        parameters: InferenceParameters
+        parameters: InferenceParameters,
+        onRequestSent: @escaping @Sendable () async -> Void
     ) async throws -> AsyncThrowingStream<StreamEvent, any Error> {
         switch route {
         case .onDeviceInkling(let effort):
@@ -1371,12 +1385,14 @@ final class AppModel {
                 throw RegentsAPIError.transport(allowedConnections.refusalMessage(for: "Venice"))
             }
             let auth = try await resolveVeniceAuth()
+            try Task.checkCancellation()
             return veniceClient.streamChat(
                 modelID: modelID,
                 messages: messages,
                 tools: tools,
                 auth: auth,
-                parameters: parameters
+                parameters: parameters,
+                onRequestSent: onRequestSent
             )
 
         case .boundless(let modelID, _):
@@ -1393,7 +1409,8 @@ final class AppModel {
                 messages: messages,
                 tools: tools,
                 auth: .bearerGateway(endpointURL: endpoint, apiKey: key),
-                parameters: parameters
+                parameters: parameters,
+                onRequestSent: onRequestSent
             )
         }
     }

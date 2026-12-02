@@ -44,7 +44,7 @@ public struct CloudRequestReplacement: Codable, Identifiable, Sendable, Equatabl
 }
 
 /// Prepared outbound cloud request reviewed by the user before sending (optional
-/// "Review cloud request" mode) and frozen into a `SentCloudReceipt` on dispatch.
+/// "Review cloud request" mode) and frozen into a `SentCloudReceipt` after transmission is confirmed.
 public struct PreparedCloudRequest: Identifiable, Sendable, Equatable {
     public let id: UUID
     public let fingerprint: String
@@ -100,7 +100,7 @@ public struct PreparedCloudRequest: Identifiable, Sendable, Equatable {
     }
 }
 
-/// Immutable post-send receipt recorded on every cloud assistant turn ("What Regents Sent").
+/// A cloud request record. Older builds saved these before transmission could be confirmed.
 public struct SentCloudReceipt: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
     public let providerName: String
@@ -113,8 +113,12 @@ public struct SentCloudReceipt: Codable, Identifiable, Sendable, Equatable {
     public let priorTurnCount: Int
     public let localContextExcludedNote: String
     public let sentAt: Date
+    // An absent confirmation identifies a request saved by an older app version.
+    private let transportConfirmed: Bool?
+    public var hasConfirmedTransmission: Bool { transportConfirmed == true }
     public var restoredPlaceholderCount: Int
 
+    /// Create this receipt after the transport confirms the approved request body was sent.
     public init(from prepared: PreparedCloudRequest, sentAt: Date = Date(), restoredPlaceholderCount: Int = 0) {
         self.id = prepared.id
         self.providerName = prepared.providerName
@@ -127,10 +131,12 @@ public struct SentCloudReceipt: Codable, Identifiable, Sendable, Equatable {
         self.priorTurnCount = prepared.priorTurnCount
         self.localContextExcludedNote = prepared.localContextExcludedNote
         self.sentAt = sentAt
+        self.transportConfirmed = true
         self.restoredPlaceholderCount = restoredPlaceholderCount
     }
 
     public var pillLabel: String {
+        if !hasConfirmedTransmission { return "Earlier request · View" }
         if replacementCount == 0 {
             return "What Regents sent · View"
         }

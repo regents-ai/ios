@@ -200,6 +200,13 @@ public struct BoundlessModel: Sendable, Equatable, Identifiable {
 ///    Boundless gateway carrying bearer auth.
 public protocol BoundlessMPPPayer: Sendable {
     func complete(requestBody: Data) async throws -> Data
+    func complete(requestBody: Data, onRequestSent: @escaping @Sendable () async -> Void) async throws -> Data
+}
+
+public extension BoundlessMPPPayer {
+    func complete(requestBody: Data, onRequestSent: @escaping @Sendable () async -> Void) async throws -> Data {
+        try await complete(requestBody: requestBody)
+    }
 }
 
 public enum BoundlessAuth: Sendable {
@@ -276,7 +283,8 @@ public struct BoundlessClient: Sendable {
         messages: [ChatMessage],
         tools: [RegentsToolSpec],
         auth: BoundlessAuth,
-        parameters: InferenceParameters = .balanced
+        parameters: InferenceParameters = .balanced,
+        onRequestSent: @escaping @Sendable () async -> Void = {}
     ) -> AsyncThrowingStream<StreamEvent, any Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -290,7 +298,8 @@ public struct BoundlessClient: Sendable {
                             stream: false,
                             parameters: parameters
                         )
-                        let completionData = try await payer.complete(requestBody: body)
+                        try Task.checkCancellation()
+                        let completionData = try await payer.complete(requestBody: body, onRequestSent: onRequestSent)
                         try emitNonStreamingCompletion(completionData, to: continuation)
                         continuation.finish()
 
@@ -311,7 +320,8 @@ public struct BoundlessClient: Sendable {
                             ],
                             body: body
                         )
-                        let response = try await transport.send(req)
+                        try Task.checkCancellation()
+                        let response = try await transport.send(req, onRequestSent: onRequestSent)
                         guard response.status == 200 else {
                             let errData = try await response.readAll()
                             if response.status == 402 { throw BoundlessError.insufficientTempoFunds }
