@@ -263,6 +263,7 @@ private struct CodeBlockCard: View {
                 .buttonStyle(RegentPressScaleButtonStyle())
                 .accessibilityLabel(copied ? "Code copied" : "Copy code block")
             }
+            .textSelection(.disabled)
             .padding(.horizontal, 12)
             .background(Color.regentSurfaceElevated)
 

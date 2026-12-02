@@ -605,7 +605,7 @@ private struct ChatMessageRow: View {
             HStack(spacing: 6) {
                 // Copy
                 actionPill(
-                    copied ? "Copied" : "Copy",
+                    copied ? "Copied" : "Copy All",
                     symbol: copied ? "checkmark" : "doc.on.doc",
                     tint: copied ? .regentSuccess : .regentTextMuted
                 ) {
@@ -613,6 +613,7 @@ private struct ChatMessageRow: View {
                     copied = true
                     copyCount += 1
                 }
+                .accessibilityHint("Copies the entire answer.")
 
                 // Regenerate (LM Studio)
                 if !model.isStreaming {
