@@ -22,6 +22,7 @@
 		C9B89BA447567D8D7231484B /* LocalSpeechPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53DF3D6095F7065F838C0AF3 /* LocalSpeechPlayer.swift */; };
 		46DA3DC924EC3581893A1261 /* ModelPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C2D5A531349FA2886706F39 /* ModelPickerSheet.swift */; };
 		5F493CC8AE298DD93BC71D37 /* RequestsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */; };
+		BDF01113F91D4A9D88731813 /* MemoryTerminationHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDF01113F91D4A9D88731814 /* MemoryTerminationHistory.swift */; };
 		2ADF547731E89E8B6CA358DA /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 619ABC5E44D96735E604CACA /* SettingsView.swift */; };
 		A73961A9A2F0A47F87A238AA /* WalletTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1D5B0B79C07E86F05978405 /* WalletTabView.swift */; };
 		8A90740AF11B1387B8D37D5E /* RegentsMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */; };
@@ -58,6 +59,7 @@
 		53DF3D6095F7065F838C0AF3 /* LocalSpeechPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/LocalSpeechPlayer.swift"; sourceTree = "<group>"; };
 		6C2D5A531349FA2886706F39 /* ModelPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ModelPickerSheet.swift"; sourceTree = "<group>"; };
 		BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Requests/RequestsTabView.swift"; sourceTree = "<group>"; };
+		BDF01113F91D4A9D88731814 /* MemoryTerminationHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/MemoryTerminationHistory.swift"; sourceTree = "<group>"; };
 		619ABC5E44D96735E604CACA /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Settings/SettingsView.swift"; sourceTree = "<group>"; };
 		F1D5B0B79C07E86F05978405 /* WalletTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/WalletTabView.swift"; sourceTree = "<group>"; };
 		1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentsMobileApp.swift"; sourceTree = "<group>"; };
@@ -122,6 +124,7 @@
 				53DF3D6095F7065F838C0AF3 /* LocalSpeechPlayer.swift */,
 				6C2D5A531349FA2886706F39 /* ModelPickerSheet.swift */,
 				BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */,
+				BDF01113F91D4A9D88731814 /* MemoryTerminationHistory.swift */,
 				619ABC5E44D96735E604CACA /* SettingsView.swift */,
 				F1D5B0B79C07E86F05978405 /* WalletTabView.swift */,
 				1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */,
@@ -251,6 +254,7 @@
 				C9B89BA447567D8D7231484B /* LocalSpeechPlayer.swift in Sources */,
 				46DA3DC924EC3581893A1261 /* ModelPickerSheet.swift in Sources */,
 				5F493CC8AE298DD93BC71D37 /* RequestsTabView.swift in Sources */,
+				BDF01113F91D4A9D88731813 /* MemoryTerminationHistory.swift in Sources */,
 				2ADF547731E89E8B6CA358DA /* SettingsView.swift in Sources */,
 				A73961A9A2F0A47F87A238AA /* WalletTabView.swift in Sources */,
 				8A90740AF11B1387B8D37D5E /* RegentsMobileApp.swift in Sources */,

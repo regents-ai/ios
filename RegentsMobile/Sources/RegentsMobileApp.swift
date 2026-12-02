@@ -54,6 +54,7 @@ struct RegentsMobileApp: App {
     var body: some Scene {
         WindowGroup {
             RootTabView(model: model)
+                .environment(appDelegate.memoryTerminations)
                 .preferredColorScheme(RegentAppearance(rawValue: appearanceRaw)?.colorScheme)
                 .tint(Color.regentAccent)
                 .task {
@@ -208,6 +209,7 @@ private struct StatusToast: View {
 
 @MainActor
 final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    let memoryTerminations = MemoryTerminationHistory()
     private weak var appModel: AppModel?
     private var backgroundHandlers: [String: () -> Void] = [:]
 
@@ -220,6 +222,9 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        if #available(iOS 27, *) {
+            Task { await memoryTerminations.collect() }
+        }
         UNUserNotificationCenter.current().delegate = self
         return true
     }

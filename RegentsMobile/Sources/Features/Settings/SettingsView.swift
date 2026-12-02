@@ -27,6 +27,19 @@ struct SettingsView: View {
                     .sensoryFeedback(.selection, trigger: appearanceRaw)
                 }
 
+                Section("Diagnostics") {
+                    if #available(iOS 27, *) {
+                        NavigationLink {
+                            MemoryReportsView()
+                        } label: {
+                            Label("Memory-limit reports", systemImage: "waveform.path.ecg")
+                        }
+                    } else {
+                        Text("Memory-limit reports require iOS 27 or later.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 // MARK: - Cloak Security Profile & Privacy Shield
                 Section {
                     Picker("Allowed connections", selection: $model.allowedConnections) {
@@ -310,6 +323,43 @@ struct SettingsView: View {
             }
             .disabled(!model.hardwareStatus.canRunOnDevice)
         }
+    }
+}
+
+private struct MemoryReportsView: View {
+    @Environment(MemoryTerminationHistory.self) private var history
+
+    var body: some View {
+        List {
+            if let error = history.storageError {
+                Text(error)
+                    .foregroundStyle(Color.regentError)
+            }
+            if history.reports.isEmpty && history.storageError == nil {
+                Text("iOS hasn’t delivered any memory-limit reports for Regents.")
+            } else if !history.reports.isEmpty {
+                Section {
+                    Text("iOS recorded these memory-limit terminations. The 10 most recent reports are kept on this device.")
+                        .font(.subheadline)
+                }
+            }
+            ForEach(history.reports, id: \.self) { report in
+                Section {
+                    LabeledContent("App build", value: "\(report.appVersion) (\(report.appBuild))")
+                    LabeledContent("Device", value: "\(report.deviceModel), iOS \(report.systemVersion)")
+                    ShareLink(item: report.shareText) {
+                        Label("Share report", systemImage: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Share memory report from \(report.end.formatted())")
+                } header: {
+                    Text((report.start..<report.end).formatted(.interval.year().month(.abbreviated).day().hour().minute().second()))
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.regentBg)
+        .navigationTitle("Memory-limit reports")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
