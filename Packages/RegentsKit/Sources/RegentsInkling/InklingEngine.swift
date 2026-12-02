@@ -446,9 +446,11 @@ public actor InklingEngine {
             prefillIDs = promptIDs
             reusedPrefixCount = 0
             cachedThreadID = threadID
-            cachedTokenIDs = []
         }
 
+        // A cancelled forward pass may update only part of a layer cache.
+        // Publish a reusable prefix again only after the turn finishes.
+        cachedTokenIDs = []
         activeCache = cache
         var parser = InklingStreamParser()
         var decodeWindowIDs: [Int] = []
@@ -476,7 +478,8 @@ public actor InklingEngine {
 
         var generatedCount = 0
         var hitStopSequence = false
-        var lastTelemetryAt: Double = 0
+        var lastTelemetryAt = firstTokenAt
+        var lastTelemetryCount = 1
 
         func emitDecodedToken(_ tokenID: Int) {
             decodeWindowIDs.append(tokenID)
@@ -535,11 +538,11 @@ public actor InklingEngine {
             emitDecodedToken(currentToken)
 
             let now = ProcessInfo.processInfo.systemUptime
-            if now - lastTelemetryAt >= 0.4 {
+            let interval = now - lastTelemetryAt
+            if interval >= 0.4 {
+                snapshot.lastTokensPerSecond = Double(generatedCount - lastTelemetryCount) / interval
                 lastTelemetryAt = now
-                let dt = max(now - firstTokenAt, 1e-6)
-                snapshot.lastTokensPerSecond = Double(generatedCount - 1) / dt
-                snapshot.lastTTFTSeconds = ttft
+                lastTelemetryCount = generatedCount
                 publishSnapshot()
             }
             await Task.yield()

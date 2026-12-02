@@ -297,7 +297,7 @@ struct PrivacyBoundaryPill: View {
     private var boundary: PrivacyBoundary { route.privacyBoundary }
     private var compactLabel: String {
         switch route {
-        case .onDeviceInkling: boundary.badge
+        case .onDeviceInkling: "On-Device"
         case .venice(_, _, let tier): "Venice \(tier.label)"
         case .boundless: "Boundless MPP"
         }
@@ -313,11 +313,9 @@ struct PrivacyBoundaryPill: View {
                 Image(systemName: boundary.leavesDevice ? "network.badge.shield.half.filled" : "lock.shield.fill")
                     .font(.caption.weight(.semibold))
                     .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                if boundary.leavesDevice {
-                    Text(compactLabel)
-                        .font(.regentMono(11, relativeTo: .caption2))
-                        .fixedSize(horizontal: true, vertical: false)
-                }
+                Text(compactLabel)
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(boundary.leavesDevice ? Color.regentAccent : Color.regentSuccess)
             .padding(.horizontal, 10)

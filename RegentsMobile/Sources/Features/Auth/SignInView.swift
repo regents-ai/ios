@@ -297,6 +297,14 @@ private struct VerificationCodeField: UIViewRepresentable {
                 text = next
                 sendActions(for: .editingChanged)
             }
+            if digits.count >= 6 {
+                // UIKit restores the original insertion range as it finishes the paste.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, isFirstResponder, text == next else { return }
+                    let end = endOfDocument
+                    selectedTextRange = textRange(from: end, to: end)
+                }
+            }
             return false
         }
     }

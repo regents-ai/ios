@@ -209,6 +209,7 @@ final class AppModel {
     var selectedThreadID: UUID?
     private(set) var streamingThreadID: UUID?
     private(set) var streamingMessageID: UUID?
+    private var streamingRedaction: RedactionMap?
     var isStreaming: Bool { streamingThreadID != nil }
     private var streamingTask: Task<Void, Never>?
     private var pendingDeviceTokenHex: String?
@@ -992,11 +993,13 @@ final class AppModel {
         streamingTask = nil
         if let t = threads.firstIndex(where: { $0.id == streamingThreadID }),
            let m = threads[t].messages.firstIndex(where: { $0.id == streamingMessageID }) {
+            restoreCloudAliases(threadIndex: t, messageIndex: m)
             threads[t].messages[m].wasStopped = true
             persistThreads()
         }
         streamingMessageID = nil
         streamingThreadID = nil
+        streamingRedaction = nil
     }
 
     func sendUserMessage(_ text: String, attachments: [LocalAttachment] = [], in threadID: UUID) {
@@ -1019,8 +1022,6 @@ final class AppModel {
                 return
             }
         }
-
-        stopStreaming()
 
         let userMsg = ChatMessage(
             role: .user,
@@ -1137,6 +1138,7 @@ final class AppModel {
             guard !Task.isCancelled else { return }
             self.streamingMessageID = nil
             self.streamingThreadID = nil
+            self.streamingRedaction = nil
             self.streamingTask = nil
         }
     }
@@ -1158,7 +1160,6 @@ final class AppModel {
             let tools = thread.toolsEnabled ? RegentsToolSpec.assistantCatalog : []
 
             let promptMessages: [ChatMessage]
-            var activeRedaction = RedactionMap()
             var receipt: SentCloudReceipt?
 
             if isCloud {
@@ -1174,7 +1175,7 @@ final class AppModel {
                         return
                     }
                 }
-                activeRedaction = prepared.redactionMap
+                streamingRedaction = prepared.redactionMap
                 receipt = SentCloudReceipt(from: prepared)
                 promptMessages = prepared.wireMessages.map { wire in
                     ChatMessage(role: ChatRole(rawValue: wire.role) ?? .user, text: wire.content)
@@ -1231,19 +1232,18 @@ final class AppModel {
 
                 try Task.checkCancellation()
                 // Restore any shielded aliases cleanly in the final cloud reply on-device.
-                if isCloud, !activeRedaction.isEmpty,
+                if isCloud,
                    let tIdx = threads.firstIndex(where: { $0.id == threadID }),
                    let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == assistantID })
                 {
-                    let (restoredText, count) = activeRedaction.restore(threads[tIdx].messages[mIdx].text)
-                    threads[tIdx].messages[mIdx].text = restoredText
-                    threads[tIdx].messages[mIdx].cloudReceipt?.restoredPlaceholderCount = count
+                    restoreCloudAliases(threadIndex: tIdx, messageIndex: mIdx)
                 }
             } catch {
                 if Task.isCancelled || error is CancellationError { return }
                 if let tIdx = threads.firstIndex(where: { $0.id == threadID }),
                    let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == assistantID })
                 {
+                    restoreCloudAliases(threadIndex: tIdx, messageIndex: mIdx)
                     if threads[tIdx].messages[mIdx].text.isEmpty {
                         threads[tIdx].messages[mIdx].text = "Unable to complete response: \(error.localizedDescription)"
                     }
@@ -1290,6 +1290,13 @@ final class AppModel {
                 return
             }
         }
+    }
+
+    private func restoreCloudAliases(threadIndex: Int, messageIndex: Int) {
+        guard let mapping = streamingRedaction else { return }
+        let result = mapping.restore(threads[threadIndex].messages[messageIndex].text)
+        threads[threadIndex].messages[messageIndex].text = result.restored
+        threads[threadIndex].messages[messageIndex].cloudReceipt?.restoredPlaceholderCount = result.restoredCount
     }
 
     private func makeInferenceStream(
