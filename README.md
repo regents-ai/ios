@@ -30,6 +30,7 @@ Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Rege
   - Toggle **Regents Tools** per thread to inspect Base balances, list paired agents, inspect waiting payment requests, or draft human-signed Base USDC sends inline.
   - All conversations are sealed at rest with ChaCha20-Poly1305 using a device-only Keychain key.
   - On iOS 27, press and hold an answer, then drag the selection handles to copy part of the prose or code. **Copy All** copies the whole answer.
+  - If iOS closes Regents for exceeding its memory limit, open **Settings → Diagnostics → Memory-limit reports** on iOS 27. You can inspect or share the ten most recent reports that iOS has delivered.
 - **Base Wallet:**
   - Sign in with Privy (Email or SMS OTP) to open your Coinbase CDP Base Smart Account.
   - Fund Base USDC via one hosted **Coinbase Onramp** button (`ASWebAuthenticationSession`), send gasless Base USDC, receive via native QR code, or top up Venice `x402`.
