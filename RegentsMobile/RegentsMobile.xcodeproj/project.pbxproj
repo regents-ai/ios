@@ -165,6 +165,7 @@
 				1CDF2F71A52B082132B04DFF /* Sources */,
 				CF5BDB0BEAFE176F9629192A /* Frameworks */,
 				C02F1309AF4906C92F1EAD44 /* Resources */,
+				AEDB7629CD00000000000001 /* Archive Coinbase crash symbols */,
 			);
 			buildRules = (
 			);
@@ -234,6 +235,26 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		AEDB7629CD00000000000001 /* Archive Coinbase crash symbols */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(SRCROOT)/Config/archive-cdp-symbols.sh",
+				"$(PROJECT_FILE_PATH)/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+				"$(BUILT_PRODUCTS_DIR)/CDPCore.framework/CDPCore",
+			);
+			name = "Archive Coinbase crash symbols";
+			outputPaths = (
+				"$(DWARF_DSYM_FOLDER_PATH)/CDPCore.framework.dSYM",
+			);
+			runOnlyForDeploymentPostprocessing = 1;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/Config/archive-cdp-symbols.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		1CDF2F71A52B082132B04DFF /* Sources */ = {

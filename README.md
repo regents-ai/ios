@@ -68,6 +68,8 @@ REGENTS_CDP_PROJECT_ID = your-public-cdp-project-id
 
 Build `RegentsMobile/RegentsMobile.xcodeproj` with Xcode 27 and Swift 6.4 or later. The app targets iOS 18 and later. The simulator uses a deterministic Inkling preview. An iPhone with at least 8 GB of RAM runs the downloaded model.
 
+When you archive for iPhone, Xcode downloads the matching crash symbols from the pinned Coinbase SDK release, verifies their checksum and binary identifier, and includes them in the archive for TestFlight.
+
 ## Checks
 
 | Command | What it does |
