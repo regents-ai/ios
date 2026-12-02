@@ -29,6 +29,7 @@ Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Rege
   - Switch per thread to **Venice AI** (`Private` / `TEE` zero-retention models via API key or Base USDC `x402`) or **Boundless** (Tempo `USDC.e` MPP / Cloak HTTPS gateway), with honest Cloak-style Privacy Boundary pills.
   - Toggle **Regents Tools** per thread to inspect Base balances, list paired agents, inspect waiting payment requests, or draft human-signed Base USDC sends inline.
   - All conversations are sealed at rest with ChaCha20-Poly1305 using a device-only Keychain key.
+  - Tap a suggested prompt to edit it. Return adds a line. Tap the arrow or press Command-Return on a hardware keyboard to send. Tap the model name above the chat to adjust reasoning effort.
   - On iOS 27, press and hold an answer, then drag the selection handles to copy part of the prose or code. **Copy All** copies the whole answer.
   - If iOS closes Regents for exceeding its memory limit, open **Settings → Diagnostics → Memory-limit reports** on iOS 27. You can inspect or share the ten most recent reports that iOS has delivered.
 - **Base Wallet:**
