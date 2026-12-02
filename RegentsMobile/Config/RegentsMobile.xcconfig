@@ -1,6 +1,6 @@
 // Public client configuration for Regents Mobile (never store backend secrets here).
 // Override locally via RegentsMobile.local.xcconfig (gitignored).
-REGENTS_API_BASE_URL = https:/$()/api.regents.sh
+REGENTS_API_BASE_URL = https:/$()/regents-mobile-server.fly.dev
 REGENTS_PRIVY_APP_ID =
 REGENTS_PRIVY_CLIENT_ID =
 REGENTS_CDP_PROJECT_ID =

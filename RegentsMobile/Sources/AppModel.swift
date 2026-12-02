@@ -273,7 +273,7 @@ final class AppModel {
         let apiURLString = (info["RegentsAPIBaseURL"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let resolvedBase = (!isPlaceholder(apiURLString) ? URL(string: apiURLString) : nil)
             .flatMap { $0.scheme != nil && $0.host != nil ? $0 : nil }
-            ?? URL(string: "https://api.regents.sh")!
+            ?? URL(string: "https://regents-mobile-server.fly.dev")!
         self.apiBaseURL = resolvedBase
 
         let privyAppID = (info["RegentsPrivyAppID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
