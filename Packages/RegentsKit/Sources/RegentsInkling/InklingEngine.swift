@@ -497,12 +497,19 @@ public actor InklingEngine {
         publishSnapshot()
         target.split?.markPrefillDone()
 
+        let reasoningStart = tok.convertTokenToId(InklingChatTemplate.contentThinking)
+        let sectionEnd = tok.convertTokenToId(InklingChatTemplate.endMessage)
+        var inReasoning = false
+        var reasoningCount = 0
         var generatedCount = 0
         var hitStopSequence = false
         var lastTelemetryAt = firstTokenAt
         var lastTelemetryCount = 1
 
         func emitDecodedToken(_ tokenID: Int) {
+            if tokenID == reasoningStart { inReasoning = true }
+            else if tokenID == sectionEnd { inReasoning = false }
+            else if inReasoning { reasoningCount += 1 }
             decodeWindowIDs.append(tokenID)
             let decoded = tok.decode(tokens: decodeWindowIDs, skipSpecialTokens: false)
             guard !decoded.hasSuffix("\u{FFFD}") else { return }
@@ -596,6 +603,7 @@ public actor InklingEngine {
             tokensPerSecond: tps,
             timeToFirstTokenSeconds: ttft,
             generatedTokens: generatedCount,
+            reasoningTokens: reasoningCount,
             promptTokens: promptIDs.count,
             cachedPrefixTokens: reusedPrefixCount,
             peakMemoryGB: peakGB,

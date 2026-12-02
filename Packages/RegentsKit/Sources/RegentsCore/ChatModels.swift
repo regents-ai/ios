@@ -211,6 +211,7 @@ public struct GenerationMetrics: Codable, Sendable, Equatable {
     public let tokensPerSecond: Double?
     public let timeToFirstTokenSeconds: Double?
     public let generatedTokens: Int?
+    public let reasoningTokens: Int?
     public let promptTokens: Int?
     public let cachedPrefixTokens: Int?
     public let peakMemoryGB: Double?
@@ -220,6 +221,7 @@ public struct GenerationMetrics: Codable, Sendable, Equatable {
         tokensPerSecond: Double? = nil,
         timeToFirstTokenSeconds: Double? = nil,
         generatedTokens: Int? = nil,
+        reasoningTokens: Int? = nil,
         promptTokens: Int? = nil,
         cachedPrefixTokens: Int? = nil,
         peakMemoryGB: Double? = nil,
@@ -228,6 +230,7 @@ public struct GenerationMetrics: Codable, Sendable, Equatable {
         self.tokensPerSecond = tokensPerSecond
         self.timeToFirstTokenSeconds = timeToFirstTokenSeconds
         self.generatedTokens = generatedTokens
+        self.reasoningTokens = reasoningTokens
         self.promptTokens = promptTokens
         self.cachedPrefixTokens = cachedPrefixTokens
         self.peakMemoryGB = peakMemoryGB

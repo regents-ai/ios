@@ -25,6 +25,7 @@ Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Rege
 
 - **Chat (Dual Mode):**
   - Run **`Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB`** 100% locally on 8 GB+ iPhones via Apple Silicon Metal (MLX) with `Instant`, `Fast`, `Balanced`, and `Deep` reasoning effort (`0 bytes sent`).
+  - On iOS 27, local text conversations use an Apple Foundation Models session backed by the downloaded Inkling checkpoint. Conversations with Regents Tools and earlier versions of iOS use the local Inkling engine directly.
   - Switch per thread to **Venice AI** (`Private` / `TEE` zero-retention models via API key or Base USDC `x402`) or **Boundless** (Tempo `USDC.e` MPP / Cloak HTTPS gateway), with honest Cloak-style Privacy Boundary pills.
   - Toggle **Regents Tools** per thread to inspect Base balances, list paired agents, inspect waiting payment requests, or draft human-signed Base USDC sends inline.
   - All conversations are sealed at rest with ChaCha20-Poly1305 using a device-only Keychain key.

@@ -1349,6 +1349,13 @@ final class AppModel {
         switch route {
         case .onDeviceInkling(let effort):
             let modelDir = modelManager.storage.modelDirectory
+            #if compiler(>=6.4) && canImport(FoundationModels)
+            if #available(iOS 27.0, *), tools.isEmpty {
+                let provider = InklingLanguageModel(engine: inklingEngine, modelDirectory: modelDir,
+                                                    threadID: threadID, effort: effort, parameters: parameters)
+                if let stream = provider.chatStream(messages: messages, generationID: messageID) { return stream }
+            }
+            #endif
             return inklingEngine.streamChat(
                 threadID: threadID,
                 generationID: messageID,
