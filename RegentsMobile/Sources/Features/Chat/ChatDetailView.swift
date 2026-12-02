@@ -296,7 +296,7 @@ struct ChatDetailView: View {
                         }
                     } label: {
                         Image(systemName: "plus")
-                            .font(.title3.weight(.medium))
+                            .font(.system(size: 19, weight: .medium))
                             .foregroundStyle(Color.regentText)
                             .frame(width: 44, height: 44)
                             .background(Color.regentSurface, in: Circle())
@@ -344,7 +344,7 @@ struct ChatDetailView: View {
                     } else {
                         Button(action: sendDraft) {
                             Image(systemName: "arrow.up")
-                                .font(.headline.weight(.semibold))
+                                .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(canSend ? Color.regentOnAccent : Color.regentTextMuted)
                                 .frame(width: 32, height: 32)
                                 .background(canSend ? Color.regentAccent : Color.regentSurfaceElevated, in: Circle())
