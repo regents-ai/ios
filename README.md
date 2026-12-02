@@ -28,6 +28,7 @@ Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Rege
   - Switch per thread to **Venice AI** (`Private` / `TEE` zero-retention models via API key or Base USDC `x402`) or **Boundless** (Tempo `USDC.e` MPP / Cloak HTTPS gateway), with honest Cloak-style Privacy Boundary pills.
   - Toggle **Regents Tools** per thread to inspect Base balances, list paired agents, inspect waiting payment requests, or draft human-signed Base USDC sends inline.
   - All conversations are sealed at rest with ChaCha20-Poly1305 using a device-only Keychain key.
+  - On iOS 27, press and hold an answer, then drag the selection handles to copy part of the prose or code. **Copy All** copies the whole answer.
 - **Base Wallet:**
   - Sign in with Privy (Email or SMS OTP) to open your Coinbase CDP Base Smart Account.
   - Fund Base USDC via one hosted **Coinbase Onramp** button (`ASWebAuthenticationSession`), send gasless Base USDC, receive via native QR code, or top up Venice `x402`.
@@ -62,7 +63,7 @@ REGENTS_PRIVY_CLIENT_ID = your-public-privy-client-id
 REGENTS_CDP_PROJECT_ID = your-public-cdp-project-id
 ```
 
-Open `RegentsMobile/RegentsMobile.xcodeproj` in Xcode 16+ (iOS 18+ target) and run on an iOS Simulator (deterministic Inkling preview stream + live Venice/Boundless) or an 8 GB+ Apple Silicon iPhone (real local MLX inference).
+Build `RegentsMobile/RegentsMobile.xcodeproj` with Xcode 27 and Swift 6.4 or later. The app targets iOS 18 and later. The simulator uses a deterministic Inkling preview. An iPhone with at least 8 GB of RAM runs the downloaded model.
 
 ## Checks
 
