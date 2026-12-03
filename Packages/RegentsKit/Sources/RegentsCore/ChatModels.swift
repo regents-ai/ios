@@ -208,6 +208,7 @@ public struct LocalAttachment: Codable, Sendable, Equatable, Identifiable {
 }
 
 public struct GenerationMetrics: Codable, Sendable, Equatable {
+    public var timeToFirstVisibleAnswerSeconds: Double?
     public let tokensPerSecond: Double?
     public let timeToFirstTokenSeconds: Double?
     public let generatedTokens: Int?
@@ -244,6 +245,11 @@ public struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
     public var text: String
     public var thinking: String?
     public var wasStopped = false
+    public enum Interruption: String, Codable, Sendable {
+        case memoryPressure, background
+    }
+    public var interruption: Interruption?
+    public var answerModel: String?
     public var toolName: String?
     public var toolCalls: [ChatToolCall]
     public var attachments: [LocalAttachment]
@@ -279,7 +285,7 @@ public struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, role, text, thinking, wasStopped, toolName, toolCalls, attachments, walletApproval, cloudReceipt, metrics, createdAt
+        case id, role, text, thinking, wasStopped, interruption, answerModel, toolName, toolCalls, attachments, walletApproval, cloudReceipt, metrics, createdAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -289,6 +295,8 @@ public struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
         text = try c.decode(String.self, forKey: .text)
         thinking = try c.decodeIfPresent(String.self, forKey: .thinking)
         wasStopped = try c.decodeIfPresent(Bool.self, forKey: .wasStopped) ?? false
+        answerModel = try c.decodeIfPresent(String.self, forKey: .answerModel)
+        interruption = try c.decodeIfPresent(Interruption.self, forKey: .interruption)
         toolName = try c.decodeIfPresent(String.self, forKey: .toolName)
         toolCalls = try c.decodeIfPresent([ChatToolCall].self, forKey: .toolCalls) ?? []
         attachments = try c.decodeIfPresent([LocalAttachment].self, forKey: .attachments) ?? []
@@ -319,6 +327,11 @@ public struct ChatThread: Codable, Sendable, Equatable, Identifiable {
     public var systemPrompt: String
     public var parameters: InferenceParameters
     public var isPinned: Bool
+    public var cloakThreadID: UUID?
+    public var cloakReceivedTransferID: UUID?
+    public var cloakReceivedPeer: UUID?
+    public var pendingCloakTransfer: CloakTranscript?
+    public var pendingCloakPeer: UUID?
     /// Unsent composer text stays inside the encrypted history.
     public var draftText: String?
     public var messages: [ChatMessage]
@@ -347,7 +360,7 @@ public struct ChatThread: Codable, Sendable, Equatable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, route, toolsEnabled, systemPrompt, parameters, isPinned, draftText, messages, updatedAt
+        case id, title, route, toolsEnabled, systemPrompt, parameters, isPinned, draftText, cloakThreadID, cloakReceivedTransferID, cloakReceivedPeer, pendingCloakTransfer, pendingCloakPeer, messages, updatedAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -359,6 +372,11 @@ public struct ChatThread: Codable, Sendable, Equatable, Identifiable {
         systemPrompt = try c.decodeIfPresent(String.self, forKey: .systemPrompt) ?? ""
         parameters = try c.decodeIfPresent(InferenceParameters.self, forKey: .parameters) ?? .balanced
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        cloakThreadID = try c.decodeIfPresent(UUID.self, forKey: .cloakThreadID)
+        cloakReceivedPeer = try c.decodeIfPresent(UUID.self, forKey: .cloakReceivedPeer)
+        cloakReceivedTransferID = try c.decodeIfPresent(UUID.self, forKey: .cloakReceivedTransferID)
+        pendingCloakTransfer = try c.decodeIfPresent(CloakTranscript.self, forKey: .pendingCloakTransfer)
+        pendingCloakPeer = try c.decodeIfPresent(UUID.self, forKey: .pendingCloakPeer)
         draftText = try c.decodeIfPresent(String.self, forKey: .draftText)
         messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()

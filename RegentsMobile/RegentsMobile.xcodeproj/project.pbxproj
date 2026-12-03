@@ -18,6 +18,8 @@
 		1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0138655FC703BEACF520FDDC /* ChatDetailView.swift */; };
 		67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A439831FBB07EB6756DDE /* ChatTabView.swift */; };
 		B996A30F87425EF55D5DFD04 /* CloakControlDeckSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */; };
+		D01100000000000000000BA1 /* CloakPeer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01100000000000000000FA1 /* CloakPeer.swift */; };
+		D01100000000000000000BA2 /* CloakHandoffSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01100000000000000000FA2 /* CloakHandoffSheet.swift */; };
 		5BA28FF95C552E5048F01762 /* CloudInspectorSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */; };
 		33EFEC4DA69DC6C38C9C476D /* InferenceInspectorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC2A1ED4C1F89A404139F489 /* InferenceInspectorSheet.swift */; };
 		CEDB99D104ECF6302572B6A4 /* LocalDocumentExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C21E8841694CA45CFA17D15 /* LocalDocumentExtractor.swift */; };
@@ -58,6 +60,8 @@
 		0138655FC703BEACF520FDDC /* ChatDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatDetailView.swift"; sourceTree = "<group>"; };
 		4C5A439831FBB07EB6756DDE /* ChatTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatTabView.swift"; sourceTree = "<group>"; };
 		6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloakControlDeckSheet.swift"; sourceTree = "<group>"; };
+		D01100000000000000000FA1 /* CloakPeer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloakPeer.swift"; sourceTree = "<group>"; };
+		D01100000000000000000FA2 /* CloakHandoffSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloakHandoffSheet.swift"; sourceTree = "<group>"; };
 		585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloudInspectorSheets.swift"; sourceTree = "<group>"; };
 		FC2A1ED4C1F89A404139F489 /* InferenceInspectorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/InferenceInspectorSheet.swift"; sourceTree = "<group>"; };
 		6C21E8841694CA45CFA17D15 /* LocalDocumentExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/LocalDocumentExtractor.swift"; sourceTree = "<group>"; };
@@ -126,6 +130,8 @@
 				0138655FC703BEACF520FDDC /* ChatDetailView.swift */,
 				4C5A439831FBB07EB6756DDE /* ChatTabView.swift */,
 				6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */,
+				D01100000000000000000FA1 /* CloakPeer.swift */,
+				D01100000000000000000FA2 /* CloakHandoffSheet.swift */,
 				585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */,
 				FC2A1ED4C1F89A404139F489 /* InferenceInspectorSheet.swift */,
 				6C21E8841694CA45CFA17D15 /* LocalDocumentExtractor.swift */,
@@ -280,6 +286,8 @@
 				1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */,
 				67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */,
 				B996A30F87425EF55D5DFD04 /* CloakControlDeckSheet.swift in Sources */,
+				D01100000000000000000BA1 /* CloakPeer.swift in Sources */,
+				D01100000000000000000BA2 /* CloakHandoffSheet.swift in Sources */,
 				5BA28FF95C552E5048F01762 /* CloudInspectorSheets.swift in Sources */,
 				33EFEC4DA69DC6C38C9C476D /* InferenceInspectorSheet.swift in Sources */,
 				CEDB99D104ECF6302572B6A4 /* LocalDocumentExtractor.swift in Sources */,
@@ -346,7 +354,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = RegentsMobile.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				ENABLE_PREVIEWS = YES;
@@ -376,7 +384,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = RegentsMobile.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;

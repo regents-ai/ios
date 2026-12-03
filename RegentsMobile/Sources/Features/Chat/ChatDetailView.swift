@@ -118,6 +118,11 @@ struct ChatDetailView: View {
                                 )
                                 .id(message.id)
                             }
+                            if thread.cloakReceivedTransferID != nil, thread.messages.last?.role == .user,
+                               case .onDeviceInkling = thread.route {
+                                Button("Answer on this iPhone") { model.answerCloakQuestion(thread) }
+                                    .disabled(model.isStreaming)
+                            }
                         }
                     }
                     .padding(.horizontal, 14)
@@ -621,10 +626,10 @@ private struct ChatMessageRow: View {
                     .accessibilityElement(children: .combine)
                 } else if message.wasStopped || (message.text.isEmpty && message.toolCalls.isEmpty) {
                     HStack(spacing: 8) {
-                        Text(message.wasStopped ? "Response stopped." : "No answer was generated.")
+                        Text(interruptionText)
                             .font(.regentBody(13))
                             .foregroundStyle(Color.regentTextMuted)
-                        if message.text.isEmpty, !model.isStreaming {
+                        if message.text.isEmpty || message.interruption == .memoryPressure, !model.isStreaming {
                             Button(action: retryReply) {
                                 Label("Retry", systemImage: "arrow.clockwise")
                                     .font(.regentMedium(14, relativeTo: .callout))
@@ -702,6 +707,14 @@ private struct ChatMessageRow: View {
         }
     }
 
+    private var interruptionText: String {
+        switch message.interruption {
+        case .memoryPressure: "Inkling stopped because your iPhone was low on memory."
+        case .background: "The reply stopped when Regents went into the background."
+        case nil: message.wasStopped ? "Response stopped." : "No answer was generated."
+        }
+    }
+
     private var activeStatus: String {
         if !message.text.isEmpty { return "Answering…" }
         let runtime = model.engineSnapshot
@@ -719,7 +732,7 @@ private struct ChatMessageRow: View {
     private var assistantFooterRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                if !model.isStreaming {
+                if !model.isStreaming && message.interruption != .memoryPressure {
                     actionPill("Retry", symbol: "arrow.clockwise", tint: .regentTextMuted, action: retryReply)
                 }
 
@@ -972,7 +985,9 @@ private struct MetricsCaptionView: View {
                 if let tps = metrics.tokensPerSecond, tps > 0 {
                     Text(String(format: "%.1f tok/s", tps))
                 }
-                if let ttft = metrics.timeToFirstTokenSeconds, ttft > 0 {
+                if let seconds = metrics.timeToFirstVisibleAnswerSeconds {
+                    Text(String(format: "First answer %.1f s", seconds))
+                } else if let ttft = metrics.timeToFirstTokenSeconds, ttft > 0 {
                     Text(String(format: "TTFT %.2fs", ttft))
                 }
                 if let reused = metrics.cachedPrefixTokens, reused > 0 {

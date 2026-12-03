@@ -58,6 +58,10 @@ final class AppModel {
     var showingSettingsSheet = false
     var showingModelPicker = false
     var showingInspector = false
+    let cloakPeer = CloakPeer()
+    var showingCloakHandoff = false
+    private(set) var lastCloakDelivery: String?
+    private(set) var exchangingCloak = false
     var showingControlDeckSheet = false
     var errorMessage: String?
     var statusMessage: String?
@@ -505,14 +509,17 @@ final class AppModel {
 
     func handleBackgroundTransition() async {
         if hasUnsavedHistoryChanges { persistThreads() }
-        stopStreaming()
+        stopStreaming(interruption: .background)
         speechPlayer.stop()
         await inklingEngine.unload()
     }
 
     func handleMemoryWarning() async {
         Self.logger.warning("Received iOS memory warning — evicting on-device Inkling weights")
-        stopStreaming()
+        if let active = threads.first(where: { $0.id == streamingThreadID }),
+           case .onDeviceInkling = active.route {
+            stopStreaming(interruption: .memoryPressure)
+        }
         await inklingEngine.unload()
     }
 
@@ -1068,6 +1075,10 @@ final class AppModel {
             if let raw = components?.queryItems?.first(where: { $0.name == "rampId" })?.value,
                let id = UUID(uuidString: raw) { openRampReceipt(id: id) }
             Task { await refreshRampActivity() }
+        case "cloak-pair":
+            selectedTab = .chat
+            do { try cloakPeer.review(url) } catch { cloakPeer.notice = error.localizedDescription }
+            showingCloakHandoff = true
         case "chat":
             selectedTab = .chat
         default:
@@ -1270,7 +1281,7 @@ final class AppModel {
     }
 
     private func branch(of source: ChatThread, messages: [ChatMessage]) -> ChatThread {
-        ChatThread(
+        var fork = ChatThread(
             title: "\(source.title) (Fork)",
             route: source.route,
             toolsEnabled: source.toolsEnabled,
@@ -1278,6 +1289,8 @@ final class AppModel {
             parameters: source.parameters,
             messages: messages
         )
+        fork.cloakThreadID = source.cloakThreadID ?? source.id
+        return fork
     }
 
     /// Cloak's "Try a cloud model…" linked continuation: takes the user's question from a local
@@ -1320,16 +1333,22 @@ final class AppModel {
     }
 
     func stopStreaming() {
+        stopStreaming(interruption: nil)
+    }
+
+    private func stopStreaming(interruption: ChatMessage.Interruption?) {
         streamingTask?.cancel()
         streamingTask = nil
         if let t = threads.firstIndex(where: { $0.id == streamingThreadID }) {
             if let m = threads[t].messages.firstIndex(where: { $0.id == streamingMessageID }) {
                 restoreCloudAliases(threadIndex: t, messageIndex: m)
                 threads[t].messages[m].wasStopped = true
+                threads[t].messages[m].interruption = interruption
             } else if streamingMessageID == nil {
                 // Stop can arrive before the generation task creates its first reply.
                 var reply = ChatMessage(role: .assistant, text: "")
                 reply.wasStopped = true
+                reply.interruption = interruption
                 threads[t].messages.append(reply)
             }
             persistThreads()
@@ -1483,10 +1502,11 @@ final class AppModel {
     }
 
     private func startAssistantStreaming(threadID: UUID, cloudPrepared: PreparedCloudRequest?) {
+        let requestedAt = ProcessInfo.processInfo.systemUptime
         streamingThreadID = threadID
         streamingTask = Task { [weak self] in
             guard let self else { return }
-            await self.runAssistantLoop(threadID: threadID, initialCloudPrepared: cloudPrepared, maxToolRounds: 3)
+            await self.runAssistantLoop(threadID: threadID, initialCloudPrepared: cloudPrepared, maxToolRounds: 3, requestedAt: requestedAt)
             guard !Task.isCancelled else { return }
             self.streamingMessageID = nil
             self.streamingThreadID = nil
@@ -1498,7 +1518,8 @@ final class AppModel {
     private func runAssistantLoop(
         threadID: UUID,
         initialCloudPrepared: PreparedCloudRequest?,
-        maxToolRounds: Int
+        maxToolRounds: Int,
+        requestedAt: TimeInterval
     ) async {
         var cloudPrepared = initialCloudPrepared
 
@@ -1544,11 +1565,9 @@ final class AppModel {
 
             let assistantID = UUID()
             streamingMessageID = assistantID
-            threads[idx].messages.append(ChatMessage(
-                id: assistantID,
-                role: .assistant,
-                text: ""
-            ))
+            var reply = ChatMessage(id: assistantID, role: .assistant, text: "")
+            reply.answerModel = thread.route.displayTitle
+            threads[idx].messages.append(reply)
 
             var emittedToolCalls: [ChatToolCall] = []
 
@@ -1578,11 +1597,18 @@ final class AppModel {
                         let existing = threads[tIdx].messages[mIdx].thinking ?? ""
                         threads[tIdx].messages[mIdx].thinking = existing + chunk
                     case .text(let chunk):
+                        if !isCloud, threads[tIdx].messages[mIdx].metrics?.timeToFirstVisibleAnswerSeconds == nil,
+                           !chunk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            var metrics = GenerationMetrics()
+                            metrics.timeToFirstVisibleAnswerSeconds = ProcessInfo.processInfo.systemUptime - requestedAt
+                            threads[tIdx].messages[mIdx].metrics = metrics
+                        }
                         threads[tIdx].messages[mIdx].text += chunk
                     case .toolCall(let call):
                         emittedToolCalls.append(call)
                         threads[tIdx].messages[mIdx].toolCalls.append(call)
-                    case .completed(let metrics):
+                    case .completed(var metrics):
+                        metrics.timeToFirstVisibleAnswerSeconds = threads[tIdx].messages[mIdx].metrics?.timeToFirstVisibleAnswerSeconds
                         threads[tIdx].messages[mIdx].metrics = metrics
                     }
                 }
@@ -1765,6 +1791,69 @@ final class AppModel {
         else { return }
         threads[tIdx].messages[mIdx].walletApproval?.state = .dismissed
         persistThreads()
+    }
+
+    func queueCloak(_ snapshot: CloakTranscript, from id: UUID, to peer: UUID) throws {
+        guard let store = chatStore, let index = threads.firstIndex(where: { $0.id == id }),
+              threads[index].pendingCloakTransfer == nil, cloakPeer.connection?.id == peer,
+              cloakPeer.connection?.confirmed == true else {
+            throw CloakPeerError("Reopen the chat and review the current desktop before sending.")
+        }
+        try snapshot.validate()
+        let original = threads[index]
+        threads[index].pendingCloakPeer = peer
+        threads[index].pendingCloakTransfer = snapshot
+        do { try saveCurrentHistory(in: store) } catch { threads[index] = original; throw error }
+    }
+
+    func removeQueuedCloak(_ id: UUID) throws {
+        guard let store = chatStore, let index = threads.firstIndex(where: { $0.id == id }) else { return }
+        let original = threads[index]
+        threads[index].pendingCloakTransfer = nil
+        threads[index].pendingCloakPeer = nil
+        do { try saveCurrentHistory(in: store) } catch { threads[index] = original; throw error }
+    }
+
+    func syncCloak() async {
+        guard !exchangingCloak, let peer = cloakPeer.connection?.id else { return }
+        exchangingCloak = true
+        defer { exchangingCloak = false }
+        do {
+            try await cloakPeer.refresh()
+            guard cloakPeer.connection?.id == peer, cloakPeer.connection?.confirmed == true else { return }
+            for thread in threads where thread.pendingCloakPeer == peer {
+                guard let snapshot = thread.pendingCloakTransfer else { continue }
+                try await cloakPeer.send(snapshot, to: peer)
+                if threads.first(where: { $0.id == thread.id })?.pendingCloakTransfer?.id == snapshot.id {
+                    try removeQueuedCloak(thread.id)
+                    lastCloakDelivery = "Sent “\(snapshot.title)” to \(cloakPeer.connection?.name ?? "Cloak")."
+                }
+            }
+            cloakPeer.notice = nil
+        } catch { cloakPeer.notice = error.localizedDescription }
+    }
+
+    func openCloak(_ snapshot: CloakTranscript, from peer: UUID) async throws {
+        guard let store = chatStore, cloakPeer.connection?.confirmed == true, cloakPeer.connection?.id == peer,
+              cloakPeer.incoming.contains(snapshot) else { throw CloakPeerError("Refresh to review this chat again.") }
+        try snapshot.validate()
+        let existing = threads.first { $0.cloakReceivedTransferID == snapshot.id && $0.cloakReceivedPeer == peer }
+        var thread = existing ?? snapshot.localThread()
+        thread.cloakReceivedPeer = peer
+        if existing == nil {
+            threads.insert(thread, at: 0)
+            do { try saveCurrentHistory(in: store) } catch { threads.removeAll { $0.id == thread.id }; throw error }
+        }
+        selectedThreadID = thread.id
+        do { try await cloakPeer.acknowledge(snapshot.id) }
+        catch { cloakPeer.notice = "Saved on iPhone. Reopen the delivery to confirm receipt with Cloak." }
+    }
+
+    func answerCloakQuestion(_ thread: ChatThread) {
+        guard !isStreaming, let current = threads.first(where: { $0.id == thread.id }),
+              current.cloakReceivedTransferID != nil, current.messages.last?.role == .user,
+              case .onDeviceInkling = current.route else { return }
+        dispatch(ProposedTurn(thread: current, sourceID: current.id, clearsDraft: false))
     }
 
     private func saveCurrentHistory(in store: EncryptedChatStore) throws {

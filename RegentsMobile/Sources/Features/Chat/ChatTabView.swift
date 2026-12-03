@@ -116,6 +116,7 @@ struct ChatTabView: View {
                     Menu {
                         Button("New Chat", systemImage: "square.and.pencil") { _ = model.createNewThread() }
                         Divider()
+                        Button("Cloak handoff", systemImage: "laptopcomputer.and.iphone") { model.showingCloakHandoff = true }
                         Button("Control Deck", systemImage: "cpu") { model.showingControlDeckSheet = true }
                         Button("Sampling & Prompt", systemImage: "slider.horizontal.3") { model.showingInspector = true }
                             .disabled(model.activeThread == nil)
@@ -140,6 +141,7 @@ struct ChatTabView: View {
                     InferenceInspectorSheet(model: model, thread: thread)
                 }
             }
+            .sheet(isPresented: $model.showingCloakHandoff) { CloakHandoffSheet(model: model) }
             .sheet(isPresented: $model.showingControlDeckSheet) {
                 CloakControlDeckSheet(model: model)
             }

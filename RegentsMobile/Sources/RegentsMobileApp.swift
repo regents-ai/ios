@@ -75,6 +75,7 @@ struct RegentsMobileApp: App {
                     case .background:
                         Task { await model.handleBackgroundTransition() }
                     case .active:
+                        Task { await model.syncCloak() }
                         Task {
                             _ = await model.modelManager.refreshLocalState()
                             if model.isSignedIn {
