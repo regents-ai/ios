@@ -135,7 +135,7 @@ public struct HostedOnrampSessionResponse: Decodable, Sendable, Equatable {
 
     public var resolvedURL: URL? {
         let raw = session?.onrampUrl ?? onrampUrl
-        return raw.flatMap(URL.init(string:))
+        return RampTransaction.coinbaseCheckoutURL(raw)
     }
 }
 

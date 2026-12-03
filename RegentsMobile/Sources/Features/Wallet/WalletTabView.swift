@@ -6,6 +6,9 @@ import UIKit
 struct WalletTabView: View {
     @Bindable var model: AppModel
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var rampDirection: RampDirection?
+    @State private var buyDraft = RampDraft(direction: .buy)
+    @State private var sellDraft = RampDraft(direction: .sell)
     @State private var showingSendSheet = false
     @State private var showingReceiveSheet = false
     @State private var showingVeniceTopUpSheet = false
@@ -14,7 +17,7 @@ struct WalletTabView: View {
     @State private var addressCopies = 0
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $model.walletPath) {
             ScrollView {
                 VStack(spacing: 16) {
                     if !model.isSignedIn {
@@ -22,6 +25,7 @@ struct WalletTabView: View {
                     } else {
                         baseWalletHeroCard
                         actionButtonsRow
+                        RampActivitySection(model: model)
                         veniceX402Card
                     }
                 }
@@ -31,9 +35,13 @@ struct WalletTabView: View {
             .refreshable {
                 guard model.allowsLiveActions else { return }
                 await model.refreshPortfolio()
+                await model.refreshRampActivity()
                 await model.refreshVeniceBalance()
             }
             .navigationTitle("Base Wallet")
+            .task(id: model.session?.smartAccountAddress) {
+                if model.isSignedIn { await model.refreshRampActivity() }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -42,6 +50,28 @@ struct WalletTabView: View {
                         Image(systemName: "gearshape")
                     }
                     .accessibilityLabel("Settings")
+                }
+            }
+            .navigationDestination(for: UUID.self) { id in
+                if model.isSignedIn { RampReceiptView(model: model, id: id) } else { signedOutCard.padding() }
+            }
+            .sheet(item: $rampDirection) { direction in
+                RampAmountSheet(model: model, draft: direction == .buy ? $buyDraft : $sellDraft) { receipt in
+                    rampDirection = nil
+                    model.openRampReceipt(id: receipt.id)
+                }
+            }
+            .onChange(of: model.session?.privyUserID) { _, _ in
+                buyDraft = RampDraft(direction: .buy)
+                sellDraft = RampDraft(direction: .sell)
+                rampDirection = nil
+            }
+            .onChange(of: model.walletPath) { _, path in
+                if !path.isEmpty {
+                    rampDirection = nil
+                    showingReceiveSheet = false
+                    showingSendSheet = false
+                    showingVeniceTopUpSheet = false
                 }
             }
             .sheet(isPresented: $showingSendSheet) {
@@ -88,7 +118,7 @@ struct WalletTabView: View {
                     .animation(reduceMotion ? nil : RegentMotion.snappy, value: displayBalance)
                     .accessibilityLabel(model.primaryHoldings.map { "\($0.usdcBalance) USDC" } ?? "Balance unavailable")
                 if let eth = model.primaryHoldings?.ethBalance {
-                    Text("USDC · \(eth) ETH")
+                    Text("\(eth) ETH")
                         .font(.regentMono(14))
                         .foregroundStyle(Color.regentTextMuted)
                         .monospacedDigit()
@@ -152,27 +182,15 @@ struct WalletTabView: View {
 
     private var displayBalance: String {
         guard let raw = model.primaryHoldings?.usdcBalance else { return "—" }
-        guard let usdc = BaseUSDC.parse(raw, allowZero: true) else { return "$" + raw }
-        return usdc.decimalValue.formatted(.currency(code: "USD").precision(.fractionLength(2...6)))
+        guard let usdc = BaseUSDC.parse(raw, allowZero: true) else { return raw + " USDC" }
+        return usdc.decimalValue.formatted(.number.precision(.fractionLength(2...6))) + " USDC"
     }
 
     private var actionButtonsRow: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 8))
-        return layout {
-            Button {
-                guard model.allowsLiveActions else {
-                    model.statusMessage = "Adding funds is unavailable in preview."
-                    return
-                }
-                Task { await model.openHostedOnramp() }
-            } label: {
-                walletAction("Add funds", symbol: "plus", busy: model.isOpeningOnramp)
-            }
-            .disabled(model.isOpeningOnramp)
-            .accessibilityHint("Opens Coinbase to add funds to your wallet.")
-
+        let columns = Array(repeating: GridItem(.flexible()), count: typeSize.isAccessibilitySize ? 1 : 2)
+        return LazyVGrid(columns: columns, spacing: 6) {
+            Button { rampDirection = .buy } label: { walletAction("Add money", symbol: "plus") }
+            Button { rampDirection = .sell } label: { walletAction("Cash out", symbol: "arrow.down.left") }
             Button { showingSendSheet = true } label: {
                 walletAction("Send", symbol: "arrow.up.right")
             }

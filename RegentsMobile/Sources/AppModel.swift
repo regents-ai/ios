@@ -69,7 +69,13 @@ final class AppModel {
     private(set) var isRestoringSession = false
     private(set) var portfolio: BasePortfolio?
     private(set) var isRefreshingWallet = false
-    private(set) var isOpeningOnramp = false
+    var walletPath: [UUID] = []
+    private(set) var rampActivity: [RampTransaction] = []
+    private(set) var rampActivityError: String?
+    private(set) var rampActivityLoading = false
+    private var rampRefreshID: UUID?
+    private var activeRampBrowser: RampBrowser?
+    private(set) var rampSigningIDs: Set<UUID> = []
 
     // MARK: - Agents & Payment Requests
 
@@ -634,6 +640,12 @@ final class AppModel {
         }
         session = nil
         portfolio = nil
+        walletPath = []
+        rampActivity = []
+        rampActivityError = nil
+        rampActivityLoading = false
+        rampRefreshID = nil
+        activeRampBrowser?.cancel()
         agents = []
         paymentRequests = []
         requestsLoadState = .idle
@@ -653,7 +665,8 @@ final class AppModel {
         async let w: Void = refreshPortfolio()
         async let a: Void = refreshAgents()
         async let r: Void = refreshPaymentRequests()
-        _ = await (w, a, r)
+        async let ramps: Void = refreshRampActivity()
+        _ = await (w, a, r, ramps)
     }
 
     func refreshPortfolio() async {
@@ -711,51 +724,198 @@ final class AppModel {
         return result
     }
 
-    func openHostedOnramp() async {
-        guard let api = apiClient,
-              let session,
-              let smartAccount = session.smartAccountAddress
-        else {
-            showingSignInSheet = true
-            return
-        }
-        isOpeningOnramp = true
-        defer { isOpeningOnramp = false }
+    func rampOptions(direction: RampDirection, country: String, subdivision: String?) async throws -> RampOptions {
+        guard allowsLiveActions, let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        return try await api.rampOptions(direction: direction, country: country, subdivision: subdivision)
+    }
 
-        await inklingEngine.unload()
+    func createRampQuote(draft: RampDraft, amount: BaseUSDC) async throws -> RampTransaction {
+        guard allowsLiveActions, let session, let smart = session.smartAccountAddress,
+              let api = apiClient, let walletController else { throw RegentsWalletError.walletNotReady }
+        let token = try await walletController.cdpAccessToken()
+        let result = try await api.quoteRamp(id: draft.id, direction: draft.direction, method: draft.method,
+                                              amount: amount, amountSide: draft.side, country: draft.country,
+                                              subdivision: draft.region, currency: draft.currency,
+                                              paymentMethod: draft.method == .coinbase ? draft.paymentMethod : nil, walletAccessToken: token)
+        guard result.id == draft.id, result.direction == draft.direction, result.method == draft.method,
+              result.amountSide == draft.side, BaseUSDC.parse(result.amount) == amount,
+              result.currency == draft.currency, self.session == session,
+              result.walletAddress.lowercased == smart.lowercased else { throw RegentsWalletError.invalidPreparedAction }
+        storeRamp(result)
+        return result
+    }
 
+    private func storeRamp(_ receipt: RampTransaction) {
+        if let old = rampActivity.first(where: { $0.id == receipt.id }),
+           let oldDate = RampTransaction.date(old.updatedAt), let newDate = RampTransaction.date(receipt.updatedAt),
+           oldDate > newDate { return }
+        rampActivity.removeAll { $0.id == receipt.id }
+        rampActivity.append(receipt)
+        rampActivity.sort { $0.createdAt > $1.createdAt }
+    }
+
+    func refreshRampActivity() async {
+        guard allowsLiveActions, let api = apiClient, let owner = session, let wallet = owner.smartAccountAddress else { return }
+        guard !rampActivityLoading else { return }
+        let refresh = UUID()
+        rampRefreshID = refresh
+        rampActivityLoading = true
+        defer { if rampRefreshID == refresh { rampActivityLoading = false } }
         do {
-            let onrampURL = try await api.createHostedOnrampSession(
-                partnerUserRef: session.privyUserID,
-                destinationAddress: smartAccount
-            )
-            try await presentWebAuthSession(url: onrampURL, callbackScheme: "regentsmobile")
-            await refreshPortfolio()
-        } catch let authError as ASWebAuthenticationSessionError where authError.code == .canceledLogin {
-            await refreshPortfolio()
+            let results = try await api.rampActivity()
+            guard session == owner, refresh == rampRefreshID else { return }
+            let owned = results.filter { $0.walletAddress.lowercased == wallet.lowercased }
+            for result in owned { storeRamp(result) }
+            let pending = owned.filter { [.pending, .transferRequired, .submitted].contains($0.status) }
+                .sorted { $0.createdAt > $1.createdAt }.prefix(5)
+            let updated = await withTaskGroup(of: Bool.self) { group in
+                for result in pending {
+                    group.addTask { [weak self] in
+                        guard let self else { return false }
+                        do { _ = try await self.refreshRamp(id: result.id); return true } catch { return false }
+                    }
+                }
+                var allUpdated = true
+                for await success in group where !success { allUpdated = false }
+                return allUpdated
+            }
+            guard session == owner, refresh == rampRefreshID else { return }
+            rampActivityError = updated ? nil : "Some receipts couldn’t be updated. Your last known status is shown."
         } catch {
-            errorMessage = error.localizedDescription
+            guard session == owner, refresh == rampRefreshID else { return }
+            rampActivityError = "Activity couldn’t be loaded."
         }
     }
 
-    private func presentWebAuthSession(url: URL, callbackScheme: String) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let authSession = ASWebAuthenticationSession(
-                url: url,
-                callbackURLScheme: callbackScheme
-            ) { _, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: ())
+    func refreshRamp(id: UUID) async throws -> RampTransaction {
+        guard allowsLiveActions, let api = apiClient, let owner = session, let wallet = owner.smartAccountAddress
+        else { throw RegentsWalletError.walletNotReady }
+        var receipt = try await api.rampTransaction(id: id)
+        guard session == owner, receipt.id == id, receipt.walletAddress.lowercased == wallet.lowercased
+        else { throw RegentsWalletError.invalidPreparedAction }
+        storeRamp(receipt)
+        if receipt.direction == .sell, receipt.transfer != nil,
+           let walletController, let operation = try localSubmission(receipt)?.operation ?? receipt.userOperationHash {
+            if receipt.userOperationHash == nil {
+                receipt = try await api.recordRampSubmission(id: id, userOperationHash: operation, transactionHash: nil)
+            }
+            if receipt.transactionHash == nil && receipt.status != .complete && receipt.status != .failed {
+                let state = try await walletController.rampOperation(hash: operation, wallet: wallet)
+                if let hash = state.transactionHash, state.status.lowercased() == "complete" {
+                    receipt = try await api.recordRampSubmission(id: id, userOperationHash: operation, transactionHash: hash)
+                } else if ["failed", "dropped"].contains(state.status.lowercased()) {
+                    throw RampFlowError.operationFailed
                 }
             }
-            let provider = WindowPresentationContextProvider()
-            authSession.presentationContextProvider = provider
-            authSession.prefersEphemeralWebBrowserSession = false
-            objc_setAssociatedObject(authSession, "provider", provider, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            authSession.start()
+            guard session == owner, receipt.id == id, receipt.walletAddress.lowercased == wallet.lowercased
+            else { throw RegentsWalletError.invalidPreparedAction }
+            storeRamp(receipt)
         }
+        return receipt
+    }
+
+    func startRampCheckout(_ reviewed: RampTransaction) async throws -> URL {
+        guard let api = apiClient, let owner = session else { throw RegentsWalletError.walletNotReady }
+        let current = try await refreshRamp(id: reviewed.id)
+        guard current.direction == reviewed.direction, current.amount == reviewed.amount,
+              current.method == reviewed.method, current.quote == reviewed.quote,
+              current.status == .awaitingCheckout || current.canResumeCheckout,
+              (RampTransaction.date(current.quote?.expiresAt) ?? .distantPast) > .now
+        else { throw RampFlowError.changedQuote }
+        await inklingEngine.unload()
+        let receipt: RampTransaction
+        do { receipt = try await api.startRampCheckout(id: reviewed.id) }
+        catch {
+            // When Coinbase adjusts the quote, show the new figures before the next tap.
+            _ = try? await refreshRamp(id: reviewed.id)
+            throw error
+        }
+        guard session == owner, receipt.id == reviewed.id, receipt.direction == reviewed.direction,
+              receipt.method == reviewed.method, receipt.walletAddress.lowercased == owner.smartAccountAddress?.lowercased,
+              let url = receipt.checkoutURL else { throw RampFlowError.checkoutUnavailable }
+        storeRamp(receipt)
+        guard receipt.quote?.fiatAmount == current.quote?.fiatAmount, receipt.quote?.cryptoAmount == current.quote?.cryptoAmount,
+              receipt.quote?.fiatCurrency == current.quote?.fiatCurrency, receipt.quote?.fees == current.quote?.fees
+        else { throw RampFlowError.changedQuote }
+        return url
+    }
+
+    func openHostedRamp(_ url: URL, id: UUID) async throws {
+        guard activeRampBrowser == nil else { throw RampFlowError.checkoutUnavailable }
+        let browser = RampBrowser()
+        activeRampBrowser = browser
+        defer { activeRampBrowser = nil }
+        do {
+            _ = try await browser.present(url)
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            // Closing checkout leaves the amount and the receipt available in Wallet.
+        }
+        _ = try await refreshRamp(id: id)
+        await refreshPortfolio()
+    }
+
+    private func submissionFile(_ receipt: RampTransaction) -> URL {
+        URL.applicationSupportDirectory
+            .appending(path: "RegentsRampSubmissions", directoryHint: .isDirectory)
+            .appending(path: receipt.walletAddress.lowercased + "-" + receipt.id.uuidString)
+    }
+
+    private func localSubmission(_ receipt: RampTransaction) throws -> RampLocalSubmission? {
+        do { return try JSONDecoder().decode(RampLocalSubmission.self, from: Data(contentsOf: submissionFile(receipt))) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+    }
+
+    func needsTransferCheck(_ receipt: RampTransaction) -> Bool {
+        do { return try localSubmission(receipt) != nil } catch { return true }
+    }
+
+    func reviewRampTransfer(_ reviewed: RampTransaction) async throws -> RampTransaction {
+        let current = try await refreshRamp(id: reviewed.id)
+        guard let wallet = session?.smartAccountAddress,
+              let transfer = current.transferForSigning(wallet: wallet, now: .now),
+              reviewed.transfer == transfer else { throw RampFlowError.changedTransfer }
+        if let prior = try localSubmission(current), prior.operation != nil || prior.transfer != transfer {
+            throw RampFlowError.changedTransfer
+        }
+        return current
+    }
+
+    private func saveSubmission(_ operation: String?, for receipt: RampTransaction) throws {
+        let url = submissionFile(receipt)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let transfer = receipt.transfer else { throw RampFlowError.changedTransfer }
+        try JSONEncoder().encode(RampLocalSubmission(operation: operation, transfer: transfer)).write(to: url, options: [.atomic, .completeFileProtection])
+        var resources = URLResourceValues()
+        resources.isExcludedFromBackup = true
+        var directory = url.deletingLastPathComponent()
+        try directory.setResourceValues(resources)
+    }
+
+    func signRampTransfer(_ reviewed: RampTransaction) async throws {
+        guard !rampSigningIDs.contains(reviewed.id), let owner = session, let wallet = owner.smartAccountAddress,
+              let walletController, let api = apiClient else { throw RegentsWalletError.walletNotReady }
+        rampSigningIDs.insert(reviewed.id)
+        defer { rampSigningIDs.remove(reviewed.id) }
+        let fresh = try await reviewRampTransfer(reviewed)
+        guard session == owner, fresh.walletAddress.lowercased == wallet.lowercased else { throw RampFlowError.changedTransfer }
+        let previous = try localSubmission(fresh)
+        try saveSubmission(nil, for: fresh)
+        let hash: String
+        do { hash = try await walletController.submitRampTransfer(fresh) }
+        catch RegentsWalletError.signatureDeclined {
+            if previous == nil { try FileManager.default.removeItem(at: submissionFile(fresh)) }
+            throw RegentsWalletError.signatureDeclined
+        } catch { throw RampFlowError.unknownSubmission }
+        try saveSubmission(hash, for: fresh)
+        guard session == owner else { throw RegentsWalletError.notSignedIn }
+        _ = try await api.recordRampSubmission(id: fresh.id, userOperationHash: hash, transactionHash: nil)
+        _ = try await refreshRamp(id: fresh.id)
+        await refreshPortfolio()
+    }
+
+    func openRampReceipt(id: UUID) {
+        selectedTab = .wallet
+        walletPath = [id]
     }
 
     // MARK: - Agents CRUD & SIWA Pairing
@@ -869,9 +1029,12 @@ final class AppModel {
             }
         case "agents":
             selectedTab = .agents
-        case "wallet", "onramp-return":
+        case "wallet", "onramp-return", "offramp-return":
             selectedTab = .wallet
-            Task { await refreshPortfolio() }
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            if let raw = components?.queryItems?.first(where: { $0.name == "rampId" })?.value,
+               let id = UUID(uuidString: raw) { openRampReceipt(id: id) }
+            Task { await refreshRampActivity() }
         case "chat":
             selectedTab = .chat
         default:
@@ -1721,5 +1884,54 @@ private final class WindowPresentationContextProvider: NSObject, ASWebAuthentica
             return ASPresentationAnchor(windowScene: firstScene)
         }
         return ASPresentationAnchor()
+    }
+}
+
+private struct RampLocalSubmission: Codable {
+    let operation: String?
+    let transfer: RampTransaction.Transfer
+}
+
+private enum RampFlowError: LocalizedError {
+    case checkoutUnavailable, changedQuote, changedTransfer, operationFailed, unknownSubmission
+    var errorDescription: String? {
+        switch self {
+        case .checkoutUnavailable: "Coinbase checkout couldn’t open. Return to the receipt and try again."
+        case .changedQuote: "This quote changed or expired. Review the current quote before continuing."
+        case .changedTransfer: "The transfer instructions changed. Refresh this receipt before signing."
+        case .unknownSubmission: "The wallet did not return a confirmation. Check this transfer before trying again."
+        case .operationFailed: "The wallet reports that this transfer failed. Contact support with the receipt reference."
+        }
+    }
+}
+
+@MainActor
+private final class RampBrowser {
+    private let provider = WindowPresentationContextProvider()
+    private var session: ASWebAuthenticationSession?
+    private var completion: CheckedContinuation<URL?, any Error>?
+
+    func present(_ url: URL) async throws -> URL? {
+        try await withCheckedThrowingContinuation { continuation in
+            completion = continuation
+            let checkout = ASWebAuthenticationSession(url: url, callbackURLScheme: "regentsmobile") { [weak self] result, error in
+                Task { @MainActor in
+                    if let error { self?.finish(.failure(error)) } else { self?.finish(.success(result)) }
+                }
+            }
+            session = checkout
+            checkout.presentationContextProvider = provider
+            checkout.prefersEphemeralWebBrowserSession = false
+            if !checkout.start() { finish(.failure(RampFlowError.checkoutUnavailable)) }
+        }
+    }
+
+    func cancel() { session?.cancel() }
+
+    private func finish(_ result: Result<URL?, any Error>) {
+        let pending = completion
+        completion = nil
+        session = nil
+        pending?.resume(with: result)
     }
 }

@@ -98,6 +98,55 @@ public struct RegentsAPIClient: Sendable {
         return url
     }
 
+    public func rampOptions(direction: RampDirection, country: String, subdivision: String?) async throws -> RampOptions {
+        var query = [URLQueryItem(name: "direction", value: direction.rawValue), URLQueryItem(name: "country", value: country)]
+        if let subdivision { query.append(URLQueryItem(name: "subdivision", value: subdivision)) }
+        return try await send(method: "GET", path: "/mobile/ramps/options", query: query)
+    }
+
+    public func quoteRamp(
+        id: UUID, direction: RampDirection, method: RampMethod, amount: BaseUSDC, amountSide: RampAmountSide,
+        country: String, subdivision: String?, currency: String, paymentMethod: String?, walletAccessToken: String
+    ) async throws -> RampTransaction {
+        struct Body: Encodable {
+            let id: String
+            let direction: RampDirection
+            let method: RampMethod
+            let amount: String
+            let amountSide: RampAmountSide
+            let country: String
+            let subdivision: String?
+            let currency: String
+            let paymentMethod: String?
+            let walletAccessToken: String
+        }
+        let body = Body(id: id.uuidString.lowercased(), direction: direction, method: method, amount: amount.decimalString,
+                        amountSide: amountSide, country: country, subdivision: subdivision, currency: currency,
+                        paymentMethod: paymentMethod, walletAccessToken: walletAccessToken)
+        return try await send(method: "POST", path: "/mobile/ramps", body: body)
+    }
+
+    public func rampActivity() async throws -> [RampTransaction] {
+        struct Activity: Decodable { let transactions: [RampTransaction] }
+        let response: Activity = try await send(method: "GET", path: "/mobile/ramps")
+        return response.transactions
+    }
+
+    public func rampTransaction(id: UUID) async throws -> RampTransaction {
+        try await send(method: "GET", path: "/mobile/ramps/\(id.uuidString.lowercased())")
+    }
+
+    public func startRampCheckout(id: UUID) async throws -> RampTransaction {
+        struct Body: Encodable {}
+        return try await send(method: "POST", path: "/mobile/ramps/\(id.uuidString.lowercased())/checkout", body: Body())
+    }
+
+    public func recordRampSubmission(id: UUID, userOperationHash: String, transactionHash: String?) async throws -> RampTransaction {
+        struct Body: Encodable { let userOperationHash: String; let transactionHash: String? }
+        return try await send(method: "POST", path: "/mobile/ramps/\(id.uuidString.lowercased())/submission",
+                              body: Body(userOperationHash: userOperationHash, transactionHash: transactionHash))
+    }
+
     // MARK: - Native APNs Push Registration
 
     public func registerNativePushToken(userId: String, deviceTokenHex: String) async throws(RegentsAPIError) {

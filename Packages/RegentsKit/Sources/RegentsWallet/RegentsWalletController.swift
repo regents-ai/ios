@@ -56,6 +56,7 @@ public enum RegentsWalletError: Error, LocalizedError, Sendable {
     case walletNotReady
     case invalidPreparedAction
     case userOperationFailed(String)
+    case signatureDeclined
     case walletAccessTokenUnavailable
 
     public var errorDescription: String? {
@@ -65,6 +66,7 @@ public enum RegentsWalletError: Error, LocalizedError, Sendable {
         case .walletNotReady: "Your Base smart account is still opening. Try again in a moment."
         case .invalidPreparedAction: "This payment call did not match your Base smart wallet and was refused."
         case .userOperationFailed(let status): "Base transfer did not complete (\(status))."
+        case .signatureDeclined: "You canceled wallet approval."
         case .walletAccessTokenUnavailable: "Could not read your wallet access token. Sign in again."
         }
     }
@@ -211,6 +213,33 @@ public actor RegentsWalletController {
             userOpHash: op.userOperationHash,
             smartAccount: smartAccount
         )
+    }
+
+    /// Returns the operation reference immediately so the app can recover after interruption.
+    public func submitRampTransfer(_ receipt: RampTransaction) async throws -> String {
+        let client = try await ensureCDPClient()
+        guard let account = smartAccountAddress(), let transfer = receipt.transferForSigning(wallet: account, now: .now),
+              let amount = BaseUSDC.parse(transfer.amount) else { throw RegentsWalletError.invalidPreparedAction }
+        do {
+            let operation = try await client.sendEvmSmartAccountUsdc(
+                SendEvmSmartAccountUsdcOptions(evmSmartAccount: account.rawValue, to: transfer.address.rawValue,
+                                               amount: amount.decimalString, network: .base, useCdpPaymaster: true,
+                                               idempotencyKey: receipt.id.uuidString.lowercased())
+            )
+            return operation.userOperationHash
+        } catch CDPCoreError.mfa(.cancelled, _) {
+            throw RegentsWalletError.signatureDeclined
+        }
+    }
+
+    public func rampOperation(hash: String, wallet: EVMAddress) async throws -> TransferExecutionResult {
+        let client = try await ensureCDPClient()
+        guard smartAccountAddress()?.lowercased == wallet.lowercased else { throw RegentsWalletError.invalidPreparedAction }
+        let operation = try await client.getUserOperation(
+            GetUserOperationOptions(userOperationHash: hash, evmSmartAccount: wallet.rawValue, network: .base)
+        )
+        return TransferExecutionResult(userOperationHash: hash, transactionHash: operation.transactionHash,
+                                       status: operation.status.rawValue)
     }
 
     /// Executes a server-prepared payment-request USDC transfer after strictly verifying

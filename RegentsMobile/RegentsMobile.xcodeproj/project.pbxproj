@@ -25,6 +25,7 @@
 		5F493CC8AE298DD93BC71D37 /* RequestsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */; };
 		BDF01113F91D4A9D88731813 /* MemoryTerminationHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDF01113F91D4A9D88731814 /* MemoryTerminationHistory.swift */; };
 		2ADF547731E89E8B6CA358DA /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 619ABC5E44D96735E604CACA /* SettingsView.swift */; };
+		CE9DC0700000000000000001 /* RampCheckoutViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE9DC0700000000000000002 /* RampCheckoutViews.swift */; };
 		A73961A9A2F0A47F87A238AA /* WalletTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1D5B0B79C07E86F05978405 /* WalletTabView.swift */; };
 		8A90740AF11B1387B8D37D5E /* RegentsMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */; };
 		1029A0BE8FBD5986A9935B4D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5B15DB5AF2A709DD87F02198 /* Assets.xcassets */; };
@@ -63,6 +64,7 @@
 		BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Requests/RequestsTabView.swift"; sourceTree = "<group>"; };
 		BDF01113F91D4A9D88731814 /* MemoryTerminationHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/MemoryTerminationHistory.swift"; sourceTree = "<group>"; };
 		619ABC5E44D96735E604CACA /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Settings/SettingsView.swift"; sourceTree = "<group>"; };
+		CE9DC0700000000000000002 /* RampCheckoutViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/RampCheckoutViews.swift"; sourceTree = "<group>"; };
 		F1D5B0B79C07E86F05978405 /* WalletTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/WalletTabView.swift"; sourceTree = "<group>"; };
 		1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentsMobileApp.swift"; sourceTree = "<group>"; };
 		5B15DB5AF2A709DD87F02198 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Resources/Assets.xcassets"; sourceTree = "<group>"; };
@@ -129,6 +131,7 @@
 				BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */,
 				BDF01113F91D4A9D88731814 /* MemoryTerminationHistory.swift */,
 				619ABC5E44D96735E604CACA /* SettingsView.swift */,
+				CE9DC0700000000000000002 /* RampCheckoutViews.swift */,
 				F1D5B0B79C07E86F05978405 /* WalletTabView.swift */,
 				1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */,
 			);
@@ -281,6 +284,7 @@
 				5F493CC8AE298DD93BC71D37 /* RequestsTabView.swift in Sources */,
 				BDF01113F91D4A9D88731813 /* MemoryTerminationHistory.swift in Sources */,
 				2ADF547731E89E8B6CA358DA /* SettingsView.swift in Sources */,
+				CE9DC0700000000000000001 /* RampCheckoutViews.swift in Sources */,
 				A73961A9A2F0A47F87A238AA /* WalletTabView.swift in Sources */,
 				8A90740AF11B1387B8D37D5E /* RegentsMobileApp.swift in Sources */,
 			);

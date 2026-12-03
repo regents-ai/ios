@@ -211,10 +211,15 @@ private struct StatusToast: View {
 final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     let memoryTerminations = MemoryTerminationHistory()
     private weak var appModel: AppModel?
+    private var pendingRampNotification: UUID?
     private var backgroundHandlers: [String: () -> Void] = [:]
 
     func attach(model: AppModel) {
         self.appModel = model
+        if let id = pendingRampNotification {
+            model.openRampReceipt(id: id)
+            pendingRampNotification = nil
+        }
         configureNotifications()
     }
 
@@ -304,9 +309,16 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         didReceive response: UNNotificationResponse
     ) async {
         let userInfo = response.notification.request.content.userInfo
-        let requestID = userInfo["requestId"] as? String ?? userInfo["request_id"] as? String
+        let details = userInfo["body"] as? [String: Any] ?? [:]
+        let rampID = ((details["rampId"] ?? userInfo["rampId"]) as? String).flatMap(UUID.init(uuidString:))
+        let requestID = userInfo["requestId"] as? String ?? userInfo["request_id"] as? String ?? details["requestId"] as? String
         let actionID = response.actionIdentifier
         await MainActor.run {
+            if let rampID {
+                if let model = self.appModel { model.openRampReceipt(id: rampID) }
+                else { self.pendingRampNotification = rampID }
+                return
+            }
             guard let model = self.appModel, let requestID else { return }
             Task {
                 await model.handleNotificationRoute(
