@@ -1291,7 +1291,7 @@ public final class Inkling2Model {
     private let messageInQ: MLXArray
     private let layers: [InklingDecoderLayer]
 
-    public init(directory: URL, didLoadLayer: (Int, Int) -> Void = { _, _ in }) throws {
+    public init(directory: URL, compactPrefill: Bool = false, didLoadLayer: (Int, Int) -> Void = { _, _ in }) throws {
         let localCfg = try Inkling2Config.load(from: directory.appending(path: "config.json"))
         cfg = localCfg
         let lutsRaw = try loadArrays(url: directory.appending(path: "luts.safetensors"))
@@ -1312,9 +1312,8 @@ public final class Inkling2Model {
         } else {
             l18Memory = nil
         }
-        // Split builds stream cold experts one at a time in prefill, so a 64-token chunk uses <25 MB activation RAM
-        // while avoiding repeated cache thrashing across the 48 layer visits.
-        prefillChunk = InklingSplitStore.prefillChunkOverride ?? (store == nil ? 16 : 64)
+        let splitPrefillChunk = compactPrefill ? 32 : 64
+        prefillChunk = InklingSplitStore.prefillChunkOverride ?? (store == nil ? 16 : splitPrefillChunk)
         if let store {
             embed = try InklingInt8Embed(
                 directory: directory, info: store.manifest.embed,
@@ -1393,7 +1392,7 @@ public final class Inkling2Model {
         tapVisits: [Int],
         checkCancellation: () throws -> Void
     ) rethrows -> (MLXArray, MLXArray?) {
-        // Chunk long prefills into <=16-token slices so peak activation RAM stays <40 MB inside iPhone Air's 5.99 GiB cap.
+        // Bound prompt activations by processing long inputs in slices.
         if !allPositions && inputIds.count > prefillChunk {
             let chunk = prefillChunk
             var tapParts: [MLXArray] = []

@@ -107,6 +107,7 @@ public struct InklingRuntimeSnapshot: Sendable, Equatable {
 public actor InklingEngine {
     private static let logger = Logger(subsystem: "dev.regents.mobile", category: "InklingEngine")
     private var loadTask: Task<Void, Error>?
+    private var idleUnload: Task<Void, Never>?
     private var loadID: UUID?
     private var loadedDirectory: URL?
 
@@ -186,6 +187,7 @@ public actor InklingEngine {
         activeCache = nil
         cachedThreadID = nil
         cachedTokenIDs.removeAll(keepingCapacity: false)
+        model?.split?.clearCache()
         MLX.Memory.clearCache()
         #else
         simulatorCachedTokens = 0
@@ -196,6 +198,7 @@ public actor InklingEngine {
     /// Loads `Inkling2Model` and `AutoTokenizer` eagerly (Warm Up) or lazily before first turn.
     public func prepare(modelDirectory: URL) async throws {
         try Task.checkCancellation()
+        idleUnload?.cancel()
         while let loadTask {
             do {
                 try await loadTask.value
@@ -205,7 +208,10 @@ public actor InklingEngine {
                 try Task.checkCancellation()
             }
         }
-        if loadedDirectory == modelDirectory, isLoaded() { return }
+        if loadedDirectory == modelDirectory, isLoaded() {
+            scheduleIdleUnload()
+            return
+        }
         if isLoaded() { discardWeights() }
 
         let id = UUID()
@@ -242,6 +248,21 @@ public actor InklingEngine {
         loadID = nil
         snapshot.loadProgress = nil
         publishSnapshot()
+        scheduleIdleUnload()
+    }
+
+    private func scheduleIdleUnload() {
+        idleUnload?.cancel()
+        guard snapshot.generationID == nil, isLoaded() else { return }
+        idleUnload = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            await self?.unloadIfIdle()
+        }
+    }
+
+    private func unloadIfIdle() {
+        guard !Task.isCancelled, snapshot.generationID == nil else { return }
+        unload()
     }
 
     private func loadWeights(modelDirectory: URL) async throws {
@@ -256,7 +277,7 @@ public actor InklingEngine {
         simulatorLoaded = true
         snapshot.loadDurationSeconds = ProcessInfo.processInfo.systemUptime - start
         #else
-        guard case .supported(_, let splitCacheBytes, let mlxCacheLimit) = hardware else {
+        guard case .supported(let memoryGB, let splitCacheBytes, let mlxCacheLimit) = hardware else {
             throw InklingEngineError.unsupportedHardware(hardware.summaryText)
         }
 
@@ -278,7 +299,8 @@ public actor InklingEngine {
             throw InklingEngineError.tokenizerLoadFailed(error.localizedDescription)
         }
         try Task.checkCancellation()
-        let loadedModel = try Inkling2Model(directory: modelDirectory) { loaded, total in
+        let compactPrefill = memoryGB < Double(InklingHardwareGate.highMemoryThresholdBytes) / 1e9
+        let loadedModel = try Inkling2Model(directory: modelDirectory, compactPrefill: compactPrefill) { loaded, total in
             snapshot.loadProgress = "Loaded \(loaded) of \(total) layers"
             publishSnapshot()
         }
@@ -292,6 +314,8 @@ public actor InklingEngine {
     /// Evicts resident weights, KV cache, and MLX allocator cache immediately.
     /// Call on memory warnings, scene backgrounding, user Eject, or before web auth sheets.
     public func unload() {
+        idleUnload?.cancel()
+        idleUnload = nil
         loadTask?.cancel()
         loadTask = nil
         loadID = nil
@@ -377,13 +401,16 @@ public actor InklingEngine {
             activeCache = nil
             cachedThreadID = nil
             cachedTokenIDs.removeAll(keepingCapacity: false)
-            MLX.Memory.clearCache()
             #else
             simulatorCachedTokens = 0
             #endif
             snapshot.lastTokensPerSecond = nil
             snapshot.lastTTFTSeconds = nil
         }
+        #if !targetEnvironment(simulator)
+        model?.split?.clearCache()
+        MLX.Memory.clearCache()
+        #endif
         snapshot.generationID = nil
         if case .failed = snapshot.phase { publishSnapshot(); return }
         if isLoaded() {
@@ -392,6 +419,7 @@ public actor InklingEngine {
             snapshot.phase = .unloaded
         }
         publishSnapshot()
+        scheduleIdleUnload()
     }
 
     private func checkGeneration(_ id: UUID) throws {
@@ -438,7 +466,7 @@ public actor InklingEngine {
             continuation: continuation
         )
         #else
-        guard let target = model, let tok = tokenizer else {
+        guard let tok = tokenizer else {
             throw InklingEngineError.checkpointNotInstalled
         }
 
@@ -463,7 +491,7 @@ public actor InklingEngine {
             prefillIDs = Array(promptIDs[cachedTokenIDs.count...])
             reusedPrefixCount = cachedTokenIDs.count
         } else {
-            cache = target.makeCache()
+            cache = try makeGenerationCache()
             prefillIDs = promptIDs
             reusedPrefixCount = 0
             cachedThreadID = threadID
@@ -482,7 +510,6 @@ public actor InklingEngine {
 
         let start = ProcessInfo.processInfo.systemUptime
         var currentToken = try nextToken(
-            target: target,
             inputIDs: prefillIDs,
             cache: cache,
             recentTokens: promptIDs,
@@ -495,7 +522,7 @@ public actor InklingEngine {
         snapshot.lastTTFTSeconds = ttft
         snapshot.phase = .generating
         publishSnapshot()
-        target.split?.markPrefillDone()
+        model?.split?.markPrefillDone()
 
         let reasoningStart = tok.convertTokenToId(InklingChatTemplate.contentThinking)
         let sectionEnd = tok.convertTokenToId(InklingChatTemplate.endMessage)
@@ -548,7 +575,6 @@ public actor InklingEngine {
             let recent = Array((promptIDs + generatedTokenIDs).suffix(64))
             let nextTok: Int = try autoreleasepool {
                 try nextToken(
-                    target: target,
                     inputIDs: [currentToken],
                     cache: cache,
                     recentTokens: recent,
@@ -592,7 +618,6 @@ public actor InklingEngine {
         // Persist exact token prefix state for next turn's KV cache reuse.
         cachedTokenIDs = Array((promptIDs + generatedTokenIDs).prefix(cache.seqLen))
 
-        MLX.Memory.clearCache()
         let decodeElapsed = max(ProcessInfo.processInfo.systemUptime - firstTokenAt, 1e-6)
         let tps = generatedCount > 1 ? Double(generatedCount - 1) / decodeElapsed : 0
         let peakGB = InklingMemoryInfo.footprintGB().peak
@@ -613,14 +638,21 @@ public actor InklingEngine {
     }
 
     #if !targetEnvironment(simulator)
+    private func makeGenerationCache() throws -> Inkling2Cache {
+        guard let model else { throw InklingEngineError.checkpointNotInstalled }
+        return model.makeCache()
+    }
+
     private func nextToken(
-        target: Inkling2Model,
         inputIDs: [Int],
         cache: Inkling2Cache,
         recentTokens: [Int],
         parameters: InferenceParameters
     ) throws -> Int {
-        let output = try target.forwardLast(inputIDs, cache: cache, greedy: parameters.usesGreedyFastPath)
+        // Keep the weights local to this synchronous step. An unload between
+        // tokens must release them before a replacement load can start.
+        guard let model else { throw InklingEngineError.checkpointNotInstalled }
+        let output = try model.forwardLast(inputIDs, cache: cache, greedy: parameters.usesGreedyFastPath)
         if parameters.usesGreedyFastPath {
             let arr = output[0, 0]
             eval(arr)

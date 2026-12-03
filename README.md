@@ -34,6 +34,7 @@ Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Rege
   - Tap a suggested prompt to edit it. Return adds a line. Scroll to dismiss the keyboard. Draft text stays with its chat after relaunch. While you read earlier messages, tap **New reply** or **Jump to latest** to return to the end. Tap the arrow or press Command-Return on a hardware keyboard to send. Tap the model name above the chat to adjust reasoning effort.
   - On iOS 27, press and hold an answer, then drag the selection handles to copy part of the prose or code. Use the reply menu for **Copy All**, **Speak**, and **Fork**.
   - If iOS closes Regents for exceeding its memory limit, open **Settings → Diagnostics → Memory-limit reports** on iOS 27. You can inspect or share the ten most recent reports that iOS has delivered.
+  - Inkling frees its memory after one minute without a reply in progress. Your chat stays saved. The next reply loads the model again.
 - **Base Wallet:**
   - Sign in with Privy (Email or SMS OTP) to open your Coinbase CDP Base Smart Account.
   - Choose **Add money** or **Cash out** to review a Coinbase quote. Open **Activity** to return to a purchase, authorize the exact Base USDC transfer requested by a sale, or check a payout. **Send**, **Receive**, and Venice top-up are separate actions.
