@@ -5,9 +5,19 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+@MainActor
 @Observable
 final class ChatDraft {
-    var text = ""
+    var text: String {
+        didSet { if oldValue != text { onTextChange() } }
+    }
+    private let onTextChange: () -> Void
+
+    init(text: String, onTextChange: @escaping () -> Void) {
+        self.text = text
+        self.onTextChange = onTextChange
+    }
+
     var attachments: [LocalAttachment] = []
     var isImporting = false
 }
@@ -23,6 +33,8 @@ struct ChatDetailView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var sentCount = 0
     @State private var followsLatest = true
+    @State private var awayFromLatest = false
+    @State private var hasUnreadReply = false
     @Bindable var draft: ChatDraft
     @State private var showingFileImporter = false
     @State private var showingPhotoPicker = false
@@ -120,7 +132,14 @@ struct ChatDetailView: View {
                     } else if phase == .idle {
                         let geometry = context.geometry
                         followsLatest = geometry.contentSize.height - geometry.visibleRect.maxY < 48
+                        if followsLatest { hasUnreadReply = false }
                     }
+                }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentSize.height - geometry.visibleRect.maxY >= 48
+                } action: { _, away in
+                    awayFromLatest = away
+                    if !away { hasUnreadReply = false }
                 }
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
                     guard new > old, followsLatest, model.isStreaming, let lastID = thread.messages.last?.id else { return }
@@ -133,7 +152,45 @@ struct ChatDetailView: View {
                         }
                     }
                 }
-                .onChange(of: thread.id) { followsLatest = true }
+                .onChange(of: thread.messages.last?.text.utf8.count) {
+                    if awayFromLatest, !followsLatest, thread.messages.last?.role == .assistant {
+                        hasUnreadReply = true
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if awayFromLatest && !followsLatest {
+                        Button {
+                            followsLatest = true
+                            hasUnreadReply = false
+                            if let lastID = thread.messages.last?.id {
+                                withAnimation(reduceMotion ? nil : RegentMotion.standard) {
+                                    proxy.scrollTo(lastID, anchor: .bottom)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.down")
+                                if hasUnreadReply { Text("New reply") }
+                            }
+                            .font(.regentMedium(14))
+                            .foregroundStyle(Color.regentText)
+                            .padding(.horizontal, 14)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(Color.regentSurfaceElevated, in: Capsule())
+                            .overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: 1) }
+                        }
+                        .accessibilityLabel("Jump to latest")
+                        .accessibilityValue(hasUnreadReply ? "New reply" : "")
+                        .padding(.trailing, RegentSpacing.md)
+                        .padding(.bottom, 6)
+                        .transition(.opacity)
+                    }
+                }
+                .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: awayFromLatest && !followsLatest)
+                .onChange(of: thread.id) {
+                    followsLatest = true
+                    hasUnreadReply = false
+                }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composerArea }
@@ -153,8 +210,12 @@ struct ChatDetailView: View {
             allowedContentTypes: [.pdf, .plainText, .sourceCode, .json, .image],
             allowsMultipleSelection: true
         ) { result in
-            if case .success(let urls) = result {
-                importAttachment { await ingestFiles(urls) }
+            switch result {
+            case .success(let urls): importAttachment { await ingestFiles(urls) }
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    model.errorMessage = error.localizedDescription
+                }
             }
         }
         .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItem, matching: .images)
@@ -398,7 +459,7 @@ struct ChatDetailView: View {
 
     private func ingestPhotoItem(_ item: PhotosPickerItem) async {
         do {
-            guard let data = try await item.loadTransferable(type: Data.self) else { return }
+            guard let data = try await item.loadTransferable(type: Data.self) else { throw LocalAttachmentError.unreadableFile }
             let extracted = try await LocalDocumentExtractor.extractFromImageData(data, suggestedName: "Photo OCR")
             draft.attachments.append(extracted)
         } catch {
@@ -466,7 +527,6 @@ private struct ChatMessageRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showThinking = false
     @State private var showRawToolOutput = false
-    @State private var copied = false
     @State private var copyCount = 0
 
     private var priorUserPrompt: String? {
@@ -543,6 +603,7 @@ private struct ChatMessageRow: View {
 
                 if !message.text.isEmpty {
                     AnswerTextView(text: message.text)
+                        .accessibilityActions { replyActions }
                 }
 
                 if model.streamingMessageID == message.id {
@@ -588,6 +649,14 @@ private struct ChatMessageRow: View {
                 }
             }
             .padding(.trailing, 8)
+            .background {
+                // Leave presses on selectable words to the system edit menu.
+                if !message.text.isEmpty {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .contextMenu { replyActions }
+                }
+            }
 
         case .tool:
             VStack(alignment: .leading, spacing: 8) {
@@ -650,36 +719,20 @@ private struct ChatMessageRow: View {
     private var assistantFooterRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                // Copy
-                actionPill(
-                    copied ? "Copied" : "Copy All",
-                    symbol: copied ? "checkmark" : "doc.on.doc",
-                    tint: copied ? .regentSuccess : .regentTextMuted
-                ) {
-                    UIPasteboard.general.string = message.text
-                    copied = true
-                    copyCount += 1
-                }
-                .accessibilityHint("Copies the entire answer.")
-
                 if !model.isStreaming {
                     actionPill("Retry", symbol: "arrow.clockwise", tint: .regentTextMuted, action: retryReply)
                 }
 
-                // Offline Read-Aloud (Cloak LocalVoice)
-                let isSpeaking = model.speechPlayer.speakingMessageID == message.id
-                actionPill(
-                    isSpeaking ? "Stop" : "Speak",
-                    symbol: isSpeaking ? "speaker.slash.fill" : "speaker.wave.2",
-                    tint: isSpeaking ? .regentAccent : .regentTextMuted
-                ) {
-                    model.speechPlayer.toggle(messageID: message.id, text: message.text)
+                Menu {
+                    replyActions
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundStyle(Color.regentTextMuted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-
-                // Fork Thread (LM Studio)
-                actionPill("Fork", symbol: "arrow.triangle.branch", tint: .regentTextMuted) {
-                    model.forkThread(atMessageID: message.id, in: thread.id)
-                }
+                .accessibilityLabel("More reply actions")
+                .contextMenu { replyActions }
 
                 receiptAction
 
@@ -700,10 +753,20 @@ private struct ChatMessageRow: View {
             }
         }
         .sensoryFeedback(.success, trigger: copyCount)
-        .task(id: copyCount) {
-            guard copyCount > 0 else { return }
-            do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
-            copied = false
+    }
+
+    @ViewBuilder private var replyActions: some View {
+        Button("Copy All", systemImage: "doc.on.doc") {
+            UIPasteboard.general.string = message.text
+            model.statusMessage = "Answer copied."
+            copyCount += 1
+        }
+        let isSpeaking = model.speechPlayer.speakingMessageID == message.id
+        Button(isSpeaking ? "Stop speaking" : "Speak", systemImage: isSpeaking ? "speaker.slash" : "speaker.wave.2") {
+            model.speechPlayer.toggle(messageID: message.id, text: message.text)
+        }
+        Button("Fork Chat Here", systemImage: "arrow.triangle.branch") {
+            model.forkThread(atMessageID: message.id, in: thread.id)
         }
     }
 
@@ -734,6 +797,8 @@ private struct ChatMessageRow: View {
             .background(Color.regentSurface)
             .clipShape(Capsule())
             .overlay(Capsule().strokeBorder(Color.regentBorder.opacity(0.6), lineWidth: 1))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

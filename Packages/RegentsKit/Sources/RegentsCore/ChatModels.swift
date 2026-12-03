@@ -319,6 +319,8 @@ public struct ChatThread: Codable, Sendable, Equatable, Identifiable {
     public var systemPrompt: String
     public var parameters: InferenceParameters
     public var isPinned: Bool
+    /// Unsent composer text stays inside the encrypted history.
+    public var draftText: String?
     public var messages: [ChatMessage]
     public var updatedAt: Date
 
@@ -345,7 +347,7 @@ public struct ChatThread: Codable, Sendable, Equatable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, route, toolsEnabled, systemPrompt, parameters, isPinned, messages, updatedAt
+        case id, title, route, toolsEnabled, systemPrompt, parameters, isPinned, draftText, messages, updatedAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -357,6 +359,7 @@ public struct ChatThread: Codable, Sendable, Equatable, Identifiable {
         systemPrompt = try c.decodeIfPresent(String.self, forKey: .systemPrompt) ?? ""
         parameters = try c.decodeIfPresent(InferenceParameters.self, forKey: .parameters) ?? .balanced
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        draftText = try c.decodeIfPresent(String.self, forKey: .draftText)
         messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }

@@ -152,9 +152,14 @@ final class AppModel {
     private var pendingTurn: (proposed: ProposedTurn, source: ChatThread)?
     @ObservationIgnored private var drafts: [UUID: ChatDraft] = [:]
 
+    @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
+
     func draft(for threadID: UUID) -> ChatDraft {
         if let draft = drafts[threadID] { return draft }
-        let draft = ChatDraft()
+        let saved = threads.first { $0.id == threadID }?.draftText
+        let draft = ChatDraft(text: saved ?? "") { [weak self] in
+            self?.scheduleDraftSave()
+        }
         drafts[threadID] = draft
         return draft
     }
@@ -418,11 +423,23 @@ final class AppModel {
 
         // A failed read or first save leaves the active history and its selection intact.
         if shouldRemember { rememberSavedHistory(at: url) }
+        draftSaveTask?.cancel()
+        drafts.removeAll()
         chatStore = store
         chatHistoryURL = url
         threads = loaded.sorted { $0.updatedAt > $1.updatedAt }
         selectedThreadID = sortedThreads.first?.id
         chatHistoryRecoveryMessage = nil
+    }
+
+    private func scheduleDraftSave() {
+        guard chatStore != nil else { return }
+        hasUnsavedHistoryChanges = true
+        draftSaveTask?.cancel()
+        draftSaveTask = Task {
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            persistThreads()
+        }
     }
 
     private func rememberSavedHistory(at url: URL) {
@@ -481,6 +498,7 @@ final class AppModel {
     }
 
     func handleBackgroundTransition() async {
+        if hasUnsavedHistoryChanges { persistThreads() }
         stopStreaming()
         speechPlayer.stop()
         await inklingEngine.unload()
@@ -1554,7 +1572,14 @@ final class AppModel {
     }
 
     private func saveCurrentHistory(in store: EncryptedChatStore) throws {
-        try store.save(threads)
+        let snapshot = threads.map { thread in
+            var saved = thread
+            if let text = drafts[thread.id]?.text { saved.draftText = text.isEmpty ? nil : text }
+            return saved
+        }
+        try store.save(snapshot)
+        draftSaveTask?.cancel()
+        draftSaveTask = nil
         rememberSavedHistory(at: store.fileURL)
         hasUnsavedHistoryChanges = false
     }
