@@ -1,4 +1,5 @@
 node_modules
+.regents-mobile-state
 dist
 api
 .env
