@@ -572,7 +572,8 @@ public actor InklingEngine {
         {
             try checkGeneration(generationID)
 
-            let recent = Array((promptIDs + generatedTokenIDs).suffix(64))
+            let recentOutput = generatedTokenIDs.suffix(64)
+            let recent = Array(promptIDs.suffix(64 - recentOutput.count)) + recentOutput
             let nextTok: Int = try autoreleasepool {
                 try nextToken(
                     inputIDs: [currentToken],
