@@ -1,10 +1,19 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import {
+  app2appFlow,
+  coinbaseMobileRequest,
+  registrationInput,
+  purchaseInput,
+  sessionInput,
+  type MobileProvider,
+} from '../app2app.js';
 import { sendError } from '../httpResponses.js';
 import { resolveClientIp } from '../ip.js';
 import { readPhoneWallet, validateWalletAccessToken, type PhoneWalletRead } from '../phoneWallet.js';
 import {
   applyTransaction,
+  buyPaymentMethod,
   cdpRequest,
   fetchRampTransaction,
   prepareCheckout,
@@ -66,7 +75,7 @@ function handle(action: (req: Request, user: string) => Promise<unknown>) {
     } catch (error) {
       if (error instanceof z.ZodError)
         return sendError(res, 400, 'BadRequest', 'Check the payment details and try again.');
-      if (error instanceof RampError) return sendError(res, error.status, 'RampUnavailable', error.message);
+      if (error instanceof RampError) return sendError(res, error.status, error.code, error.message);
       return sendError(res, 503, 'RampUnavailable', 'The payment service is unavailable. Try again.');
     }
   };
@@ -75,6 +84,7 @@ function handle(action: (req: Request, user: string) => Promise<unknown>) {
 export function createRampRoutes(deps: {
   store: RampStore;
   provider?: ProviderRequest;
+  app2app?: MobileProvider;
   wallet?: (user: string, token: string) => Promise<PhoneWalletRead>;
   ip?: (req: Request) => Promise<string>;
 }) {
@@ -82,6 +92,7 @@ export function createRampRoutes(deps: {
     store = deps.store,
     provider = deps.provider ?? cdpRequest,
     resolveIp = deps.ip ?? resolveClientIp;
+  const mobile = app2appFlow(store, deps.app2app ?? coinbaseMobileRequest);
   const wallet = deps.wallet ?? ((user, token) => readPhoneWallet(user, token, validateWalletAccessToken));
   const attempt = async (req: Request, user: string) =>
     owned(await store.read(id.parse(req.params.id)), user);
@@ -145,10 +156,14 @@ export function createRampRoutes(deps: {
       if (existing && reserve(existing).quote) return receipt(existing);
       const options = await rampOptions(provider, fields.direction, fields.country, fields.subdivision);
       const methods = options.paymentMethodsByCurrency[fields.currency] ?? [];
+      const selected =
+        fields.direction === 'buy' && fields.paymentMethod
+          ? buyPaymentMethod(fields.paymentMethod)
+          : fields.paymentMethod;
       if (
         fields.method === 'applePay'
           ? !options.guestApplePay || fields.currency !== 'USD'
-          : !methods.length || (fields.paymentMethod && !methods.includes(fields.paymentMethod))
+          : !methods.length || (selected && !methods.includes(selected))
       )
         throw new RampError(422, 'This payment method is unavailable in your region.');
       const saved = await store.update(fields.id, reserve);
@@ -202,9 +217,10 @@ export function createRampRoutes(deps: {
         );
       const saved = await store.update(r.id, (prior) => {
         const current = available(owned(prior, user));
-        if (current.link && current.status === 'pending') return current;
+        if (current.link && current.status === 'pending' && !current.app2app) return current;
+        const { app2app: _mobileSession, ...hosted } = current;
         return {
-          ...current,
+          ...hosted,
           ...(current.link ? {} : offer),
           status: changed ? 'awaitingCheckout' : 'pending',
           updatedAt: new Date().toISOString(),
@@ -246,6 +262,28 @@ export function createRampRoutes(deps: {
       });
       return receipt(refreshed);
     }),
+  );
+  router.post(
+    '/mobile/ramps/:id/app2app/attestation-challenge',
+    handle(async (req, user) => {
+      const r = await attempt(req, user);
+      z.object({})
+        .strict()
+        .parse(req.body ?? {});
+      return mobile.issue(r);
+    }),
+  );
+  router.post(
+    '/mobile/ramps/:id/app2app/registration',
+    handle(async (req, user) => mobile.register(await attempt(req, user), registrationInput.parse(req.body))),
+  );
+  router.post(
+    '/mobile/ramps/:id/app2app/purchase-challenge',
+    handle(async (req, user) => mobile.issue(await attempt(req, user), purchaseInput.parse(req.body).keyId)),
+  );
+  router.post(
+    '/mobile/ramps/:id/app2app/session',
+    handle(async (req, user) => mobile.start(await attempt(req, user), sessionInput.parse(req.body))),
   );
   router.post(
     '/mobile/ramps/:id/submission',

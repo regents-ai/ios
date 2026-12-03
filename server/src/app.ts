@@ -7,6 +7,7 @@ import { CorsOriginError, createErrorHandler } from './errorHandling.js';
 import { checkReadiness } from './health.js';
 import { sendError } from './httpResponses.js';
 import { createCdpCustomAuthToken, getCdpJwks } from './identity.js';
+import { appAttestId } from './app2app.js';
 import { createRampStore, RampError } from './rampStore.js';
 import { createRampRoutes } from './routes/ramps.js';
 import { checkoutLink, cdpRequest, fetchRampTransaction, applyTransaction, guestPartnerRef } from './rampProvider.js';
@@ -169,6 +170,17 @@ app.use('/webhooks/onramp', express.raw({ type: 'application/json' }));
 app.use('/agent', express.raw({ type: () => true, limit: 4096 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+app.get('/.well-known/apple-app-site-association', (_req, res) => {
+  res.json({ applinks: { details: [{ appIDs: [appAttestId], components: [{ '/': '/onramp-return' }] }] } });
+});
+
+app.get('/onramp-return', (req, res) => {
+  const ref = z.uuid().safeParse(req.query.rampId ?? req.query.partnerUserRef);
+  const path = ref.success ? '?rampId=' + ref.data.toLowerCase() : '';
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('html').send('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Return to Regents</title><main><h1>Return to Regents</h1><p>Open Wallet to check your purchase.</p><a href="regentsmobile://onramp-return' + path + '">Open Regents</a></main></html>');
+});
 
 app.get('/healthz', (_req, res) => {
   res.json({ ok: true, message: 'Server is running' });

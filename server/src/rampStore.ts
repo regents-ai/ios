@@ -31,6 +31,10 @@ export type Ramp = {
     expiresAt: string;
     estimatedArrival?: string;
   };
+  app2app?: {
+    registration?: { challenge: string; expiresAt: string };
+    purchase?: { challenge: string; expiresAt: string; keyId: string; issued?: boolean };
+  };
   link?: string;
   providerId?: string;
   userOperationHash?: string;
@@ -44,6 +48,7 @@ export class RampError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code = 'RampUnavailable',
   ) {
     super(message);
   }
@@ -123,6 +128,6 @@ export function createRampStore(redis?: Redis | null) {
 export type RampStore = ReturnType<typeof createRampStore>;
 
 export function receipt(ramp: Ramp, includeCheckout = false) {
-  const { owner: _, link, ...result } = ramp;
+  const { owner: _, app2app: _deviceSession, link, ...result } = ramp;
   return includeCheckout && link ? { ...result, checkoutUrl: link } : result;
 }

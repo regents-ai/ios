@@ -19,6 +19,29 @@ x-regent-rate-limits:
     internal_service: not exposed in this contract
   cli_allowance_requires_verified_siwa: false
 paths:
+  /.well-known/apple-app-site-association:
+    get:
+      operationId: associateRegentsUniversalLinks
+      summary: Associate the Coinbase return path with the Regents iOS app
+      responses:
+        '200':
+          description: Apple universal link association
+          content:
+            application/json:
+              schema: { type: object }
+  /onramp-return:
+    get:
+      operationId: reopenRegentsPurchase
+      summary: Reopen a purchase in Regents after Coinbase checkout
+      parameters:
+        - { name: rampId, in: query, schema: { type: string, format: uuid } }
+        - { name: partnerUserRef, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Link to the receipt or wallet activity
+          content:
+            text/html:
+              schema: { type: string }
   /healthz:
     get:
       operationId: getHealthz
@@ -224,6 +247,133 @@ paths:
               schema: { $ref: '#/components/schemas/RampReceipt' }
         default:
           description: Request unavailable or rejected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  /mobile/ramps/{id}/app2app/attestation-challenge:
+    post:
+      operationId: issueRampAttestationChallenge
+      summary: Issue a Coinbase device-registration challenge for a reviewed buy
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge, expiresAt]
+                properties:
+                  challenge: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        default:
+          description: Handoff unavailable or the receipt needs a fresh review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  /mobile/ramps/{id}/app2app/registration:
+    post:
+      operationId: registerRampDevice
+      summary: Register an Apple-attested device key for the Regents app
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge, keyId, attestation]
+              properties:
+                challenge: { type: string }
+                keyId: { type: string }
+                attestation: { type: string }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keyId]
+                properties:
+                  keyId: { type: string }
+        default:
+          description: Handoff unavailable or the receipt needs a fresh review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  /mobile/ramps/{id}/app2app/purchase-challenge:
+    post:
+      operationId: issueRampPurchaseChallenge
+      summary: Bind a purchase challenge to the verified wallet and reviewed buy
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [keyId]
+              properties:
+                keyId: { type: string }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge, expiresAt]
+                properties:
+                  challenge: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        default:
+          description: Handoff unavailable or the receipt needs a fresh review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  /mobile/ramps/{id}/app2app/session:
+    post:
+      operationId: createRampMobileSession
+      summary: Verify the device assertion and hand off the reviewed buy to the Coinbase app
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge, keyId, assertion]
+              properties:
+                challenge: { type: string }
+                keyId: { type: string }
+                assertion: { type: string }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [onrampUrl]
+                properties:
+                  onrampUrl: { type: string, format: uri }
+        default:
+          description: Handoff unavailable or the receipt needs a fresh review
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorEnvelope' }

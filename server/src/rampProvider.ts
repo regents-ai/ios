@@ -55,6 +55,13 @@ export const cdpRequest: ProviderRequest = async (url, body, key) => {
   return object(await response.json());
 };
 
+// Coinbase's V1 options and older receipts use different names for two V2 buy instruments.
+export function buyPaymentMethod(value: string): string {
+  if (value === 'ACH_BANK_ACCOUNT') return 'ACH';
+  if (value === 'DEBIT_CARD') return 'CARD';
+  return value;
+}
+
 export async function rampOptions(
   provider: ProviderRequest,
   direction: Ramp['direction'],
@@ -87,8 +94,7 @@ export async function rampOptions(
     for (const method of objects(item.limits ?? item.payment_method_limits)) {
       if (typeof method.id !== 'string') continue;
       const code = method.id.toUpperCase();
-      // V1 calls ACH "ACH_BANK_ACCOUNT". The hosted v2 buy session expects "ACH".
-      const name = direction === 'buy' && code === 'ACH_BANK_ACCOUNT' ? 'ACH' : code;
+      const name = direction === 'buy' ? buyPaymentMethod(code) : code;
       if (['UNSPECIFIED', 'CRYPTO_ACCOUNT', 'CRYPTO_WALLET'].includes(name) || name.startsWith('GUEST_'))
         continue;
       if (
@@ -228,7 +234,7 @@ export async function prepareCheckout(
       destinationAddress: r.walletAddress,
       ...(r.amountSide === 'fiat' ? { paymentAmount: r.amount } : { purchaseAmount: r.amount }),
       paymentCurrency: r.currency,
-      paymentMethod: r.paymentMethod,
+      paymentMethod: r.paymentMethod && buyPaymentMethod(r.paymentMethod),
       country: r.country,
       subdivision: r.subdivision,
       clientIp: ip,
