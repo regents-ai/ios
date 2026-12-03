@@ -12,53 +12,61 @@ struct AgentsTabView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if !model.isSignedIn {
-                    ScrollView { signedOutState.padding(RegentSpacing.md) }
-                        .background(Color.regentBg)
-                } else if model.agents.isEmpty && !model.isRefreshingAgents {
-                    ScrollView { emptyAgentsState.padding(RegentSpacing.md) }
-                        .background(Color.regentBg)
-                } else {
-                    List {
-                        if !model.agentBalancesAvailable {
-                            Section {
-                                Label("Base USDC balances are temporarily unavailable; showing cached agent list.", systemImage: "exclamationmark.triangle")
-                                    .font(.regentBody(12))
-                                    .foregroundStyle(Color.regentWarning)
-                            }
-                        }
+            List {
+                Section("On your Mac") {
+                    NavigationLink {
+                        ScreenshotSearchView(model: model)
+                    } label: {
+                        Label("Find screenshots", systemImage: "photo.on.rectangle.angled")
+                            .font(.regentSemiBold())
+                    }
+                    .accessibilityIdentifier("screenshot-search-open")
+                }
 
+                if !model.isSignedIn {
+                    signedOutState
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if model.agents.isEmpty && !model.isRefreshingAgents {
+                    emptyAgentsState
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else {
+                    if !model.agentBalancesAvailable {
                         Section {
-                            ForEach(model.agents) { agent in
-                                AgentRowView(
-                                    agent: agent,
-                                    onSendUSDC: { agentToFund = agent },
-                                    onRename: {
-                                        renameDraft = agent.name
-                                        agentToRename = agent
-                                    },
-                                    allowsChanges: model.allowsLiveActions,
-                                    onRemove: {
-                                        Task { try? await model.removeAgent(id: agent.id) }
-                                    }
-                                )
-                                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                            }
-                        } header: {
-                            Text("Base wallets")
+                            Label("Base USDC balances are temporarily unavailable; showing cached agent list.", systemImage: "exclamationmark.triangle")
+                                .font(.regentBody(12))
+                                .foregroundStyle(Color.regentWarning)
                         }
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .background(Color.regentBg)
-                    .refreshable {
-                        guard model.allowsLiveActions else { return }
-                        await model.refreshAgents()
+
+                    Section("Base wallets") {
+                        ForEach(model.agents) { agent in
+                            AgentRowView(
+                                agent: agent,
+                                onSendUSDC: { agentToFund = agent },
+                                onRename: {
+                                    renameDraft = agent.name
+                                    agentToRename = agent
+                                },
+                                allowsChanges: model.allowsLiveActions,
+                                onRemove: {
+                                    Task { try? await model.removeAgent(id: agent.id) }
+                                }
+                            )
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                        }
                     }
                 }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Color.regentBg)
+            .refreshable {
+                guard model.isSignedIn, model.allowsLiveActions else { return }
+                await model.refreshAgents()
             }
             .navigationTitle("Agents")
             .toolbar {
@@ -110,7 +118,7 @@ struct AgentsTabView: View {
 
     private var signedOutState: some View {
         RegentEmptyState(
-            symbol: "cpu", title: "Your agents",
+            symbol: "cpu", title: "Agent wallets",
             detail: "Sign in to pair a Regent agent, track its Base balance, and receive its payment requests.",
             actionTitle: "Sign In"
         ) { model.showingSignInSheet = true }

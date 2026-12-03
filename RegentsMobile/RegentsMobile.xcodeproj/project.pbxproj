@@ -13,6 +13,7 @@
 		DECC00010000000000500BA1 /* GuestApplePayCheckout.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECC00010000000000500FA1 /* GuestApplePayCheckout.swift */; };
 		DECC00020000000000500BA2 /* CoinbaseAppCheckout.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECC00020000000000500FA2 /* CoinbaseAppCheckout.swift */; };
 		6BC26F68EA3B1DD0D5DDDD99 /* AgentsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */; };
+		D01200000000000000000BA1 /* ScreenshotSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01200000000000000000FA1 /* ScreenshotSearchView.swift */; };
 		F426668AB0E155D162A6B7A7 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */; };
 		01AAE159310DE703B6158BC9 /* AnswerTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */; };
 		1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0138655FC703BEACF520FDDC /* ChatDetailView.swift */; };
@@ -55,6 +56,7 @@
 		DECC00010000000000500FA1 /* GuestApplePayCheckout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/GuestApplePayCheckout.swift"; sourceTree = "<group>"; };
 		DECC00020000000000500FA2 /* CoinbaseAppCheckout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/CoinbaseAppCheckout.swift"; sourceTree = "<group>"; };
 		FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Agents/AgentsTabView.swift"; sourceTree = "<group>"; };
+		D01200000000000000000FA1 /* ScreenshotSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Agents/ScreenshotSearchView.swift"; sourceTree = "<group>"; };
 		CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Auth/SignInView.swift"; sourceTree = "<group>"; };
 		0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/AnswerTextView.swift"; sourceTree = "<group>"; };
 		0138655FC703BEACF520FDDC /* ChatDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatDetailView.swift"; sourceTree = "<group>"; };
@@ -125,6 +127,7 @@
 				DECC00010000000000500FA1 /* GuestApplePayCheckout.swift */,
 				DECC00020000000000500FA2 /* CoinbaseAppCheckout.swift */,
 				FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */,
+				D01200000000000000000FA1 /* ScreenshotSearchView.swift */,
 				CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */,
 				0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */,
 				0138655FC703BEACF520FDDC /* ChatDetailView.swift */,
@@ -281,6 +284,7 @@
 				DECC00010000000000500BA1 /* GuestApplePayCheckout.swift in Sources */,
 				DECC00020000000000500BA2 /* CoinbaseAppCheckout.swift in Sources */,
 				6BC26F68EA3B1DD0D5DDDD99 /* AgentsTabView.swift in Sources */,
+				D01200000000000000000BA1 /* ScreenshotSearchView.swift in Sources */,
 				F426668AB0E155D162A6B7A7 /* SignInView.swift in Sources */,
 				01AAE159310DE703B6158BC9 /* AnswerTextView.swift in Sources */,
 				1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */,
