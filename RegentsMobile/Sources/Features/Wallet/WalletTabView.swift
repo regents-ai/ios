@@ -293,10 +293,25 @@ struct SendUSDCSheet: View {
                 }
 
                 Section("Base USDC Transfer (Gasless Paymaster)") {
-                    TextField("0x… recipient on Base", text: $recipientAddress)
-                        .font(.regentMono(13))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    HStack {
+                        TextField("0x… recipient on Base", text: $recipientAddress)
+                            .font(.regentMono(13))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel("Recipient address")
+
+                        PasteButton(payloadType: String.self) { values in
+                            guard let address = values.first else { return }
+                            recipientAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
+                            localError = nil
+                        }
+                        .accessibilityHint("Fills in the recipient address.")
+                    }
+                    if !recipientAddress.isEmpty && EVMAddress(recipientAddress) == nil {
+                        Text("A Base address starts with 0x followed by 40 hexadecimal characters.")
+                            .font(.regentBody(12))
+                            .foregroundStyle(Color.regentTextMuted)
+                    }
 
                     TextField("Amount (USDC)", text: $amountText)
                         .keyboardType(.decimalPad)
