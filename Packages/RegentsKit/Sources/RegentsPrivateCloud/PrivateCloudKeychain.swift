@@ -6,6 +6,7 @@ import Security
 /// for private remote model credentials and local encrypted chat keys.
 public enum PrivateCloudKeychain {
     public enum SecretKey: String, Sendable {
+        case coinbaseAppRegistration = "com.regentslabs.mobile.coinbase-app-registration.v1"
         case chatEncryptionKey = "com.regentslabs.mobile.chat-key.v1"
         case veniceAPIKey = "com.regentslabs.mobile.venice-api-key.v1"
         case boundlessGatewayURL = "com.regentslabs.mobile.boundless-gateway-url.v1"

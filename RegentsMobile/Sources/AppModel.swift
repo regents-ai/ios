@@ -814,14 +814,42 @@ final class AppModel {
         return receipt
     }
 
-    func startRampCheckout(_ reviewed: RampTransaction) async throws -> URL {
-        guard let api = apiClient, let owner = session else { throw RegentsWalletError.walletNotReady }
+    private func reviewedCheckout(_ reviewed: RampTransaction, fallback: Bool = false) async throws -> RampTransaction {
         let current = try await refreshRamp(id: reviewed.id)
+        // A native session can exist even if iOS could not open its universal link.
+        let unusedHandoff = fallback && current.direction == .buy && current.method == .coinbase
+            && current.status == .pending && current.providerId == nil
         guard current.direction == reviewed.direction, current.amount == reviewed.amount,
+              current.amountSide == reviewed.amountSide, current.currency == reviewed.currency,
+              current.paymentMethod == reviewed.paymentMethod, current.walletAddress == reviewed.walletAddress,
               current.method == reviewed.method, current.quote == reviewed.quote,
-              current.status == .awaitingCheckout || current.canResumeCheckout,
+              current.status == .awaitingCheckout || current.canResumeCheckout || unusedHandoff,
               (RampTransaction.date(current.quote?.expiresAt) ?? .distantPast) > .now
         else { throw RampFlowError.changedQuote }
+        return current
+    }
+
+    func continueInCoinbase(_ reviewed: RampTransaction) async throws {
+        guard let api = apiClient, let owner = session, let project = walletConfig?.cdpProjectID
+        else { throw RegentsWalletError.walletNotReady }
+        _ = try await reviewedCheckout(reviewed)
+        await inklingEngine.unload()
+        if CoinbaseAppCheckout.Installation.detect().supports(reviewed) {
+            let handoff = try? await CoinbaseAppCheckout.purchaseURL(receipt: reviewed.id, project: project, api: api)
+            guard session == owner, selectedTab == .wallet, walletPath.last == reviewed.id,
+                  UIApplication.shared.applicationState == .active else { return }
+            if let handoff, await UIApplication.shared.open(handoff, options: [.universalLinksOnly: true]) { return }
+        }
+        // The user is still in Regents. Open the existing hosted checkout for the same reviewed quote.
+        let url = try await startRampCheckout(reviewed, fallback: true)
+        guard session == owner, selectedTab == .wallet, walletPath.last == reviewed.id,
+              UIApplication.shared.applicationState == .active else { return }
+        try await openHostedRamp(url, id: reviewed.id)
+    }
+
+    func startRampCheckout(_ reviewed: RampTransaction, fallback: Bool = false) async throws -> URL {
+        guard let api = apiClient, let owner = session else { throw RegentsWalletError.walletNotReady }
+        let current = try await reviewedCheckout(reviewed, fallback: fallback)
         await inklingEngine.unload()
         let receipt: RampTransaction
         do { receipt = try await api.startRampCheckout(id: reviewed.id) }
@@ -1016,8 +1044,13 @@ final class AppModel {
     }
 
     func handleDeepLink(_ url: URL) {
-        guard url.scheme?.lowercased() == "regentsmobile" else { return }
-        let host = url.host?.lowercased() ?? ""
+        let host: String
+        if url.scheme?.lowercased() == "https", url.host?.lowercased() == "regents-mobile-server.fly.dev",
+           url.path == "/onramp-return", url.user == nil, url.password == nil, url.port == nil || url.port == 443 {
+            host = "onramp-return"
+        } else if url.scheme?.lowercased() == "regentsmobile" {
+            host = url.host?.lowercased() ?? ""
+        } else { return }
         let parts = url.pathComponents.filter { $0 != "/" }
 
         switch host {

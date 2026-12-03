@@ -319,6 +319,7 @@ struct RampReceiptView: View {
     @State private var replacement = RampDraft(direction: .buy)
     @State private var requoting = false
     @State private var canRequestAlerts = false
+    @State private var coinbaseApp = CoinbaseAppCheckout.Installation.unavailable
     private var receipt: RampTransaction? { model.rampActivity.first { $0.id == id } }
 
     var body: some View {
@@ -406,12 +407,18 @@ struct RampReceiptView: View {
         .navigationTitle(receipt?.direction.title ?? "Wallet receipt")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: id) {
+            coinbaseApp = .detect()
             if model.allowsLiveActions {
                 canRequestAlerts = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .notDetermined
             }
             await refresh()
         }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await refresh() } } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                coinbaseApp = .detect()
+                Task { await refresh() }
+            }
+        }
         .onChange(of: receipt?.status) { old, new in
             if old != nil, old != new, let receipt { AccessibilityNotification.Announcement(receipt.statusTitle).post() }
         }
@@ -460,14 +467,20 @@ struct RampReceiptView: View {
     private func actions(_ receipt: RampTransaction, now: Date) -> some View {
         let currentQuote = (RampTransaction.date(receipt.quote?.expiresAt) ?? .distantPast) > now
         if (receipt.status == .awaitingCheckout || receipt.canResumeCheckout) && currentQuote {
-            Button(receipt.status == .pending ? "Resume Coinbase checkout" :
-                    receipt.method == .applePay ? "Continue to Apple Pay" : "Continue to Coinbase") {
-                run {
-                    let url = try await model.startRampCheckout(receipt)
-                    if receipt.method == .applePay { guest = RampGuestLink(url: url) }
-                    else { try await model.openHostedRamp(url, id: id) }
+            if coinbaseApp.supports(receipt) {
+                Button("Continue in Coinbase") {
+                    run { try await model.continueInCoinbase(receipt) }
                 }
-            }.buttonStyle(RegentPrimaryButtonStyle())
+                .buttonStyle(RegentPrimaryButtonStyle())
+                .accessibilityHint("Opens the Coinbase app, or the browser if the app is unavailable.")
+                Button("Continue in browser") { hostedCheckout(receipt) }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            } else {
+                Button(receipt.status == .pending ? "Resume Coinbase checkout" :
+                        receipt.method == .applePay ? "Continue to Apple Pay" : "Continue to Coinbase") {
+                    hostedCheckout(receipt)
+                }.buttonStyle(RegentPrimaryButtonStyle())
+            }
         } else if receipt.status == .pending && receipt.method == .coinbase && receipt.providerId == nil {
             Text("Coinbase hasn’t confirmed this checkout. You can leave it in Activity and review a new quote.")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -495,6 +508,14 @@ struct RampReceiptView: View {
                 .buttonStyle(RegentPrimaryButtonStyle())
         } else if receipt.status != .complete {
             Button("Refresh status") { Task { await refresh() } }.buttonStyle(RegentPrimaryButtonStyle())
+        }
+    }
+
+    private func hostedCheckout(_ receipt: RampTransaction) {
+        run {
+            let url = try await model.startRampCheckout(receipt)
+            if receipt.method == .applePay { guest = RampGuestLink(url: url) }
+            else { try await model.openHostedRamp(url, id: id) }
         }
     }
 

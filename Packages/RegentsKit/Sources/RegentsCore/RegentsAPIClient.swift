@@ -141,6 +141,46 @@ public struct RegentsAPIClient: Sendable {
         return try await send(method: "POST", path: "/mobile/ramps/\(id.uuidString.lowercased())/checkout", body: Body())
     }
 
+    public func coinbaseAppAttestationChallenge(for id: UUID) async throws -> String {
+        struct Empty: Encodable {}
+        struct Result: Decodable { let challenge: String }
+        let result: Result = try await send(method: "POST", path: coinbaseAppPath(id, "attestation-challenge"), body: Empty())
+        return result.challenge
+    }
+
+    public func registerCoinbaseAppKey(for id: UUID, challenge: String, keyID: String, attestation: Data) async throws -> String {
+        struct Body: Encodable { let challenge: String; let keyId: String; let attestation: Data }
+        struct Result: Decodable { let keyId: String }
+        let body = Body(challenge: challenge, keyId: keyID, attestation: attestation)
+        let result: Result = try await send(method: "POST", path: coinbaseAppPath(id, "registration"), body: body)
+        return result.keyId
+    }
+
+    public func coinbaseAppPurchaseChallenge(for id: UUID, keyID: String) async throws -> String {
+        struct Body: Encodable { let keyId: String }
+        struct Result: Decodable { let challenge: String }
+        let result: Result = try await send(method: "POST", path: coinbaseAppPath(id, "purchase-challenge"), body: Body(keyId: keyID))
+        return result.challenge
+    }
+
+    public func coinbaseAppSession(for id: UUID, challenge: String, keyID: String, assertion: Data) async throws -> URL {
+        struct Body: Encodable { let challenge: String; let keyId: String; let assertion: Data }
+        struct Result: Decodable { let onrampUrl: URL }
+        let body = Body(challenge: challenge, keyId: keyID, assertion: assertion)
+        let result: Result = try await send(method: "POST", path: coinbaseAppPath(id, "session"), body: body)
+        let url = result.onrampUrl
+        guard url.scheme?.lowercased() == "https", ["coinbase.com", "www.coinbase.com"].contains(url.host?.lowercased()),
+              url.path == "/onramp", url.user == nil, url.password == nil, url.port == nil || url.port == 443,
+              URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: {
+                  $0.name == "sessionToken" && $0.value?.isEmpty == false
+              }) == true else { throw RegentsAPIError.invalidURL }
+        return url
+    }
+
+    private func coinbaseAppPath(_ id: UUID, _ operation: String) -> String {
+        "/mobile/ramps/\(id.uuidString.lowercased())/app2app/\(operation)"
+    }
+
     public func recordRampSubmission(id: UUID, userOperationHash: String, transactionHash: String?) async throws -> RampTransaction {
         struct Body: Encodable { let userOperationHash: String; let transactionHash: String? }
         return try await send(method: "POST", path: "/mobile/ramps/\(id.uuidString.lowercased())/submission",
