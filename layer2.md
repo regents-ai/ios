@@ -30,19 +30,19 @@ Regents Mobile is the native SwiftUI iPhone app for Regent. It owns the iOS app,
 - Repo: `ios`
 - Product name: Regents Mobile
 - Runtime shape: Native Swift 6 / SwiftUI iOS 18+ app (`RegentsMobile/` + `Packages/RegentsKit/`) plus a repo-local Express backend (`server/`)
-- Main contracts: `api-contract.openapiv3.yaml` (25 public operations; `/metrics` served on private `METRICS_PORT`) and `mobile-services-contract.openapiv3.yaml`
+- Main contracts: `api-contract.openapiv3.yaml` (with `/metrics` served on private `METRICS_PORT`) and `mobile-services-contract.openapiv3.yaml`
 
 ## Owned Surface
 
 - Mobile sign-in with Privy (Email/SMS OTP) and wallet bootstrap into Coinbase CDP Base Smart Account
-- Focused Base USDC wallet flows: hosted Coinbase Onramp (`ASWebAuthenticationSession`), gasless Base USDC send, QR receive, and Venice `x402` Base USDC top-up
+- Focused Base USDC wallet flows: hosted Coinbase buy and cash out, wallet activity and receipts, embedded guest Apple Pay for eligible projects, gasless Base USDC send, QR receive, and Venice `x402` Base USDC top-up
 - Dual-mode Chat tab: on-device `Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB` MLX inference, Venice `Private`/`TEE`, Boundless MPP, encrypted ChaCha20-Poly1305 chat store, and opt-in local Regents Assistant tools (human-signed payment drafts only)
-- Base balance reads, hosted onramp proxy, native APNs push registration/delivery, and onramp webhooks
+- Base balance reads, user-scoped ramp quotes and status, native APNs push registration/delivery, and Coinbase ramp webhooks
 - My Agents list, 10-minute SIWA pairing codes (`POST /agent/pair`), and agent payment requests (`/agent/payment-requests*`, `/mobile/payment-requests*`)
 
 ## Removed Surfaces (Intentionally Out of Scope)
 
-- Autolaunch bidding, `$REGENT` staking (Earn), Nous Portal OAuth pairing, ChatGPT Codex OAuth loopback, Solana, Coinbase Offramp, Guest-Checkout WebView, Wallet History feed, Techtree, and Expo/React Native/CocoaPods.
+- Autolaunch bidding, `$REGENT` staking (Earn), Nous Portal OAuth pairing, ChatGPT Codex OAuth loopback, Solana, Techtree, and Expo/React Native/CocoaPods.
 
 ## Source-Of-Truth Files
 

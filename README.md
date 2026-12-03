@@ -12,13 +12,13 @@ Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Rege
 
 ## Architecture
 
-- **`RegentsMobile/`** — Native Swift 6 / SwiftUI iOS 18+ application (`RegentsMobile.xcodeproj`), four-tab IA (`Chat`, `Wallet`, `Agents`, `Requests`), native APNs push handling, `ASWebAuthenticationSession` hosted Coinbase Onramp, CoreImage QR codes, adaptive Regent Light/Dark design system, and `increased-memory-limit` + `extended-virtual-addressing` entitlements for local MLX inference.
+- **`RegentsMobile/`** — Native Swift 6 / SwiftUI iOS 18+ application (`RegentsMobile.xcodeproj`), four-tab IA (`Chat`, `Wallet`, `Agents`, `Requests`), native APNs push handling, Coinbase hosted buy and cash out, and embedded guest Apple Pay checkout, CoreImage QR codes, adaptive Regent Light/Dark design system, and `increased-memory-limit` + `extended-virtual-addressing` entitlements for local MLX inference.
 - **`Packages/RegentsKit/`** — Modular SwiftPM package:
   - `RegentsCore`: Base USDC exact integer math (`BaseUSDC`), validated `EVMAddress`, typed `RegentsAPIClient` matching `api-contract.openapiv3.yaml`, `InklingChatTemplate` + `InklingStreamParser`, local `RegentsToolExecutor`, and ChaCha20-Poly1305 `EncryptedChatStore`.
   - `RegentsInkling` + `LookAtMyQuantInkling`: On-device `Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB` MLX engine (streaming cold-expert runtime for 8 GB+ Apple Silicon iPhones), hardware RAM gate, and resumable Hugging Face downloader with streaming SHA-256 verification and `isExcludedFromBackup = true`.
   - `RegentsPrivateCloud`: Ephemeral direct-HTTPS `RemoteTransport` seam (inherits iOS system VPNs such as WireGuard or Orbot automatically; Apple iCloud Private Relay does not cover direct third-party app HTTPS), `VeniceClient` (`Private` & `TEE` models, API key + Base USDC EIP-3009 `x402` top-up), `BoundlessClient` (`/mpp/v1/models`, Cloak gateway + Tempo `USDC.e` MPP payer protocol), and device-only `PrivateCloudKeychain`.
   - `RegentsWallet`: Privy Email/SMS OTP authentication (`PrivySDK`) + Coinbase CDP Base Smart Account (`CDPCore` with `CustomAuth`).
-- **`server/`** — Trimmed Express/TypeScript backend implementing the 25 public operations in `api-contract.openapiv3.yaml` (plus private Prometheus `/metrics` on `METRICS_PORT`, Base portfolio/balances, hosted Coinbase Onramp proxy, My Agents & SIWA v2 pairing, Payment Requests, APNs push delivery, onramp webhooks).
+- **`server/`** — Trimmed Express/TypeScript backend implementing the public operations in `api-contract.openapiv3.yaml` (plus private Prometheus `/metrics` on `METRICS_PORT`, Base portfolio/balances, Coinbase buy and cash-out quotes, receipts and status, My Agents & SIWA v2 pairing, Payment Requests, APNs push delivery, Coinbase ramp webhooks).
 - **`Rust/boundless-mpp-ios/`** — Optional Rust C-FFI staticlib scaffold (`mpp = 0.20.0`, `tempo-alloy = 1.11.0`) for building an in-process Tempo mainnet (`chain 4217`) `USDC.e` MPP `BoundlessMPP.xcframework`.
 
 ## What You Can Do Today
@@ -36,7 +36,8 @@ Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Rege
   - If iOS closes Regents for exceeding its memory limit, open **Settings → Diagnostics → Memory-limit reports** on iOS 27. You can inspect or share the ten most recent reports that iOS has delivered.
 - **Base Wallet:**
   - Sign in with Privy (Email or SMS OTP) to open your Coinbase CDP Base Smart Account.
-  - Fund Base USDC via one hosted **Coinbase Onramp** button (`ASWebAuthenticationSession`), send gasless Base USDC, receive via native QR code, or top up Venice `x402`.
+  - Choose **Add money** or **Cash out** to review a Coinbase quote. Open **Activity** to return to a purchase, authorize the exact Base USDC transfer requested by a sale, or check a payout. **Send**, **Receive**, and Venice top-up are separate actions.
+  - Hosted checkout uses the system browser. Eligible US customers can use guest Apple Pay when Coinbase has enabled Embedded Orders for the project and the backend has `COINBASE_GUEST_APPLE_PAY_ENABLED=true`. Coinbase handles identity verification and presents the payment button.
 - **My Agents:**
   - Add an agent by Base address or pair it with a 10-minute single-use SIWA code (`POST /agent/pair`), inspect live Base USDC balances, rename, remove, or fund directly.
   - In **Pair Agent**, copy the command to a terminal with `uv` and the agent’s SIWA key. Enter the code at the prompt, then confirm the displayed wallet address on your iPhone. The command also accepts the code on standard input for agent hosts.
