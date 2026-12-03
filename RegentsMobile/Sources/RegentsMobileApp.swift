@@ -299,21 +299,25 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        [.banner, .badge, .sound]
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
+    ) {
+        Task { @MainActor in completionHandler([.banner, .badge, .sound]) }
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
         let userInfo = response.notification.request.content.userInfo
         let details = userInfo["body"] as? [String: Any] ?? [:]
         let rampID = ((details["rampId"] ?? userInfo["rampId"]) as? String).flatMap(UUID.init(uuidString:))
         let requestID = userInfo["requestId"] as? String ?? userInfo["request_id"] as? String ?? details["requestId"] as? String
         let actionID = response.actionIdentifier
-        await MainActor.run {
+        Task { @MainActor in
+            // UIKit closes its notification launch transaction in this callback.
+            defer { completionHandler() }
             if let rampID {
                 if let model = self.appModel { model.openRampReceipt(id: rampID) }
                 else { self.pendingRampNotification = rampID }
