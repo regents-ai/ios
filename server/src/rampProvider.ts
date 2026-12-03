@@ -408,7 +408,20 @@ export function applyTransaction(r: Ramp, tx: JsonObject): Ramp {
       (account && String(account).toLowerCase() !== r.walletAddress.toLowerCase())
     )
       throw incomplete();
-    next.status = 'pending';
+    if (r.method !== 'applePay') {
+      next.status = 'pending';
+    } else if (status === 'ONRAMP_ORDER_STATUS_PROCESSING' || r.status === 'submitted') {
+      next.status = 'submitted';
+    } else if (!success && !failed) {
+      const awaitingPayment = [
+        'ONRAMP_ORDER_STATUS_PENDING_AUTH',
+        'ONRAMP_ORDER_STATUS_PENDING_VERIFICATION',
+        'ONRAMP_ORDER_STATUS_PENDING_PAYMENT',
+      ].includes(status);
+      if (!awaitingPayment || !r.quote) throw incomplete();
+      if (r.status === 'expired' || Date.parse(r.quote.expiresAt) <= Date.now()) next.status = 'expired';
+      else next.status = r.status === 'awaitingCheckout' ? 'awaitingCheckout' : 'pending';
+    }
   }
   const chainHash = tx.tx_hash ?? tx.txHash;
   if (hash(chainHash)) next.transactionHash = chainHash;

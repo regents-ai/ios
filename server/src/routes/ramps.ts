@@ -169,7 +169,7 @@ export function createRampRoutes(deps: {
   router.post(
     '/mobile/ramps/:id/checkout',
     handle(async (req, user) => {
-      const r = await attempt(req, user);
+      let r = await attempt(req, user);
       const available = (current: Ramp) => {
         if (
           !current.quote ||
@@ -182,6 +182,14 @@ export function createRampRoutes(deps: {
         return current;
       };
       available(r);
+      if (r.method === 'applePay' && r.providerId) {
+        // Payment may already be processing while the app still shows the previous state.
+        const order = await fetchRampTransaction(provider, r);
+        if (!order)
+          throw new RampError(502, 'Coinbase could not verify this order. Refresh before continuing.');
+        r = await store.update(r.id, (prior) => applyTransaction(owned(prior, user), order));
+        available(r);
+      }
       const offer =
         !r.link && r.method === 'applePay'
           ? await prepareCheckout(provider, r, await resolveIp(req), false)
