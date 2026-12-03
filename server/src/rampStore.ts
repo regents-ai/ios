@@ -59,8 +59,12 @@ type Redis = {
 // The receipt and its owner's activity index change together on every server instance.
 const compareAndSave = `
 if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
-redis.call('SET', KEYS[1], ARGV[2])
-redis.call('ZADD', KEYS[2], ARGV[3], KEYS[1])
+if ARGV[4] == 'quoted' then
+  redis.call('SET', KEYS[1], ARGV[2])
+  redis.call('ZADD', KEYS[2], ARGV[3], KEYS[1])
+else
+  redis.call('SET', KEYS[1], ARGV[2], 'EX', 86400)
+end
 if #KEYS == 3 then redis.call('SET', KEYS[3], KEYS[1]) end
 return 1`;
 export function createRampStore(redis?: Redis | null) {
@@ -99,7 +103,7 @@ export function createRampStore(redis?: Redis | null) {
           index(saved.owner),
           ...(saved.method === 'applePay' && saved.providerId ? ['ramp:order:' + saved.providerId] : []),
         ],
-        arguments: [old ?? '', next, String(Date.parse(saved.createdAt))],
+        arguments: [old ?? '', next, String(Date.parse(saved.createdAt)), saved.quote ? 'quoted' : 'reserved'],
       });
       if (written === 1) return saved;
     }
@@ -107,7 +111,7 @@ export function createRampStore(redis?: Redis | null) {
   async function list(owner: string): Promise<Ramp[]> {
     if (!redis)
       return Object.values(local.read())
-        .filter((r) => r.owner === owner)
+        .filter((r) => r.owner === owner && r.quote)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .slice(0, 100);
     const ids = await redis.zRange(index(owner), 0, 99, { REV: true });

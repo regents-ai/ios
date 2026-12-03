@@ -156,7 +156,8 @@ function buyQuote(value: JsonObject, r: Ramp): NonNullable<Ramp['quote']> {
     !decimal(value.purchaseAmount) ||
     value.paymentCurrency !== r.currency ||
     value.purchaseCurrency !== 'USDC' ||
-    value.destinationNetwork !== 'base'
+    value.destinationNetwork !== 'base' ||
+    canonical(r.amountSide === 'fiat' ? value.paymentTotal : value.purchaseAmount) !== canonical(r.amount)
   )
     throw incomplete();
   let fee: string | undefined;
@@ -213,6 +214,7 @@ export async function prepareCheckout(
       typeof order.orderId !== 'string' ||
       !order.orderId ||
       (order.partnerUserRef && order.partnerUserRef !== guestPartnerRef(r.owner)) ||
+      (order.partnerOrderRef && order.partnerOrderRef !== r.id) ||
       !address(order.destinationAddress) ||
       order.destinationAddress.toLowerCase() !== r.walletAddress.toLowerCase()
     )
