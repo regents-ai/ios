@@ -113,7 +113,7 @@ struct ChatDetailView: View {
                 }
                 .defaultScrollAnchor(thread.messages.isEmpty ? .top : .bottom, for: .initialOffset)
                 .defaultScrollAnchor(.top, for: .alignment)
-                .scrollDismissesKeyboard(.interactively)
+                .scrollDismissesKeyboard(.immediately)
                 .onScrollPhaseChange { _, phase, context in
                     if phase == .interacting {
                         followsLatest = false
