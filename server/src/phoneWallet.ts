@@ -48,7 +48,8 @@ export async function readPhoneWallet(
       return { kind: 'missing_config' };
     }
     // The SDK's API error carries Coinbase's status and message.
-    const coinbase = error instanceof Error ? (error as Error & { statusCode?: number; errorMessage?: string }) : null;
+    const coinbase =
+      error instanceof Error ? (error as Error & { statusCode?: number; errorMessage?: string }) : null;
     if (coinbase?.statusCode === 401) {
       return { kind: 'sign_in_ended', coinbaseMessage: coinbase.errorMessage ?? coinbase.message };
     }
@@ -58,7 +59,27 @@ export async function readPhoneWallet(
     return { kind: 'coinbase_error', name: coinbase?.name ?? typeof error };
   }
 
-  const signedInAsUser = owner.authenticationMethods.some((method) => method.type === 'jwt' && method.sub === userId);
+  const signedInAsUser = owner.authenticationMethods.some(
+    (method) => method.type === 'jwt' && method.sub === userId,
+  );
   const walletAddress = owner.evmSmartAccounts[0];
-  return signedInAsUser && walletAddress ? { kind: 'wallet', walletAddress: walletAddress as Address } : { kind: 'not_yours' };
+  return signedInAsUser && walletAddress
+    ? { kind: 'wallet', walletAddress: walletAddress as Address }
+    : { kind: 'not_yours' };
+}
+
+// Build 5 supplies no wallet proof token. Resolve its signed-in JWT subject in
+// this project's directory instead of trusting a destination from that client.
+export async function legacyPhoneWallet(userId: string): Promise<string | undefined> {
+  cdpClient ??= new CdpClient(requireCoinbaseApiCredentials(process.env));
+  let pageToken: string | undefined;
+  do {
+    const page = await cdpClient.endUser.listEndUsers({ pageSize: 100, ...(pageToken ? { pageToken } : {}) });
+    const person = page.endUsers.find((user) =>
+      user.authenticationMethods.some((auth) => auth.type === 'jwt' && auth.sub === userId),
+    );
+    if (person) return person.evmSmartAccounts[0];
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  return undefined;
 }

@@ -7,6 +7,10 @@ import { CorsOriginError, createErrorHandler } from './errorHandling.js';
 import { checkReadiness } from './health.js';
 import { sendError } from './httpResponses.js';
 import { createCdpCustomAuthToken, getCdpJwks } from './identity.js';
+import { createRampStore, RampError } from './rampStore.js';
+import { createRampRoutes } from './routes/ramps.js';
+import { checkoutLink, cdpRequest, fetchRampTransaction, applyTransaction, guestPartnerRef } from './rampProvider.js';
+import { legacyPhoneWallet } from './phoneWallet.js';
 import { resolveClientIp } from './ip.js';
 import {
   createHttpMetricsMiddleware,
@@ -37,12 +41,10 @@ import {
   CoinbaseConfigurationError,
   requireCoinbaseApiCredentials,
   requireWebhookSecret,
-  requiresCoinbaseProxyIdempotency,
   sanitizeSpotPriceSymbol,
   summarizeCoinbaseErrorResponse,
   summarizeErrorLog,
   summarizeProxyRequestLog,
-  summarizeProxyResponseLog,
   summarizePushTokenRegistrationLog,
   summarizePushTokenUserLog,
   summarizeWebhookLog,
@@ -220,6 +222,8 @@ app.post('/auth/cdp-token', async (req, res) => {
   }
 });
 
+const rampStore = createRampStore(database);
+app.use(createRampRoutes({store:rampStore}));
 app.use(createMobileRoutes());
 app.use('/agent', (req, res, next) =>
   (req.method === 'GET' ? publicReadRateLimiter : publicWriteRateLimiter)(req, res, next),
@@ -244,14 +248,15 @@ app.use(createPaymentRequestRoutes({
  */
 app.post('/server/api', async (req, res) => {
   try {
-    const clientIp = await resolveClientIp(req);
-    const requestSchema = z.object({
-      operation: z.enum(COINBASE_PROXY_OPERATIONS),
-      partnerUserRef: z.string().min(1).optional(),
-      params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
-      body: z.record(z.string(), z.unknown()).optional(),
-      idempotencyKey: z.string().min(1).optional(),
-    }).strict();
+    const requestSchema = z
+      .object({
+        operation: z.enum(COINBASE_PROXY_OPERATIONS),
+        partnerUserRef: z.string().min(1).optional(),
+        params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+        body: z.record(z.string(), z.unknown()).optional(),
+        idempotencyKey: z.string().min(1).optional(),
+      })
+      .strict();
 
     const parsed = requestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -259,12 +264,33 @@ app.post('/server/api', async (req, res) => {
     }
 
     const { idempotencyKey, operation } = parsed.data;
+    if (
+      !req.userId ||
+      parsed.data.partnerUserRef !== req.userId ||
+      (parsed.data.body?.partnerUserRef && parsed.data.body.partnerUserRef !== req.userId)
+    ) {
+      return sendError(res, 403, 'Forbidden', 'This payment belongs to a different account.');
+    }
+    if (!idempotencyKey) return sendError(res, 400, 'BadRequest', 'A payment reference is required.');
+    const destination = await legacyPhoneWallet(req.userId);
+    if (
+      !destination ||
+      destination.toLowerCase() !== String(parsed.data.body?.destinationAddress).toLowerCase()
+    ) {
+      return sendError(res, 403, 'Forbidden', 'Reopen your wallet to verify the payment destination.');
+    }
+    const clientIp = await resolveClientIp(req);
     let proxyRequest: BuiltCoinbaseProxyRequest;
     let validatedTargetUrl: URL;
     try {
       proxyRequest = buildCoinbaseProxyRequest({
         operation,
-        body: parsed.data.body,
+        body: {
+          destinationAddress: destination,
+          destinationNetwork: 'base',
+          purchaseCurrency: 'USDC',
+          redirectUrl: 'regentsmobile://onramp-return',
+        },
         clientIp,
         currentUserId: req.userId,
         params: parsed.data.params,
@@ -280,52 +306,12 @@ app.post('/server/api', async (req, res) => {
       );
     }
 
-    if (requiresCoinbaseProxyIdempotency(operation) && !idempotencyKey) {
-      return sendError(res, 400, 'BadRequest', 'An idempotency key is required for this Coinbase request.');
-    }
-
     console.log('📤 [SERVER] Outgoing request:', summarizeProxyRequestLog(proxyRequest));
-
-    const coinbaseCredentials = requireCoinbaseApiCredentials(process.env);
-    const authToken = await generateJwt({
-      apiKeyId: coinbaseCredentials.apiKeyId,
-      apiKeySecret: coinbaseCredentials.apiKeySecret,
-      requestMethod: proxyRequest.method,
-      requestHost: validatedTargetUrl.hostname,
-      requestPath: validatedTargetUrl.pathname,
-      expiresIn: 120,
-    });
-
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${authToken}`,
-      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
-    };
-
-    const response = await fetch(validatedTargetUrl.toString(), {
-      method: proxyRequest.method,
-      headers,
-      ...(proxyRequest.body ? { body: JSON.stringify(proxyRequest.body) } : {}),
-    });
-
-    const contentType = response.headers.get('content-type');
-    if (!contentType?.includes('application/json')) {
-      return sendError(
-        res,
-        response.ok ? 502 : response.status,
-        'UpstreamApiError',
-        'Coinbase returned an unreadable response.',
-      );
-    }
-
-    const data = await response.json();
-    console.log('📥 [SERVER] Response received:', {
-      status: response.status,
-      summary: summarizeProxyResponseLog(data),
-    });
-
-    return res.status(response.status).json(data);
+    const data = await cdpRequest(validatedTargetUrl, proxyRequest.body, idempotencyKey);
+    const session = z.object({ session: z.object({ onrampUrl: z.string() }) }).parse(data);
+    return res.json({ session: { onrampUrl: checkoutLink(session.session.onrampUrl) } });
   } catch (error) {
+    if (error instanceof RampError) return sendError(res, error.status, 'RampUnavailable', error.message);
     if (error instanceof CoinbaseConfigurationError) {
       return sendError(res, error.statusCode, error.code, error.message);
     }
@@ -504,7 +490,7 @@ app.post('/webhooks/onramp', webhookRateLimiter, async (req, res) => {
 
   try {
     const webhookSecret = requireWebhookSecret(process.env.WEBHOOK_SECRET);
-    const hook0Signature = req.headers['x-hook0-signature'];
+    const hook0Signature = req.headers['x-webhook-signature'] ?? req.headers['x-hook0-signature'];
 
     if (typeof hook0Signature !== 'string' || !hook0Signature.trim()) {
       return sendError(res, 401, 'MissingSignature', 'Webhook signature is required.');
@@ -536,38 +522,75 @@ app.post('/webhooks/onramp', webhookRateLimiter, async (req, res) => {
   }
 
   try {
+    // Embedded orders identify the person by a stable partner reference. The
+    // order index distinguishes their simultaneous checkouts and survives restart.
+    const record = webhook.orderId
+      ? await rampStore.readOrder(webhook.orderId)
+      : webhook.partnerUserRef && z.uuid().safeParse(webhook.partnerUserRef).success
+        ? await rampStore.read(webhook.partnerUserRef.toLowerCase())
+        : undefined;
+    if (webhook.orderId && !record && webhook.partnerUserRef?.startsWith('rg-')) {
+      throw new Error('Waiting for the corresponding embedded order');
+    }
+    const terminal = webhook.eventType.endsWith('.success') || webhook.eventType.endsWith('.failed');
+    let notifiedStatus: string | undefined;
+    if (record) {
+      const direction = webhook.eventType.startsWith('onramp.') ? 'buy' : 'sell';
+      if (
+        record.direction !== direction ||
+        (record.providerId && record.providerId !== webhook.transactionId) ||
+        (webhook.orderId && webhook.partnerUserRef !== guestPartnerRef(record.owner))
+      ) {
+        throw new Error('Coinbase transaction does not match this payment');
+      }
+      const tx = await fetchRampTransaction(cdpRequest, record);
+      if (!tx || (tx.transaction_id ?? tx.id ?? tx.transactionId ?? tx.orderId) !== webhook.transactionId) {
+        throw new Error('Waiting for Coinbase transaction status');
+      }
+      const next = await rampStore.update(record.id, (current) => {
+        if (!current) throw new Error('Missing ramp');
+        return applyTransaction(current, tx);
+      });
+      notifiedStatus = next.status;
+      if (terminal && !['complete', 'failed', 'expired'].includes(next.status))
+        throw new Error('Waiting for Coinbase payout status');
+    }
     const sendUserPush = async (
       partnerUserRef: string,
       notification: { title: string; body: string; type: string },
     ) => {
-      const userTokenData = await readPushTokenForUser(partnerUserRef);
+      const userTokenData = await readPushTokenForUser(record?.owner ?? partnerUserRef);
       if (!userTokenData) {
         return;
       }
 
-      await sendPushNotification(userTokenData, {
-        title: notification.title,
-        body: notification.body,
-        data: {
-          transactionId: webhook.transactionId,
-          type: notification.type,
-          partnerUserRef,
+      await sendPushNotification(
+        userTokenData,
+        {
+          title: notification.title,
+          body: notification.body,
+          ...(record ? { collapseId: record.id } : {}),
+          data: {
+            transactionId: webhook.transactionId,
+            type: notification.type,
+            ...(record ? { rampId: record.id } : {}),
+          },
         },
-      }, { apnProvider });
+        { apnProvider },
+      );
     };
 
-    if (webhook.eventType === 'onramp.transaction.success') {
-      await sendUserPush(webhook.partnerUserRef!, {
-        title: 'Purchase complete',
-        body: `Your ${webhook.purchaseAmount} ${webhook.purchaseCurrency} has been delivered to your ${webhook.destinationNetwork} wallet.`,
-        type: 'onramp_complete',
-      });
-    } else if (webhook.eventType === 'onramp.transaction.failed') {
-      await sendUserPush(webhook.partnerUserRef!, {
-        title: 'Purchase failed',
-        body: `Your purchase failed: ${webhook.failureReason}. Please try again.`,
-        type: 'onramp_failed',
-      });
+    if (terminal && webhook.partnerUserRef && (record || webhook.partnerUserRef.startsWith('did:privy:'))) {
+      const sell = webhook.eventType.startsWith('offramp.');
+      const success = webhook.eventType.endsWith('.success');
+      if (!notifiedStatus || notifiedStatus === (success ? 'complete' : 'failed')) {
+        const title = (sell ? 'Cash out' : 'Purchase') + (success ? ' complete' : ' unsuccessful');
+        await sendUserPush(webhook.partnerUserRef, {
+          title,
+          body: 'Open your wallet to see the details.',
+          type: (sell ? 'offramp_' : 'onramp_') + (success ? 'complete' : 'failed'),
+        });
+      }
     }
 
     await markTransactionWebhookEventProcessed(webhook, useDatabase ? database : null);

@@ -15,6 +15,7 @@ type PushNotificationInput = {
   body: string;
   data: Record<string, string | undefined>;
   category?: string;
+  collapseId?: string;
 };
 
 type PushDeliveryDeps = {
@@ -94,6 +95,7 @@ async function createDefaultApnsNotification(input: PushNotificationInput) {
     sound: 'default',
     payload: { body: input.data },
     category: input.category,
+    ...(input.collapseId ? {collapseId:input.collapseId} : {}),
   });
 }
 

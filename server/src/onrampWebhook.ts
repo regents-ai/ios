@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
 import { createJsonFileStore } from './jsonFileStore.js';
@@ -7,6 +8,10 @@ export const ONRAMP_EVENT_TYPES = [
   'onramp.transaction.updated',
   'onramp.transaction.success',
   'onramp.transaction.failed',
+  'offramp.transaction.created',
+  'offramp.transaction.updated',
+  'offramp.transaction.success',
+  'offramp.transaction.failed',
 ] as const;
 
 export type OnrampEventType = (typeof ONRAMP_EVENT_TYPES)[number];
@@ -15,6 +20,10 @@ export type CanonicalOnrampWebhook = {
   eventType: OnrampEventType;
   transactionId: string;
   partnerUserRef?: string;
+  updateFingerprint?: string;
+  orderId?: string;
+  txHash?: string;
+  walletAddress?: string;
   purchaseAmount?: string;
   purchaseCurrency?: string;
   destinationNetwork?: string;
@@ -25,6 +34,7 @@ type TransactionWebhookEventRecord = {
   eventType: string;
   transactionId: string;
   claimedAt?: string;
+  claimId?: string;
   processedAt?: string;
   status: 'processing' | 'processed';
 };
@@ -43,8 +53,14 @@ const amountObjectSchema = z.object({
 
 const inboundOnrampSchema = z.object({
   eventType: z.enum([...ONRAMP_EVENT_TYPES, 'onramp.transaction.completed']),
-  transactionId: z.string().min(1),
+  transactionId: z.string().min(1).optional(),
+  orderId: z.string().min(1).optional(),
+  txHash: z.string().optional(),
+  walletAddress: z.string().optional(),
+  destinationAddress: z.string().optional(),
   partnerUserRef: z.string().min(1).optional(),
+  failedPartnerUserRef: z.string().min(1).optional(),
+  redirectUrl: z.string().optional(),
   purchaseAmount: z.union([z.string().min(1), amountObjectSchema]).optional(),
   purchaseCurrency: z.string().min(1).optional(),
   destinationNetwork: z.string().min(1).optional(),
@@ -62,10 +78,28 @@ function normalizeOnrampWebhook(inbound: z.infer<typeof inboundOnrampSchema>): C
     (typeof inbound.purchaseAmount === 'object' ? inbound.purchaseAmount.currency : undefined);
   const destinationNetwork = inbound.destinationNetwork ?? inbound.purchaseNetwork;
 
+  const transactionId = inbound.transactionId ?? inbound.orderId;
+  if (!transactionId) return null;
+  let partnerUserRef = inbound.partnerUserRef ?? inbound.failedPartnerUserRef;
+  if (!partnerUserRef && inbound.redirectUrl && eventType.startsWith('offramp.')) {
+    try {
+      const redirect = new URL(inbound.redirectUrl);
+      if (redirect.protocol === 'regentsmobile:' && redirect.hostname === 'offramp-return') {
+        const candidate = redirect.searchParams.get('rampId') ?? redirect.searchParams.get('partnerUserRef');
+        if (candidate && z.uuid().safeParse(candidate).success) partnerUserRef = candidate.toLowerCase();
+      }
+    } catch {
+      /* An incomplete redirect supplies no reference. */
+    }
+  }
+  const walletAddress = inbound.walletAddress ?? inbound.destinationAddress;
   const webhook: CanonicalOnrampWebhook = {
     eventType,
-    transactionId: inbound.transactionId,
-    ...(inbound.partnerUserRef ? { partnerUserRef: inbound.partnerUserRef } : {}),
+    transactionId,
+    ...(inbound.orderId ? { orderId: inbound.orderId } : {}),
+    ...(inbound.txHash ? { txHash: inbound.txHash } : {}),
+    ...(walletAddress ? { walletAddress } : {}),
+    ...(partnerUserRef ? { partnerUserRef } : {}),
     ...(purchaseAmount ? { purchaseAmount } : {}),
     ...(purchaseCurrency ? { purchaseCurrency } : {}),
     ...(destinationNetwork ? { destinationNetwork } : {}),
@@ -73,21 +107,29 @@ function normalizeOnrampWebhook(inbound: z.infer<typeof inboundOnrampSchema>): C
   };
 
   if (eventType === 'onramp.transaction.success') {
-    if (!webhook.partnerUserRef || !webhook.purchaseAmount || !webhook.purchaseCurrency || !webhook.destinationNetwork) {
+    if (
+      !webhook.partnerUserRef ||
+      !webhook.purchaseAmount ||
+      !webhook.purchaseCurrency ||
+      !webhook.destinationNetwork
+    ) {
       return null;
     }
   }
 
-  if (eventType === 'onramp.transaction.failed' && (!webhook.partnerUserRef || !webhook.failureReason)) {
+  if (
+    (eventType.endsWith('.failed') || eventType === 'offramp.transaction.success') &&
+    !webhook.partnerUserRef
+  ) {
     return null;
   }
 
   return webhook;
 }
 
-export function parseCanonicalTransactionWebhook(rawBody: string):
-  | { kind: 'ok'; webhook: CanonicalOnrampWebhook }
-  | { kind: 'invalid' } {
+export function parseCanonicalTransactionWebhook(
+  rawBody: string,
+): { kind: 'ok'; webhook: CanonicalOnrampWebhook } | { kind: 'invalid' } {
   let parsedJson: unknown;
   try {
     parsedJson = JSON.parse(rawBody);
@@ -98,7 +140,10 @@ export function parseCanonicalTransactionWebhook(rawBody: string):
   const onramp = inboundOnrampSchema.safeParse(parsedJson);
   if (onramp.success) {
     const webhook = normalizeOnrampWebhook(onramp.data);
-    return webhook ? { kind: 'ok', webhook } : { kind: 'invalid' };
+    if (!webhook) return { kind: 'invalid' };
+    if (webhook.eventType.endsWith('.updated'))
+      webhook.updateFingerprint = createHash('sha256').update(rawBody).digest('hex');
+    return { kind: 'ok', webhook };
   }
 
   return { kind: 'invalid' };
@@ -107,11 +152,13 @@ export function parseCanonicalTransactionWebhook(rawBody: string):
 type RedisLike = {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, options?: { EX?: number; NX?: boolean }): Promise<string | null>;
-  del?(key: string): Promise<number>;
+  eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 };
 
-export function transactionWebhookDedupeKey(webhook: Pick<CanonicalOnrampWebhook, 'eventType' | 'transactionId'>) {
-  return `${webhook.eventType}:${webhook.transactionId}`;
+export function transactionWebhookDedupeKey(
+  webhook: Pick<CanonicalOnrampWebhook, 'eventType' | 'transactionId' | 'updateFingerprint'>,
+) {
+  return [webhook.eventType, webhook.transactionId, webhook.updateFingerprint].filter(Boolean).join(':');
 }
 
 function parseEventRecord(value: string | null): TransactionWebhookEventRecord | null {
@@ -127,11 +174,14 @@ function parseEventRecord(value: string | null): TransactionWebhookEventRecord |
   }
 }
 
+const claims = new WeakMap<CanonicalOnrampWebhook, string>();
+
 function processingRecord(webhook: CanonicalOnrampWebhook, now = new Date()): TransactionWebhookEventRecord {
   return {
     eventType: webhook.eventType,
     transactionId: webhook.transactionId,
     claimedAt: now.toISOString(),
+    claimId: randomUUID(),
     status: 'processing',
   };
 }
@@ -145,7 +195,10 @@ function processedRecord(webhook: CanonicalOnrampWebhook): TransactionWebhookEve
   };
 }
 
-export async function hasProcessedTransactionWebhookEvent(webhook: CanonicalOnrampWebhook, redis?: RedisLike | null) {
+export async function hasProcessedTransactionWebhookEvent(
+  webhook: CanonicalOnrampWebhook,
+  redis?: RedisLike | null,
+) {
   const key = transactionWebhookDedupeKey(webhook);
 
   if (redis) {
@@ -155,18 +208,29 @@ export async function hasProcessedTransactionWebhookEvent(webhook: CanonicalOnra
   return processedEventStore.read().processedEvents[key]?.status === 'processed';
 }
 
-export async function markTransactionWebhookEventProcessed(webhook: CanonicalOnrampWebhook, redis?: RedisLike | null) {
+export async function markTransactionWebhookEventProcessed(
+  webhook: CanonicalOnrampWebhook,
+  redis?: RedisLike | null,
+) {
   const key = transactionWebhookDedupeKey(webhook);
   const record = processedRecord(webhook);
 
+  const claim = claims.get(webhook);
+  if (!claim) throw new Error('Webhook delivery has no active claim');
   if (redis) {
-    await redis.set(`transaction-webhook:${key}`, JSON.stringify(record), {
-      EX: TRANSACTION_WEBHOOK_PROCESSED_TTL_SECONDS,
-    });
+    const updated = await redis.eval(
+      "if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) return 1",
+      {
+        keys: ['transaction-webhook:' + key],
+        arguments: [claim, JSON.stringify(record), String(TRANSACTION_WEBHOOK_PROCESSED_TTL_SECONDS)],
+      },
+    );
+    if (updated !== 1) throw new Error('Webhook delivery claim expired');
     return;
   }
-
   processedEventStore.update((state) => {
+    if (JSON.stringify(state.processedEvents[key]) !== claim)
+      throw new Error('Webhook delivery claim expired');
     state.processedEvents[key] = record;
   });
 }
@@ -182,12 +246,14 @@ export async function claimTransactionWebhookEvent(
   const record = processingRecord(webhook, now);
 
   if (redis) {
-    const claimed = (await redis.set(`transaction-webhook:${key}`, JSON.stringify(record), {
-      EX: TRANSACTION_WEBHOOK_PROCESSING_LEASE_SECONDS,
-      NX: true,
-    })) !== null;
+    const claimed =
+      (await redis.set(`transaction-webhook:${key}`, JSON.stringify(record), {
+        EX: TRANSACTION_WEBHOOK_PROCESSING_LEASE_SECONDS,
+        NX: true,
+      })) !== null;
 
     if (claimed) {
+      claims.set(webhook, JSON.stringify(record));
       return 'claimed';
     }
 
@@ -201,6 +267,7 @@ export async function claimTransactionWebhookEvent(
 
     if (!existing || processingLeaseExpired(existing, now)) {
       state.processedEvents[key] = record;
+      claims.set(webhook, JSON.stringify(record));
       result = 'claimed';
       return;
     }
@@ -211,21 +278,23 @@ export async function claimTransactionWebhookEvent(
   return result;
 }
 
-export async function releaseTransactionWebhookEventClaim(webhook: CanonicalOnrampWebhook, redis?: RedisLike | null) {
+export async function releaseTransactionWebhookEventClaim(
+  webhook: CanonicalOnrampWebhook,
+  redis?: RedisLike | null,
+) {
   const key = transactionWebhookDedupeKey(webhook);
 
+  const claim = claims.get(webhook);
+  if (!claim) return;
   if (redis) {
-    const existing = parseEventRecord(await redis.get(`transaction-webhook:${key}`));
-    if (existing?.status === 'processing') {
-      await redis.del?.(`transaction-webhook:${key}`);
-    }
+    await redis.eval(
+      "if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",
+      { keys: ['transaction-webhook:' + key], arguments: [claim] },
+    );
     return;
   }
-
   processedEventStore.update((state) => {
-    if (state.processedEvents[key]?.status === 'processing') {
-      delete state.processedEvents[key];
-    }
+    if (JSON.stringify(state.processedEvents[key]) === claim) delete state.processedEvents[key];
   });
 }
 
@@ -243,5 +312,8 @@ function processingLeaseExpired(record: TransactionWebhookEventRecord, now: Date
   }
 
   const claimedAtMs = Date.parse(record.claimedAt);
-  return !Number.isFinite(claimedAtMs) || now.getTime() - claimedAtMs >= TRANSACTION_WEBHOOK_PROCESSING_LEASE_SECONDS * 1000;
+  return (
+    !Number.isFinite(claimedAtMs) ||
+    now.getTime() - claimedAtMs >= TRANSACTION_WEBHOOK_PROCESSING_LEASE_SECONDS * 1000
+  );
 }

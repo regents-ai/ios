@@ -29,6 +29,8 @@
  */
 
 import { Agent, setGlobalDispatcher } from 'undici';
+import { isIP } from 'node:net';
+import { isReleaseRuntime } from './runtime.js';
 setGlobalDispatcher(new Agent({ connect: { family: 0, timeout: 10_000 } })); // allow both IPv4 and IPv6
 
 const isPrivate = (ip?: string) => {
@@ -84,6 +86,13 @@ export function trustedClientIp(req: {
 }
 
 export async function resolveClientIp(req: any): Promise<string> {
+  if (isReleaseRuntime()) {
+    // Production is behind Fly's ingress. Never substitute a public address belonging to this server.
+    const raw = process.env.FLY_APP_NAME ? req.headers?.['fly-client-ip'] : req.socket?.remoteAddress;
+    const ip = typeof raw === 'string' ? raw.trim().replace(/^::ffff:/i, '') : '';
+    if (!isIP(ip) || isPrivate(ip)) throw new Error('Client IP unavailable at ingress.');
+    return ip;
+  }
   const clientIp = trustedClientIp(req);
 
   // For development environments with private IPs, use fallback
