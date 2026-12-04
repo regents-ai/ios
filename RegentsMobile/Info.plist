@@ -52,6 +52,8 @@
 	<string>$(REGENTS_PRIVY_APP_ID)</string>
 	<key>RegentsPrivyClientID</key>
 	<string>$(REGENTS_PRIVY_CLIENT_ID)</string>
+	<key>RegentsWritingOrderHost</key>
+	<string>$(REGENTS_WRITING_ORDER_HOST)</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Geist-Regular.ttf</string>

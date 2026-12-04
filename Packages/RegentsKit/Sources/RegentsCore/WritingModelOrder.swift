@@ -41,11 +41,11 @@ public struct WritingModelOrder: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// The order can open only its own canonical Techtree page.
-    public var verifiedWebsiteURL: URL? {
+    public func verifiedWebsiteURL(on site: WritingModelOrders.Site) -> URL? {
         let prefix = "/techtree/account/orders/"
         if let websiteURL,
            let parts = URLComponents(url: websiteURL, resolvingAgainstBaseURL: false),
-           parts.scheme == "https", parts.host == "regents.sh", parts.port == nil,
+           parts.scheme == "https", parts.host == site.rawValue, parts.port == nil,
            parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
            parts.percentEncodedPath.hasPrefix(prefix),
            parts.percentEncodedPath.dropFirst(prefix.count).lowercased() == id.uuidString.lowercased() {
@@ -68,18 +68,30 @@ public struct WritingModelOrder: Codable, Equatable, Identifiable, Sendable {
 
 /// The view asks one account-scoped service for drafts and current order state.
 public struct WritingModelOrders: Sendable {
+    public enum Site: String, Sendable {
+        case production = "regents.sh"
+        case staging = "regents-staging.fly.dev"
+    }
+
     public let list: @Sendable () async throws -> [WritingModelOrder]
     private let createDraft: @Sendable (String, UUID) async throws -> WritingModelOrder
+    private let site: Site
 
     public init(
+        site: Site = .production,
         list: @escaping @Sendable () async throws -> [WritingModelOrder],
         create: @escaping @Sendable (String, UUID) async throws -> WritingModelOrder
     ) {
+        self.site = site
         self.list = list
         createDraft = create
     }
 
     public func create(handle: String, requestID: UUID) async throws -> WritingModelOrder {
         try await createDraft(handle, requestID)
+    }
+
+    public func verifiedWebsiteURL(for order: WritingModelOrder) -> URL? {
+        order.verifiedWebsiteURL(on: site)
     }
 }

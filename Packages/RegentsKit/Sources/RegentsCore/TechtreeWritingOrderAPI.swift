@@ -4,9 +4,10 @@ extension WritingModelOrders {
     public typealias TokenProvider = @Sendable () async throws -> (access: String, identity: String)
 
     /// The tokens are accepted only by the first-party Techtree orders endpoint.
-    public static func techtree(tokens: @escaping TokenProvider) -> WritingModelOrders {
-        let api = TechtreeWritingOrderAPI(tokens: tokens)
+    public static func techtree(site: Site, tokens: @escaping TokenProvider) -> WritingModelOrders {
+        let api = TechtreeWritingOrderAPI(site: site, tokens: tokens)
         return WritingModelOrders(
+            site: site,
             list: { try await api.list() },
             create: { try await api.create(handle: $0, requestID: $1) }
         )
@@ -23,7 +24,6 @@ private struct TechtreeWritingOrderAPI: Sendable {
         let requestId: UUID
     }
 
-    private static let url = URL(string: "https://regents.sh/api/v1/techtree/writing/orders")!
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -32,6 +32,7 @@ private struct TechtreeWritingOrderAPI: Sendable {
         return URLSession(configuration: configuration, delegate: NoOrderRedirects(), delegateQueue: nil)
     }()
 
+    let site: WritingModelOrders.Site
     let tokens: WritingModelOrders.TokenProvider
 
     func list() async throws -> [WritingModelOrder] {
@@ -48,7 +49,8 @@ private struct TechtreeWritingOrderAPI: Sendable {
         try Task.checkCancellation()
         if pair.access.isEmpty || pair.identity.isEmpty { throw RegentsAPIError.unauthenticated }
 
-        var request = URLRequest(url: Self.url, cachePolicy: .reloadIgnoringLocalCacheData)
+        let url = URL(string: "https://\(site.rawValue)/api/v1/techtree/writing/orders")!
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("Bearer " + pair.access, forHTTPHeaderField: "Authorization")
         request.setValue(pair.identity, forHTTPHeaderField: "Privy-Id-Token")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

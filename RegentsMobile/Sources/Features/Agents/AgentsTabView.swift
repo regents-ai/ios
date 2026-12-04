@@ -197,7 +197,8 @@ private struct LiveWritingModelTrainingView: View {
             }
             if order.stage == .awaitingPayment,
                (order.quote?.expiresAt ?? .distantPast) <= .now { return }
-            if let account, model.session?.privyUserID == account, let url = order.verifiedWebsiteURL {
+            if let account, model.session?.privyUserID == account,
+               let url = model.writingModelOrders.verifiedWebsiteURL(for: order) {
                 openURL(url)
             }
         }

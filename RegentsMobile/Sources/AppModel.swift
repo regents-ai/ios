@@ -108,7 +108,9 @@ final class AppModel {
 
     var writingModelOrders: WritingModelOrders {
         let account = allowsLiveActions ? session?.privyUserID : nil
-        return .techtree { [walletController] in
+        let host = Bundle.main.object(forInfoDictionaryKey: "RegentsWritingOrderHost") as? String
+        let site = host.flatMap(WritingModelOrders.Site.init(rawValue:)) ?? .production
+        return .techtree(site: site) { [walletController] in
             if let walletController, let account {
                 return try await walletController.writingOrderTokens(for: account)
             }

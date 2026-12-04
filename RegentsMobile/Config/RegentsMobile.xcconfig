@@ -4,5 +4,6 @@ REGENTS_API_BASE_URL = https:/$()/regents-mobile-server.fly.dev
 REGENTS_PRIVY_APP_ID =
 REGENTS_PRIVY_CLIENT_ID =
 REGENTS_CDP_PROJECT_ID =
+REGENTS_WRITING_ORDER_HOST = regents.sh
 
 #include? "RegentsMobile.local.xcconfig"

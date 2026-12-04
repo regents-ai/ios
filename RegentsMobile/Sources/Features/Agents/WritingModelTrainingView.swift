@@ -120,7 +120,7 @@ struct WritingModelTrainingView: View {
                                 .foregroundStyle(.secondary)
                         }
                     } else if order.stage == .needsExamples {
-                        if canOpenCheckout, order.verifiedWebsiteURL != nil {
+                        if canOpenCheckout, service.verifiedWebsiteURL(for: order) != nil {
                             Button("Add writing examples") { openOrder(order) }
                                 .accessibilityIdentifier("training-continue")
                         } else if !canOpenCheckout {
@@ -130,7 +130,7 @@ struct WritingModelTrainingView: View {
                             Text("Training setup is unavailable. Pull to refresh.")
                                 .foregroundStyle(.secondary)
                         }
-                    } else if order.stage == .ready, order.verifiedWebsiteURL != nil {
+                    } else if order.stage == .ready, service.verifiedWebsiteURL(for: order) != nil {
                         Button("View results") { openOrder(order) }
                             .accessibilityIdentifier("training-continue")
                     }
@@ -153,7 +153,7 @@ struct WritingModelTrainingView: View {
         } else {
             let amount = (Decimal(quote.totalMinor) / 100).formatted(.currency(code: quote.currency))
             LabeledContent("Total", value: amount)
-            if canOpenCheckout, order.verifiedWebsiteURL != nil {
+            if canOpenCheckout, service.verifiedWebsiteURL(for: order) != nil {
                 Button("Continue to checkout") {
                     if Date.now < quote.expiresAt { openOrder(order) }
                 }
