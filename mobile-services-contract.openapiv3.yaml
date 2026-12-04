@@ -133,7 +133,41 @@ components:
           type: object
           nullable: true
           required: [downloadURL, sha256, sizeBytes]
-          description: Private package metadata for a delivered order. The browser order page also links to the account download.
+          description: Private package metadata for a delivered historical order. The browser order page also links to the account download.
+          properties:
+            downloadURL:
+              type: string
+              format: uri
+            sha256:
+              type: string
+              pattern: '^[a-f0-9]{64}$'
+            sizeBytes:
+              type: integer
+              minimum: 1
+        desktopDownload:
+          type: object
+          nullable: true
+          required: [downloadURL, format, sha256, sizeBytes]
+          description: Verified model file for a delivered shared order. iPhone opens the private browser order and directs buyers to download on their Mac.
+          properties:
+            downloadURL:
+              type: string
+              format: uri
+            format:
+              type: string
+              enum: [gguf-v3]
+            sha256:
+              type: string
+              pattern: '^[a-f0-9]{64}$'
+            sizeBytes:
+              type: integer
+              format: int64
+              minimum: 1
+        report:
+          type: object
+          nullable: true
+          required: [downloadURL, sha256, sizeBytes]
+          description: Private evaluation report for a delivered shared order.
           properties:
             downloadURL:
               type: string
