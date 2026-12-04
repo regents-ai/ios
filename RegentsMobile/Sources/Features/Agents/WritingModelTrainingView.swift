@@ -10,20 +10,13 @@ struct WritingModelTrainingView: View {
     let openOrder: (WritingModelOrder) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
-    @FocusState private var editingHandle: Bool
-    @State private var handle = ""
-    @State private var requestIDs: [String: UUID] = [:]
-    @State private var review: Review?
+    @State private var requestID: UUID?
+    @State private var review: UUID?
     @State private var orders: [WritingModelOrder] = []
     @State private var isRefreshing = false
     @State private var hasLoadedOrders = false
     @State private var reviewError: String?
-    @State private var loadError: String?
-
-    private struct Review: Equatable {
-        let handle: String
-        let requestID: UUID
-    }
+    @State private var loadError: (any Error)?
 
     var body: some View {
         Form {
@@ -34,20 +27,19 @@ struct WritingModelTrainingView: View {
                 RegentSection {
                     Button("Sign in", action: showSignIn)
                 } footer: {
-                    Text("Sign in to request training and track your orders.")
+                    Text("Sign in to get Tweet Writer and track your orders.")
                 }
             }
         }
         .regentGroupedList(.glows)
-        .navigationTitle("Train a writing model")
+        .navigationTitle("Tweet Writer")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: isSignedIn) {
             if isSignedIn {
                 await refresh()
             } else {
                 orders = []
-                requestIDs = [:]
-                handle = ""
+                requestID = nil
                 review = nil
                 reviewError = nil
                 loadError = nil
@@ -69,49 +61,55 @@ struct WritingModelTrainingView: View {
 
     private var newOrder: some View {
         RegentSection {
-            TextField("X username", text: $handle, prompt: Text("@username"))
-                .keyboardType(.asciiCapable)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($editingHandle)
-                .submitLabel(.go)
-                .onSubmit(beginReview)
-                .onChange(of: handle) { _, _ in reviewError = nil }
-                .disabled(review != nil)
-                .accessibilityIdentifier("training-handle")
-            Button(review == nil ? "Review account" : "Reviewing…", action: beginReview)
-                .disabled(handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || review != nil || isRefreshing)
-                .accessibilityIdentifier("training-review")
+            if canOpenCheckout {
+                TimelineView(.explicit([.distantPast] + orders.compactMap { $0.quote?.expiresAt })) { _ in
+                    if !hasCurrentOrder(at: .now) {
+                        Button(review == nil ? "Review price" : "Reviewing…", action: beginReview)
+                            .disabled(review != nil || isRefreshing || loadError != nil)
+                            .accessibilityIdentifier("training-review")
+                    }
+                }
+            }
             if let reviewError {
                 Text(reviewError).foregroundStyle(Color.regentError)
             }
-        } header: {
-            Text("X account")
         } footer: {
-            Text("Use your own writing or examples you have permission to use. You’ll review the examples in Techtree before paying.")
+            Text("Draft X posts with a model you can download from your Regents account.")
         }
     }
 
     private var orderHistory: some View {
-        RegentSection("Your training orders") {
+        RegentSection("Your orders") {
             if let loadError {
-                Text(loadError).foregroundStyle(Color.regentTextMuted)
+                Text(orderError(loadError, fallback: "Couldn’t load writing orders."))
+                    .foregroundStyle(Color.regentTextMuted)
+                if case .http(status: 403, code: _, message: _) = loadError as? RegentsAPIError {
+                    Link("Set up your account", destination: service.accountOrdersURL)
+                }
                 Button("Try again") { Task { await refresh() } }
                     .disabled(isRefreshing || review != nil)
             } else if orders.isEmpty {
                 if hasLoadedOrders {
-                    Text("No training orders yet.").foregroundStyle(Color.regentTextMuted)
+                    Text("No writing orders yet.").foregroundStyle(Color.regentTextMuted)
                 } else {
                     ProgressView("Loading orders…")
                 }
             }
             ForEach(orders) { order in
                 VStack(alignment: .leading, spacing: RegentSpacing.compact) {
-                    Text(verbatim: "@\(order.handle)").font(.regentDisplay(17, relativeTo: .headline)).lineLimit(1)
+                    if order.product == WritingModelOrder.tweetWriterProduct {
+                        Text("Tweet Writer").font(.regentDisplay(17, relativeTo: .headline)).lineLimit(1)
+                    } else if let handle = order.handle {
+                        Text(verbatim: "@\(handle)").font(.regentDisplay(17, relativeTo: .headline)).lineLimit(1)
+                    } else {
+                        Text("Writing model").font(.regentDisplay(17, relativeTo: .headline)).lineLimit(1)
+                    }
                     Text(status(for: order.stage))
                         .foregroundStyle(Color.regentTextMuted)
                         .accessibilityIdentifier("training-status")
-                    if order.stage == .awaitingPayment {
+                    if order.stage == .choosePayment {
+                        checkoutLink(for: order)
+                    } else if order.stage == .awaitingPayment {
                         if let quote = order.quote, quote.currency == "USD", quote.totalMinor > 0 {
                             TimelineView(.explicit([.distantPast, quote.expiresAt])) { _ in
                                 checkout(for: order, quote: quote, now: .now)
@@ -120,19 +118,13 @@ struct WritingModelTrainingView: View {
                             Text("Pricing is unavailable. Pull to refresh.")
                                 .foregroundStyle(Color.regentTextMuted)
                         }
-                    } else if order.stage == .needsExamples {
-                        if canOpenCheckout, service.verifiedWebsiteURL(for: order) != nil {
-                            Button("Add writing examples") { openOrder(order) }
-                                .accessibilityIdentifier("training-continue")
-                        } else if !canOpenCheckout {
-                            Text("Training setup is unavailable in your App Store region.")
-                                .foregroundStyle(Color.regentTextMuted)
-                        } else {
-                            Text("Training setup is unavailable. Pull to refresh.")
-                                .foregroundStyle(Color.regentTextMuted)
-                        }
+                    } else if order.stage == .needsExamples, canOpenCheckout,
+                              service.verifiedWebsiteURL(for: order) != nil {
+                        Button("Add writing examples") { openOrder(order) }
+                            .accessibilityIdentifier("training-continue")
                     } else if order.stage == .ready, service.verifiedWebsiteURL(for: order) != nil {
                         Button("View results") { openOrder(order) }
+                            .accessibilityHint("Opens the private Techtree download in your browser.")
                             .accessibilityIdentifier("training-continue")
                     }
                 }
@@ -149,23 +141,40 @@ struct WritingModelTrainingView: View {
     @ViewBuilder
     private func checkout(for order: WritingModelOrder, quote: WritingModelOrder.Quote, now: Date) -> some View {
         if now >= quote.expiresAt {
-            Text("This price expired. Review the account again for a new price.")
+            Text("This price expired. Review the price again.")
                 .foregroundStyle(Color.regentTextMuted)
         } else {
             let amount = (Decimal(quote.totalMinor) / 100).formatted(.currency(code: quote.currency))
             LabeledContent("Total", value: amount)
-            if canOpenCheckout, service.verifiedWebsiteURL(for: order) != nil {
-                Button("Continue to checkout") {
-                    if Date.now < quote.expiresAt { openOrder(order) }
-                }
+            checkoutLink(for: order)
+        }
+    }
+
+    @ViewBuilder
+    private func checkoutLink(for order: WritingModelOrder) -> some View {
+        if canOpenCheckout, service.verifiedWebsiteURL(for: order) != nil {
+            Button("Continue to checkout") { openOrder(order) }
                 .accessibilityHint("Opens Techtree checkout in your browser.")
                 .accessibilityIdentifier("training-continue")
-            } else if !canOpenCheckout {
-                Text("Checkout is unavailable in your App Store region.")
-                    .foregroundStyle(Color.regentTextMuted)
-            } else {
-                Text("Checkout is unavailable. Pull to refresh.")
-                    .foregroundStyle(Color.regentTextMuted)
+        } else if !canOpenCheckout {
+            Text("Checkout is unavailable in your App Store region.")
+                .foregroundStyle(Color.regentTextMuted)
+        } else {
+            Text("Checkout is unavailable. Pull to refresh.")
+                .foregroundStyle(Color.regentTextMuted)
+        }
+    }
+
+    private func hasCurrentOrder(at time: Date) -> Bool {
+        orders.contains { order in
+            guard order.product == WritingModelOrder.tweetWriterProduct else { return false }
+            switch order.stage {
+            case .awaitingPayment:
+                return (order.quote?.expiresAt ?? .distantFuture) > time
+            case .expired, .failed, .refunded:
+                return false
+            default:
+                return true
             }
         }
     }
@@ -173,6 +182,8 @@ struct WritingModelTrainingView: View {
     private func status(for stage: WritingModelOrder.Stage) -> String {
         switch stage {
         case .needsExamples: "Writing examples needed"
+        case .preparingRelease: "Preparing the model"
+        case .choosePayment: "Choose a payment method"
         case .awaitingPayment: "Ready for checkout"
         case .paymentPending: "Waiting for payment confirmation"
         case .queued: "Paid · Waiting to start"
@@ -188,31 +199,25 @@ struct WritingModelTrainingView: View {
 
     private func beginReview() {
         if review != nil || isRefreshing { return }
-        if let normalized = WritingModelOrder.normalizedHandle(handle) {
-            let id = requestIDs[normalized] ?? UUID()
-            requestIDs[normalized] = id
-            reviewError = nil
-            review = Review(handle: normalized, requestID: id)
-            editingHandle = false
-        } else {
-            reviewError = "Enter an X username, such as @username."
-        }
+        let id = requestID ?? UUID()
+        requestID = id
+        reviewError = nil
+        review = id
     }
 
-    private func create(_ submitted: Review) async {
+    private func create(_ submitted: UUID) async {
         defer { if review == submitted { review = nil } }
         do {
-            let order = try await service.create(handle: submitted.handle, requestID: submitted.requestID)
+            let order = try await service.create(requestID: submitted)
             try Task.checkCancellation()
             if review == submitted {
-                requestIDs[submitted.handle] = nil
+                requestID = nil
                 orders.removeAll { $0.id == order.id }
                 orders.insert(order, at: 0)
-                handle = ""
             }
         } catch {
             if !Task.isCancelled, review == submitted {
-                reviewError = orderError(error, fallback: "Couldn’t review this account. Try again.")
+                reviewError = orderError(error, fallback: "Couldn’t load the price. Try again.")
             }
         }
     }
@@ -229,7 +234,7 @@ struct WritingModelTrainingView: View {
             hasLoadedOrders = true
         } catch {
             if !Task.isCancelled {
-                loadError = orderError(error, fallback: "Couldn’t load training orders.")
+                loadError = error
             }
         }
     }
@@ -239,7 +244,7 @@ struct WritingModelTrainingView: View {
         case .unauthenticated:
             "Sign in again to view your training orders."
         case .http(status: 403, code: _, message: _):
-            "Set up your Regents account on regents.sh, then try again."
+            "Set up your Regents account, then try again."
         case .http(status: 429, code: _, message: _):
             "Too many requests. Try again in a moment."
         default:

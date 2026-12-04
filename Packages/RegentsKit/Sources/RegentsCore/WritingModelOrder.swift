@@ -2,8 +2,10 @@ import Foundation
 
 /// A Techtree order. Payment and training state are supplied by the service.
 public struct WritingModelOrder: Codable, Equatable, Identifiable, Sendable {
+    public static let tweetWriterProduct = "tweet-writer-v5"
+
     public enum Stage: String, Codable, Sendable {
-        case needsExamples, awaitingPayment, paymentPending
+        case needsExamples, preparingRelease, choosePayment, awaitingPayment, paymentPending
         case queued, training, evaluating, ready, failed, refunded, expired
         case unavailable
 
@@ -27,14 +29,19 @@ public struct WritingModelOrder: Codable, Equatable, Identifiable, Sendable {
     }
 
     public let id: UUID
-    public let handle: String
+    public let handle: String?
+    public let product: String?
     public let stage: Stage
     public let quote: Quote?
     private let websiteURL: URL?
 
-    public init(id: UUID, handle: String, stage: Stage, quote: Quote? = nil, websiteURL: URL? = nil) {
+    public init(
+        id: UUID, handle: String? = nil, product: String? = nil,
+        stage: Stage, quote: Quote? = nil, websiteURL: URL? = nil
+    ) {
         self.id = id
         self.handle = handle
+        self.product = product
         self.stage = stage
         self.quote = quote
         self.websiteURL = websiteURL
@@ -53,17 +60,6 @@ public struct WritingModelOrder: Codable, Equatable, Identifiable, Sendable {
         }
         return nil
     }
-
-    public static func normalizedHandle(_ text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let handle = trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
-        let bytes = handle.utf8
-        guard (1...15).contains(bytes.count),
-              bytes.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
-                                (97...122).contains($0) || $0 == 95 })
-        else { return nil }
-        return handle.lowercased()
-    }
 }
 
 /// The view asks one account-scoped service for drafts and current order state.
@@ -74,21 +70,25 @@ public struct WritingModelOrders: Sendable {
     }
 
     public let list: @Sendable () async throws -> [WritingModelOrder]
-    private let createDraft: @Sendable (String, UUID) async throws -> WritingModelOrder
+    private let createDraft: @Sendable (UUID) async throws -> WritingModelOrder
     private let site: Site
 
     public init(
         site: Site = .production,
         list: @escaping @Sendable () async throws -> [WritingModelOrder],
-        create: @escaping @Sendable (String, UUID) async throws -> WritingModelOrder
+        create: @escaping @Sendable (UUID) async throws -> WritingModelOrder
     ) {
         self.site = site
         self.list = list
         createDraft = create
     }
 
-    public func create(handle: String, requestID: UUID) async throws -> WritingModelOrder {
-        try await createDraft(handle, requestID)
+    public func create(requestID: UUID) async throws -> WritingModelOrder {
+        try await createDraft(requestID)
+    }
+
+    public var accountOrdersURL: URL {
+        URL(string: "https://\(site.rawValue)/techtree/account/orders")!
     }
 
     public func verifiedWebsiteURL(for order: WritingModelOrder) -> URL? {

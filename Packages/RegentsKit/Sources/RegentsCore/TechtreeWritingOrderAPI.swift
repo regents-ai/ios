@@ -9,7 +9,7 @@ extension WritingModelOrders {
         return WritingModelOrders(
             site: site,
             list: { try await api.list() },
-            create: { try await api.create(handle: $0, requestID: $1) }
+            create: { try await api.create(requestID: $0) }
         )
     }
 }
@@ -20,7 +20,7 @@ private struct TechtreeWritingOrderAPI: Sendable {
     }
 
     private struct Draft: Encodable {
-        let handle: String
+        let product = WritingModelOrder.tweetWriterProduct
         let requestId: UUID
     }
 
@@ -40,8 +40,8 @@ private struct TechtreeWritingOrderAPI: Sendable {
         return response.orders
     }
 
-    func create(handle: String, requestID: UUID) async throws -> WritingModelOrder {
-        try await request(body: JSONEncoder().encode(Draft(handle: handle, requestId: requestID)))
+    func create(requestID: UUID) async throws -> WritingModelOrder {
+        try await request(body: JSONEncoder().encode(Draft(requestId: requestID)))
     }
 
     private func request<Response: Decodable>(body: Data? = nil) async throws -> Response {
@@ -49,7 +49,10 @@ private struct TechtreeWritingOrderAPI: Sendable {
         try Task.checkCancellation()
         if pair.access.isEmpty || pair.identity.isEmpty { throw RegentsAPIError.unauthenticated }
 
-        let url = URL(string: "https://\(site.rawValue)/api/v1/techtree/writing/orders")!
+        var url = URL(string: "https://\(site.rawValue)/api/v1/techtree/writing/orders")!
+        if body == nil {
+            url.append(queryItems: [.init(name: "includeShared", value: "true")])
+        }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("Bearer " + pair.access, forHTTPHeaderField: "Authorization")
         request.setValue(pair.identity, forHTTPHeaderField: "Privy-Id-Token")

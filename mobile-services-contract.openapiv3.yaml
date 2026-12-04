@@ -3,7 +3,7 @@ info:
   title: Regents Shared Services Contract
   version: 0.1.0
   description: |
-    The writing model order route is a candidate first-party Techtree service
+    The Tweet Writer order route is a first-party Techtree service
     for Regents Mobile. Techtree owns checkout and confirms payment and training
     status. The mobile app only requests drafts, reads orders, and opens the
     Techtree order page.
@@ -24,6 +24,13 @@ paths:
     get:
       operationId: listWritingModelOrders
       summary: List writing model orders owned by the signed-in person.
+      parameters:
+        - name: includeShared
+          in: query
+          description: Include shared Tweet Writer purchases alongside historical orders.
+          schema:
+            type: boolean
+            default: false
       security:
         - PrivyAccess: []
           PrivyIdentity: []
@@ -51,7 +58,7 @@ paths:
     post:
       operationId: createWritingModelOrderDraft
       summary: Create or recover a writing model order draft.
-      description: Reusing the same request ID for the same account and handle returns the same draft.
+      description: Reusing the same request ID for the same account and product returns the same draft.
       security:
         - PrivyAccess: []
           PrivyIdentity: []
@@ -62,11 +69,11 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [handle, requestId]
+              required: [product, requestId]
               properties:
-                handle:
+                product:
                   type: string
-                  pattern: '^[a-z0-9_]{1,15}$'
+                  enum: [tweet-writer-v5]
                 requestId:
                   type: string
                   format: uuid
@@ -82,9 +89,9 @@ paths:
         '403':
           description: A Regents account is required.
         '409':
-          description: The request ID was already used with a different handle.
+          description: The request ID was already used with a different product.
         '422':
-          description: A valid handle and request ID are required.
+          description: A valid product and request ID are required.
         '429':
           description: Order request allowance exceeded.
         '503':
@@ -101,21 +108,42 @@ components:
   schemas:
     WritingModelOrder:
       type: object
-      required: [id, handle, stage]
+      required: [id, stage]
       properties:
         id:
           type: string
           format: uuid
+        product:
+          type: string
+          nullable: true
+          description: Product identifier. Historical personalized orders may omit this field.
         handle:
           type: string
+          nullable: true
+          description: X handle on historical personalized orders.
         stage:
           type: string
-          enum: [needsExamples, awaitingPayment, paymentPending, queued, training, evaluating, ready, failed, refunded, expired, unavailable]
+          enum: [needsExamples, preparingRelease, choosePayment, awaitingPayment, paymentPending, queued, training, evaluating, ready, failed, refunded, expired, unavailable]
         websiteURL:
           type: string
           format: uri
           nullable: true
           description: Optional canonical Techtree order page for this order ID, with no query or fragment.
+        package:
+          type: object
+          nullable: true
+          required: [downloadURL, sha256, sizeBytes]
+          description: Private package metadata for a delivered order. The browser order page also links to the account download.
+          properties:
+            downloadURL:
+              type: string
+              format: uri
+            sha256:
+              type: string
+              pattern: '^[a-f0-9]{64}$'
+            sizeBytes:
+              type: integer
+              minimum: 1
         quote:
           type: object
           nullable: true

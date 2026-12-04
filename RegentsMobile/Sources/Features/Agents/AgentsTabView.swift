@@ -19,7 +19,7 @@ struct AgentsTabView: View {
                         NavigationLink {
                             writingTrainingDestination
                         } label: {
-                            Label("Train a writing model", systemImage: "pencil.and.list.clipboard")
+                            Label("Tweet Writer", systemImage: "pencil.and.list.clipboard")
                         }
                         .accessibilityIdentifier("writing-training-open")
                     }
@@ -194,7 +194,7 @@ private struct LiveWritingModelTrainingView: View {
     private func open(_ order: WritingModelOrder) {
         let account = model.session?.privyUserID
         Task {
-            if order.stage == .needsExamples || order.stage == .awaitingPayment {
+            if [.needsExamples, .choosePayment, .awaitingPayment].contains(order.stage) {
                 canOpenCheckout = await Storefront.current?.countryCode == "USA"
                 if !canOpenCheckout { return }
             }
