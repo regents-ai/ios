@@ -119,8 +119,13 @@ struct WritingModelTrainingView: View {
                         Button("Add writing examples") { openOrder(order) }
                             .accessibilityIdentifier("training-continue")
                     } else if order.stage == .ready, service.verifiedWebsiteURL(for: order) != nil {
-                        Button("View results") { openOrder(order) }
-                            .accessibilityHint("Opens the private Techtree download in your browser.")
+                        let sharedProduct = order.product == WritingModelOrder.tweetWriterProduct
+                        if sharedProduct {
+                            Text("Open this order on your Mac to download the model for Cloak.")
+                                .foregroundStyle(.secondary)
+                        }
+                        Button(sharedProduct ? "View order" : "View results") { openOrder(order) }
+                            .accessibilityHint("Opens your private Techtree order in your browser.")
                             .accessibilityIdentifier("training-continue")
                     }
                 }
