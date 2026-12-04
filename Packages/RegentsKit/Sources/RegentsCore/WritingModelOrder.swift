@@ -70,7 +70,7 @@ public struct WritingModelOrder: Codable, Equatable, Identifiable, Sendable {
 public struct WritingModelOrders: Sendable {
     public enum Site: String, Sendable {
         case production = "regents.sh"
-        case staging = "regents-staging.fly.dev"
+        case staging = "staging.regents.sh"
     }
 
     public let list: @Sendable () async throws -> [WritingModelOrder]
