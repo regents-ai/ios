@@ -35,6 +35,8 @@ struct WritingModelTrainingPreview: View {
                                 .accessibilityIdentifier("training-preview-card")
                             Button("USDC on Base") { advance(order, to: .paymentPending) }
                                 .accessibilityIdentifier("training-preview-usdc")
+                            Button("Cancel sample order", role: .destructive) { advance(order, to: .unavailable) }
+                                .accessibilityIdentifier("training-preview-cancel")
                         }
                     } else if order.stage == .ready {
                         RegentSection("Result") {
@@ -111,7 +113,7 @@ private actor PreviewWritingOrders {
     }
 
     private func create(id: UUID) -> WritingModelOrder {
-        if let order = orders.first { return order }
+        if let order = orders.first(where: { $0.stage != .unavailable }) { return order }
         let order = Self.makeOrder(id: id, stage: .choosePayment)
         orders.insert(order, at: 0)
         return order

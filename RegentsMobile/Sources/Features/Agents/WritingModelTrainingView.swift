@@ -21,7 +21,9 @@ struct WritingModelTrainingView: View {
     var body: some View {
         Form {
             if isSignedIn {
-                newOrder
+                if canOpenCheckout, !hasCurrentOrder(at: .now) {
+                    newOrder
+                }
                 orderHistory
             } else {
                 RegentSection {
@@ -61,15 +63,9 @@ struct WritingModelTrainingView: View {
 
     private var newOrder: some View {
         RegentSection {
-            if canOpenCheckout {
-                TimelineView(.explicit([.distantPast] + orders.compactMap { $0.quote?.expiresAt })) { _ in
-                    if !hasCurrentOrder(at: .now) {
-                        Button(review == nil ? "Review price" : "Reviewing…", action: beginReview)
-                            .disabled(review != nil || isRefreshing || loadError != nil)
-                            .accessibilityIdentifier("training-review")
-                    }
-                }
-            }
+            Button(review == nil ? "Review price" : "Reviewing…", action: beginReview)
+                .disabled(review != nil || isRefreshing || loadError != nil)
+                .accessibilityIdentifier("training-review")
             if let reviewError {
                 Text(reviewError).foregroundStyle(Color.regentError)
             }
@@ -141,8 +137,13 @@ struct WritingModelTrainingView: View {
     @ViewBuilder
     private func checkout(for order: WritingModelOrder, quote: WritingModelOrder.Quote, now: Date) -> some View {
         if now >= quote.expiresAt {
+<<<<<<< HEAD
             Text("This price expired. Review the price again.")
                 .foregroundStyle(Color.regentTextMuted)
+=======
+            Text("This price expired. Refresh to review a new price.")
+                .foregroundStyle(.secondary)
+>>>>>>> 2da2a50 (Allow a new quote after checkout cancellation)
         } else {
             let amount = (Decimal(quote.totalMinor) / 100).formatted(.currency(code: quote.currency))
             LabeledContent("Total", value: amount)
@@ -171,7 +172,7 @@ struct WritingModelTrainingView: View {
             switch order.stage {
             case .awaitingPayment:
                 return (order.quote?.expiresAt ?? .distantFuture) > time
-            case .expired, .failed, .refunded:
+            case .expired, .failed, .refunded, .unavailable:
                 return false
             default:
                 return true
