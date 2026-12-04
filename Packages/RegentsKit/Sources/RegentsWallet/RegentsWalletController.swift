@@ -167,6 +167,16 @@ public actor RegentsWalletController {
         return try await user.getAccessToken()
     }
 
+    public func writingOrderTokens(for userID: String) async throws -> (access: String, identity: String) {
+        if let user = activeUser, user.id == userID {
+            let access = try await user.getAccessToken()
+            if activeUser?.id == userID, let identity = user.identityToken {
+                return (access, identity)
+            }
+        }
+        throw RegentsAPIError.unauthenticated
+    }
+
     public func cdpAccessToken() async throws -> String {
         let client = try await ensureCDPClient()
         guard let token = try await client.getAccessToken(), !token.isEmpty else {

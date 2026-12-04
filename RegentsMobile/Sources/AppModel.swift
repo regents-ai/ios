@@ -106,6 +106,16 @@ final class AppModel {
 
     var isSignedIn: Bool { session != nil }
 
+    var writingModelOrders: WritingModelOrders {
+        let account = allowsLiveActions ? session?.privyUserID : nil
+        return .techtree { [walletController] in
+            if let walletController, let account {
+                return try await walletController.writingOrderTokens(for: account)
+            }
+            throw RegentsAPIError.unauthenticated
+        }
+    }
+
     // MARK: - On-Device Inkling-2-Mini & Live Telemetry
 
     let hardwareStatus: InklingHardwareStatus

@@ -3,7 +3,10 @@ info:
   title: Regents Shared Services Contract
   version: 0.1.0
   description: |
-    There are no shipped shared mobile service routes in Regents Mobile.
+    The writing model order route is a candidate first-party Techtree service
+    for Regents Mobile. Techtree owns checkout and confirms payment and training
+    status. The mobile app only requests drafts, reads orders, and opens the
+    Techtree order page.
 
     The mobile agent list, pairing, staking, and Nous Portal routes are product-local
     routes documented in `api-contract.openapiv3.yaml`, not shared Regent services.
@@ -13,4 +16,118 @@ x-regent-capability:
   money_path: false
   cli_surface: false
   mobile_surface: true
-paths: {}
+servers:
+  - url: https://regents.sh
+paths:
+  /api/v1/techtree/writing/orders:
+    x-regent-status: candidate
+    get:
+      operationId: listWritingModelOrders
+      summary: List writing model orders owned by the signed-in person.
+      security:
+        - PrivyAccess: []
+          PrivyIdentity: []
+      responses:
+        '200':
+          description: The person's writing model orders.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [orders]
+                properties:
+                  orders:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WritingModelOrder'
+        '401':
+          description: The two tokens must belong to the same verified Privy sign-in.
+        '403':
+          description: A Regents account is required.
+        '429':
+          description: Order request allowance exceeded.
+        '503':
+          description: The service is unavailable.
+    post:
+      operationId: createWritingModelOrderDraft
+      summary: Create or recover a writing model order draft.
+      description: Reusing the same request ID for the same account and handle returns the same draft.
+      security:
+        - PrivyAccess: []
+          PrivyIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [handle, requestId]
+              properties:
+                handle:
+                  type: string
+                  pattern: '^[a-z0-9_]{1,15}$'
+                requestId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: The new or existing draft.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WritingModelOrder'
+        '401':
+          description: The two tokens must belong to the same verified Privy sign-in.
+        '403':
+          description: A Regents account is required.
+        '409':
+          description: The request ID was already used with a different handle.
+        '422':
+          description: A valid handle and request ID are required.
+        '429':
+          description: Order request allowance exceeded.
+        '503':
+          description: The service is unavailable.
+components:
+  securitySchemes:
+    PrivyAccess:
+      type: http
+      scheme: bearer
+    PrivyIdentity:
+      type: apiKey
+      in: header
+      name: Privy-Id-Token
+  schemas:
+    WritingModelOrder:
+      type: object
+      required: [id, handle, stage]
+      properties:
+        id:
+          type: string
+          format: uuid
+        handle:
+          type: string
+        stage:
+          type: string
+          enum: [needsExamples, awaitingPayment, paymentPending, queued, training, evaluating, ready, failed, refunded, expired, unavailable]
+        websiteURL:
+          type: string
+          format: uri
+          nullable: true
+          description: Optional canonical Techtree order page for this order ID, with no query or fragment.
+        quote:
+          type: object
+          nullable: true
+          required: [totalMinor, currency, expiresAt]
+          properties:
+            totalMinor:
+              type: integer
+              minimum: 1
+              description: Total in cents.
+            currency:
+              type: string
+              enum: [USD]
+            expiresAt:
+              type: string
+              format: date-time

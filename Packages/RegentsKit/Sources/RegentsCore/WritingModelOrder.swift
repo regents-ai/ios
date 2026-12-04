@@ -40,16 +40,18 @@ public struct WritingModelOrder: Codable, Equatable, Identifiable, Sendable {
         self.websiteURL = websiteURL
     }
 
-    /// Checkout and private results open only on Techtree's website.
+    /// The order can open only its own canonical Techtree page.
     public var verifiedWebsiteURL: URL? {
-        guard let websiteURL,
-              let parts = URLComponents(url: websiteURL, resolvingAgainstBaseURL: false),
-              parts.scheme == "https", parts.host == "regents.sh",
-              parts.port == nil || parts.port == 443,
-              parts.user == nil, parts.password == nil,
-              parts.path.hasPrefix("/techtree/")
-        else { return nil }
-        return websiteURL
+        let prefix = "/techtree/account/orders/"
+        if let websiteURL,
+           let parts = URLComponents(url: websiteURL, resolvingAgainstBaseURL: false),
+           parts.scheme == "https", parts.host == "regents.sh", parts.port == nil,
+           parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+           parts.percentEncodedPath.hasPrefix(prefix),
+           parts.percentEncodedPath.dropFirst(prefix.count).lowercased() == id.uuidString.lowercased() {
+            return websiteURL
+        }
+        return nil
     }
 
     public static func normalizedHandle(_ text: String) -> String? {

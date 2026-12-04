@@ -1,4 +1,5 @@
 import RegentsCore
+import StoreKit
 import SwiftUI
 import UIKit
 
@@ -13,18 +14,16 @@ struct AgentsTabView: View {
     var body: some View {
         NavigationStack {
             List {
-                #if DEBUG
-                if model.previewMode == .writingTraining || model.previewMode == .writingTrainingOutsideUS {
+                if model.allowsLiveActions || writingPreviewCheckout != nil {
                     Section("Techtree") {
                         NavigationLink {
-                            WritingModelTrainingPreview(canOpenCheckout: model.previewMode == .writingTraining)
+                            writingTrainingDestination
                         } label: {
                             Label("Train a writing model", systemImage: "pencil.and.list.clipboard")
                         }
                         .accessibilityIdentifier("writing-training-open")
                     }
                 }
-                #endif
 
                 Section("On your Mac") {
                     NavigationLink {
@@ -129,6 +128,27 @@ struct AgentsTabView: View {
         }
     }
 
+    private var writingPreviewCheckout: Bool? {
+        #if DEBUG
+        if model.previewMode == .writingTraining { return true }
+        if model.previewMode == .writingTrainingOutsideUS { return false }
+        #endif
+        return nil
+    }
+
+    @ViewBuilder
+    private var writingTrainingDestination: some View {
+        #if DEBUG
+        if let writingPreviewCheckout {
+            WritingModelTrainingPreview(canOpenCheckout: writingPreviewCheckout)
+        } else {
+            LiveWritingModelTrainingView(model: model)
+        }
+        #else
+        LiveWritingModelTrainingView(model: model)
+        #endif
+    }
+
     private var signedOutState: some View {
         RegentEmptyState(
             symbol: "cpu", title: "Agent wallets",
@@ -143,6 +163,44 @@ struct AgentsTabView: View {
             detail: "Connect an agent with a one-time SIWA code. You can also watch a Base address from the Add menu.",
             actionTitle: "Pair an Agent"
         ) { showingPairSheet = true }
+    }
+}
+
+private struct LiveWritingModelTrainingView: View {
+    let model: AppModel
+    @Environment(\.openURL) private var openURL
+    @State private var canOpenCheckout = false
+
+    var body: some View {
+        WritingModelTrainingView(
+            service: model.writingModelOrders,
+            showSignIn: { model.showingSignInSheet = true },
+            isSignedIn: model.isSignedIn,
+            canOpenCheckout: canOpenCheckout,
+            openOrder: open
+        )
+        .id(model.session?.privyUserID)
+        .task {
+            canOpenCheckout = await Storefront.current?.countryCode == "USA"
+            for await storefront in Storefront.updates {
+                canOpenCheckout = storefront.countryCode == "USA"
+            }
+        }
+    }
+
+    private func open(_ order: WritingModelOrder) {
+        let account = model.session?.privyUserID
+        Task {
+            if order.stage == .needsExamples || order.stage == .awaitingPayment {
+                canOpenCheckout = await Storefront.current?.countryCode == "USA"
+                if !canOpenCheckout { return }
+            }
+            if order.stage == .awaitingPayment,
+               (order.quote?.expiresAt ?? .distantPast) <= .now { return }
+            if let account, model.session?.privyUserID == account, let url = order.verifiedWebsiteURL {
+                openURL(url)
+            }
+        }
     }
 }
 

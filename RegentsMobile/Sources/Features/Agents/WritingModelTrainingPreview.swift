@@ -19,9 +19,7 @@ struct WritingModelTrainingPreview: View {
             showSignIn: {},
             isSignedIn: true,
             canOpenCheckout: canOpenCheckout,
-            openWebsite: { url in
-                Task { page = await store.order(at: url) }
-            }
+            openOrder: { order in page = order }
         )
         .id(revision)
         .sheet(item: $page) { order in
@@ -98,10 +96,6 @@ private actor PreviewWritingOrders {
         )
     }
 
-    func order(at url: URL) -> WritingModelOrder? {
-        orders.first { $0.verifiedWebsiteURL == url }
-    }
-
     func change(_ order: WritingModelOrder, to stage: WritingModelOrder.Stage) {
         if let index = orders.firstIndex(where: { $0.id == order.id }) {
             orders[index] = Self.makeOrder(id: order.id, handle: order.handle, stage: stage)
@@ -129,7 +123,7 @@ private actor PreviewWritingOrders {
             : nil
         return WritingModelOrder(
             id: id, handle: handle, stage: stage, quote: quote,
-            websiteURL: URL(string: "https://regents.sh/techtree/preview/writing/\(id.uuidString)")
+            websiteURL: URL(string: "https://regents.sh/techtree/account/orders/\(id.uuidString.lowercased())")
         )
     }
 }

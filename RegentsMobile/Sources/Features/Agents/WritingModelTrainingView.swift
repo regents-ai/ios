@@ -7,7 +7,7 @@ struct WritingModelTrainingView: View {
     let showSignIn: () -> Void
     let isSignedIn: Bool
     let canOpenCheckout: Bool
-    let openWebsite: (URL) -> Void
+    let openOrder: (WritingModelOrder) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var editingHandle: Bool
@@ -120,8 +120,8 @@ struct WritingModelTrainingView: View {
                                 .foregroundStyle(.secondary)
                         }
                     } else if order.stage == .needsExamples {
-                        if canOpenCheckout, let url = order.verifiedWebsiteURL {
-                            Button("Add writing examples") { openWebsite(url) }
+                        if canOpenCheckout, order.verifiedWebsiteURL != nil {
+                            Button("Add writing examples") { openOrder(order) }
                                 .accessibilityIdentifier("training-continue")
                         } else if !canOpenCheckout {
                             Text("Training setup is unavailable in your App Store region.")
@@ -130,8 +130,8 @@ struct WritingModelTrainingView: View {
                             Text("Training setup is unavailable. Pull to refresh.")
                                 .foregroundStyle(.secondary)
                         }
-                    } else if order.stage == .ready, let url = order.verifiedWebsiteURL {
-                        Button("View results") { openWebsite(url) }
+                    } else if order.stage == .ready, order.verifiedWebsiteURL != nil {
+                        Button("View results") { openOrder(order) }
                             .accessibilityIdentifier("training-continue")
                     }
                 }
@@ -153,9 +153,9 @@ struct WritingModelTrainingView: View {
         } else {
             let amount = (Decimal(quote.totalMinor) / 100).formatted(.currency(code: quote.currency))
             LabeledContent("Total", value: amount)
-            if canOpenCheckout, let url = order.verifiedWebsiteURL {
+            if canOpenCheckout, order.verifiedWebsiteURL != nil {
                 Button("Continue to checkout") {
-                    if Date.now < quote.expiresAt { openWebsite(url) }
+                    if Date.now < quote.expiresAt { openOrder(order) }
                 }
                 .accessibilityHint("Opens Techtree checkout in your browser.")
                 .accessibilityIdentifier("training-continue")
@@ -211,7 +211,7 @@ struct WritingModelTrainingView: View {
             }
         } catch {
             if !Task.isCancelled, review == submitted {
-                reviewError = "Couldn’t review this account. Try again."
+                reviewError = orderError(error, fallback: "Couldn’t review this account. Try again.")
             }
         }
     }
@@ -228,8 +228,21 @@ struct WritingModelTrainingView: View {
             hasLoadedOrders = true
         } catch {
             if !Task.isCancelled {
-                loadError = "Couldn’t load training orders."
+                loadError = orderError(error, fallback: "Couldn’t load training orders.")
             }
+        }
+    }
+
+    private func orderError(_ error: any Error, fallback: String) -> String {
+        switch error as? RegentsAPIError {
+        case .unauthenticated:
+            "Sign in again to view your training orders."
+        case .http(status: 403, code: _, message: _):
+            "Set up your Regents account on regents.sh, then try again."
+        case .http(status: 429, code: _, message: _):
+            "Too many requests. Try again in a moment."
+        default:
+            fallback
         }
     }
 }
