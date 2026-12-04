@@ -13,6 +13,19 @@ struct AgentsTabView: View {
     var body: some View {
         NavigationStack {
             List {
+                #if DEBUG
+                if model.previewMode == .writingTraining || model.previewMode == .writingTrainingOutsideUS {
+                    Section("Techtree") {
+                        NavigationLink {
+                            WritingModelTrainingPreview(canOpenCheckout: model.previewMode == .writingTraining)
+                        } label: {
+                            Label("Train a writing model", systemImage: "pencil.and.list.clipboard")
+                        }
+                        .accessibilityIdentifier("writing-training-open")
+                    }
+                }
+                #endif
+
                 Section("On your Mac") {
                     NavigationLink {
                         ScreenshotSearchView(model: model)

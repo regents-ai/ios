@@ -78,6 +78,8 @@ Build `RegentsMobile/RegentsMobile.xcodeproj` with Xcode 27 and Swift 6.4 or lat
 
 When you archive for iPhone, Xcode downloads the matching crash symbols from the pinned Coinbase SDK release, verifies their checksum and binary identifier, and includes them in the archive for TestFlight.
 
+To exercise the writing-model order preview, launch a Debug build with `-ui-preview writing-training` and open **Agents → Train a writing model**. Use `writing-training-outside-us` to see the storefront without checkout. Both previews use sample orders and simulated payments.
+
 ## Checks
 
 | Command | What it does |

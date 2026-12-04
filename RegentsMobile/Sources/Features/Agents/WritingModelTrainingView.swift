@@ -1,0 +1,235 @@
+import Foundation
+import RegentsCore
+import SwiftUI
+
+struct WritingModelTrainingView: View {
+    let service: WritingModelOrders
+    let showSignIn: () -> Void
+    let isSignedIn: Bool
+    let canOpenCheckout: Bool
+    let openWebsite: (URL) -> Void
+
+    @Environment(\.scenePhase) private var scenePhase
+    @FocusState private var editingHandle: Bool
+    @State private var handle = ""
+    @State private var requestIDs: [String: UUID] = [:]
+    @State private var review: Review?
+    @State private var orders: [WritingModelOrder] = []
+    @State private var isRefreshing = false
+    @State private var hasLoadedOrders = false
+    @State private var reviewError: String?
+    @State private var loadError: String?
+
+    private struct Review: Equatable {
+        let handle: String
+        let requestID: UUID
+    }
+
+    var body: some View {
+        Form {
+            if isSignedIn {
+                newOrder
+                orderHistory
+            } else {
+                Section {
+                    Button("Sign in", action: showSignIn)
+                } footer: {
+                    Text("Sign in to request training and track your orders.")
+                }
+            }
+        }
+        .navigationTitle("Train a writing model")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: isSignedIn) {
+            if isSignedIn {
+                await refresh()
+            } else {
+                orders = []
+                requestIDs = [:]
+                handle = ""
+                review = nil
+                reviewError = nil
+                loadError = nil
+                hasLoadedOrders = false
+            }
+        }
+        .task(id: review) {
+            if let review, isSignedIn { await create(review) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, isSignedIn {
+                Task { await refresh() }
+            }
+        }
+        .refreshable {
+            if isSignedIn { await refresh() }
+        }
+    }
+
+    private var newOrder: some View {
+        Section {
+            TextField("X username", text: $handle, prompt: Text("@username"))
+                .keyboardType(.asciiCapable)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($editingHandle)
+                .submitLabel(.go)
+                .onSubmit(beginReview)
+                .onChange(of: handle) { _, _ in reviewError = nil }
+                .disabled(review != nil)
+                .accessibilityIdentifier("training-handle")
+            Button(review == nil ? "Review account" : "Reviewing…", action: beginReview)
+                .disabled(handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || review != nil || isRefreshing)
+                .accessibilityIdentifier("training-review")
+            if let reviewError {
+                Text(reviewError).foregroundStyle(Color.regentError)
+            }
+        } header: {
+            Text("X account")
+        } footer: {
+            Text("Use your own writing or examples you have permission to use. You’ll review the examples in Techtree before paying.")
+        }
+    }
+
+    private var orderHistory: some View {
+        Section("Your training orders") {
+            if let loadError {
+                Text(loadError).foregroundStyle(.secondary)
+                Button("Try again") { Task { await refresh() } }
+                    .disabled(isRefreshing || review != nil)
+            } else if orders.isEmpty {
+                if hasLoadedOrders {
+                    Text("No training orders yet.").foregroundStyle(.secondary)
+                } else {
+                    ProgressView("Loading orders…")
+                }
+            }
+            ForEach(orders) { order in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: "@\(order.handle)").font(.headline)
+                    Text(status(for: order.stage))
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("training-status")
+                    if order.stage == .awaitingPayment {
+                        if let quote = order.quote, quote.currency == "USD", quote.totalMinor > 0 {
+                            TimelineView(.explicit([.distantPast, quote.expiresAt])) { _ in
+                                checkout(for: order, quote: quote, now: .now)
+                            }
+                        } else {
+                            Text("Pricing is unavailable. Pull to refresh.")
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if order.stage == .needsExamples {
+                        if canOpenCheckout, let url = order.verifiedWebsiteURL {
+                            Button("Add writing examples") { openWebsite(url) }
+                                .accessibilityIdentifier("training-continue")
+                        } else if !canOpenCheckout {
+                            Text("Training setup is unavailable in your App Store region.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Training setup is unavailable. Pull to refresh.")
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if order.stage == .ready, let url = order.verifiedWebsiteURL {
+                        Button("View results") { openWebsite(url) }
+                            .accessibilityIdentifier("training-continue")
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            if loadError == nil, !orders.isEmpty {
+                Button("Refresh status") { Task { await refresh() } }
+                    .disabled(isRefreshing || review != nil)
+                    .accessibilityIdentifier("training-refresh")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func checkout(for order: WritingModelOrder, quote: WritingModelOrder.Quote, now: Date) -> some View {
+        if now >= quote.expiresAt {
+            Text("This price expired. Review the account again for a new price.")
+                .foregroundStyle(.secondary)
+        } else {
+            let amount = (Decimal(quote.totalMinor) / 100).formatted(.currency(code: quote.currency))
+            LabeledContent("Total", value: amount)
+            if canOpenCheckout, let url = order.verifiedWebsiteURL {
+                Button("Continue to checkout") {
+                    if Date.now < quote.expiresAt { openWebsite(url) }
+                }
+                .accessibilityHint("Opens Techtree checkout in your browser.")
+                .accessibilityIdentifier("training-continue")
+            } else if !canOpenCheckout {
+                Text("Checkout is unavailable in your App Store region.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Checkout is unavailable. Pull to refresh.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func status(for stage: WritingModelOrder.Stage) -> String {
+        switch stage {
+        case .needsExamples: "Writing examples needed"
+        case .awaitingPayment: "Ready for checkout"
+        case .paymentPending: "Waiting for payment confirmation"
+        case .queued: "Paid · Waiting to start"
+        case .training: "Training"
+        case .evaluating: "Evaluating results"
+        case .ready: "Results ready"
+        case .failed: "Training couldn’t finish"
+        case .refunded: "Refunded"
+        case .expired: "Price expired"
+        case .unavailable: "Status unavailable"
+        }
+    }
+
+    private func beginReview() {
+        if review != nil || isRefreshing { return }
+        if let normalized = WritingModelOrder.normalizedHandle(handle) {
+            let id = requestIDs[normalized] ?? UUID()
+            requestIDs[normalized] = id
+            reviewError = nil
+            review = Review(handle: normalized, requestID: id)
+            editingHandle = false
+        } else {
+            reviewError = "Enter an X username, such as @username."
+        }
+    }
+
+    private func create(_ submitted: Review) async {
+        defer { if review == submitted { review = nil } }
+        do {
+            let order = try await service.create(handle: submitted.handle, requestID: submitted.requestID)
+            try Task.checkCancellation()
+            if review == submitted {
+                requestIDs[submitted.handle] = nil
+                orders.removeAll { $0.id == order.id }
+                orders.insert(order, at: 0)
+                handle = ""
+            }
+        } catch {
+            if !Task.isCancelled, review == submitted {
+                reviewError = "Couldn’t review this account. Try again."
+            }
+        }
+    }
+
+    private func refresh() async {
+        if isRefreshing || review != nil { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        do {
+            let updatedOrders = try await service.list()
+            try Task.checkCancellation()
+            orders = updatedOrders
+            loadError = nil
+            hasLoadedOrders = true
+        } catch {
+            if !Task.isCancelled {
+                loadError = "Couldn’t load training orders."
+            }
+        }
+    }
+}

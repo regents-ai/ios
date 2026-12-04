@@ -1939,6 +1939,9 @@ extension AppModel {
         case .wallet, .agents, .requests:
             selectedTab = AppTab(rawValue: mode.rawValue) ?? .wallet
             prepareAccountPreview()
+        case .writingTraining, .writingTrainingOutsideUS:
+            selectedTab = .agents
+            prepareAccountPreview()
         case .settings:
             localMemory = .init(userProfile: "Use Swift for code examples.", memoryNotes: "Prefer short explanations.")
             pendingPreviewSheet = mode
@@ -1958,7 +1961,7 @@ extension AppModel {
         case .modelPicker: showingModelPicker = true
         case .settings: showingSettingsSheet = true
         case .signin: showingSignInSheet = true
-        case .chatEmpty, .chatPopulated, .wallet, .agents, .requests: break
+        case .chatEmpty, .chatPopulated, .wallet, .agents, .requests, .writingTraining, .writingTrainingOutsideUS: break
         }
     }
 

@@ -10,6 +10,8 @@ enum UIPreviewMode: String {
     case wallet, agents, requests, inspector, settings, signin
     case controlDeck = "control-deck"
     case modelPicker = "model-picker"
+    case writingTraining = "writing-training"
+    case writingTrainingOutsideUS = "writing-training-outside-us"
 
     static let current: Self? = {
         let arguments = ProcessInfo.processInfo.arguments
