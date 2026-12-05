@@ -27,12 +27,13 @@ struct ModelPickerSheet: View {
         NavigationStack {
             List {
                 // MARK: - Section 1: On-Device Inkling-2-Mini
-                Section {
+                RegentSection {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Inkling 2 Mini")
-                                    .font(.regentSemiBold(21, relativeTo: .title2))
+                                    .font(.regentDisplay(20, relativeTo: .title3))
+                                    .lineLimit(1)
                                     .foregroundStyle(Color.regentText)
                                 Text(localRuntimeDescription)
                                     .font(.regentMono(11, relativeTo: .caption2))
@@ -64,7 +65,7 @@ struct ModelPickerSheet: View {
                 }
 
                 // MARK: - Section 2: Venice Private & TEE
-                Section {
+                RegentSection {
                     if !model.allowedConnections.allowsRemoteAI {
                         Label(
                             "Blocked by 'On this iPhone only' policy. Switch Allowed Connections in Control Deck or Settings.",
@@ -104,7 +105,9 @@ struct ModelPickerSheet: View {
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack(spacing: 6) {
                                             Text(item.name)
-                                                .font(.regentMedium(14))
+                                                .font(.regentDisplay(17, relativeTo: .headline))
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
                                                 .foregroundStyle(Color.regentText)
                                             Text(item.tier.label)
                                                 .font(.regentMono(10, relativeTo: .caption2))
@@ -135,7 +138,7 @@ struct ModelPickerSheet: View {
                 }
 
                 // MARK: - Section 3: Boundless MPP
-                Section {
+                RegentSection {
                     if !model.allowedConnections.allowsRemoteAI {
                         Label("Blocked by 'On this iPhone only' policy.", systemImage: "lock.iphone")
                             .font(.regentBody(13))
@@ -157,7 +160,9 @@ struct ModelPickerSheet: View {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(item.displayName)
-                                            .font(.regentMedium(14))
+                                            .font(.regentDisplay(17, relativeTo: .headline))
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
                                             .foregroundStyle(Color.regentText)
                                         Text(String(format: "%@ · $%.2f/M in · $%.2f/M out", item.id, item.inputUSDPerMillion, item.outputUSDPerMillion))
                                             .font(.regentMono(11, relativeTo: .caption2))
@@ -179,8 +184,7 @@ struct ModelPickerSheet: View {
                     Text("Accountless per-request inference. Configure your Boundless / Cloak gateway in Settings.")
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.plain)
             .navigationTitle("Select Model")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -202,6 +206,7 @@ struct ModelPickerSheet: View {
         .presentationDetents([.fraction(0.82), .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(24)
+        .presentationBackground(Color.regentBg)
     }
 
     private var localRuntimeDescription: String {
@@ -329,7 +334,7 @@ struct InklingWarmUpControl: View {
                 Button("Warm Up") { Task { await model.warmUpLocalModel() } }
                 if case .failed(let detail) = runtime.phase {
                     Text(detail)
-                        .font(.footnote)
+                        .font(.regentBody(13, relativeTo: .footnote))
                         .foregroundStyle(Color.regentError)
                         .fixedSize(horizontal: false, vertical: true)
                 }

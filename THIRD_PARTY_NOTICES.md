@@ -18,9 +18,13 @@ Regents Mobile (iOS) incorporates or links against the following third-party ope
 - Base model: `thinkingmachines/Inkling-2-Mini` (Apache 2.0)
 - Quantized split checkpoint: `shinmegamiboson/Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB`
 
-## Geist & Geist Pixel Fonts
+## Geist Fonts
 - Source: Vercel Geist Font Family (`design-system/geist-font`)
 - License: SIL Open Font License 1.1
+
+## Archivo Fonts
+- Source: Omnibus-Type Archivo (https://github.com/Omnibus-Type/Archivo), instanced at fixed width and weight (Expanded Black, Expanded Medium, Narrow Black)
+- License: SIL Open Font License 1.1 (Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo))
 
 ## Privy iOS SDK (`privy-ios`)
 - Source: https://github.com/privy-io/privy-ios

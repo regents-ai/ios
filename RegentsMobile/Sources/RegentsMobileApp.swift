@@ -49,16 +49,23 @@ private struct PreviewPresentationHost: UIViewControllerRepresentable {
 struct RegentsMobileApp: App {
     @UIApplicationDelegateAdaptor(RegentsAppDelegate.self) private var appDelegate
     @State private var model = AppModel()
-    @AppStorage(RegentAppearance.preferenceKey, store: RegentAppearance.preferenceStore)
-    private var appearanceRaw = RegentAppearance.system.rawValue
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        guard let title = UIFont(name: "Archivo-ExpandedBlack", size: 17 * 1.05) else {
+            preconditionFailure("Archivo-ExpandedBlack is missing from the app bundle")
+        }
+        UINavigationBar.appearance().titleTextAttributes = [
+            .font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: title),
+            .foregroundColor: UIColor.white,
+        ]
+    }
 
     var body: some Scene {
         WindowGroup {
             RootTabView(model: model)
                 .environment(appDelegate.memoryTerminations)
-                .preferredColorScheme(RegentAppearance(rawValue: appearanceRaw)?.colorScheme)
-                .tint(Color.regentAccent)
+                .preferredColorScheme(.dark)
                 .task {
                     guard model.allowsLiveActions else { return }
                     appDelegate.attach(model: model)
@@ -100,6 +107,7 @@ struct RootTabView: View {
         TabView(selection: $model.selectedTab) {
             Tab("Chat", systemImage: "bubble.left.and.text.bubble.right", value: AppTab.chat) {
                 ChatTabView(model: model)
+                    .tint(Color.regentAccent)
                     #if DEBUG
                     .background {
                         if model.previewMode != nil {
@@ -113,17 +121,29 @@ struct RootTabView: View {
 
             Tab("Wallet", systemImage: "creditcard", value: AppTab.wallet) {
                 WalletTabView(model: model)
+                    .tint(Color.regentAccent)
             }
 
             Tab("Agents", systemImage: "cpu", value: AppTab.agents) {
                 AgentsTabView(model: model)
+                    .tint(Color.regentAccent)
             }
 
             Tab("Requests", systemImage: "bell.badge", value: AppTab.requests) {
                 RequestsTabView(model: model)
+                    .tint(Color.regentAccent)
             }
             .badge(model.waitingPaymentRequestCount)
         }
+        .tint(Color.regentChrome)
+        .onChange(of: model.selectedTab, initial: true) { _, tab in
+            RegentStage.shared.chapter = switch tab {
+            case .chat, .requests: .lilac
+            case .wallet: .lime
+            case .agents: .coral
+            }
+        }
+        .overlay { RegentEdgeGlow() }
         .sheet(isPresented: $model.showingSignInSheet) {
             SignInView(model: model)
         }
@@ -170,7 +190,7 @@ private struct StatusToast: View {
                 .foregroundStyle(Color.regentSuccess)
             Text(message)
                 .font(.regentMedium(13, relativeTo: .footnote))
-                .foregroundStyle(Color.regentText)
+                .foregroundStyle(Color.regentChrome)
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: dismiss) {
                 Image(systemName: "xmark")
@@ -182,8 +202,7 @@ private struct StatusToast: View {
         }
         .padding(.leading, RegentSpacing.md)
         .padding(.trailing, 4)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: 0.5) }
+        .background(Color.regentScrim, in: Capsule())
         .offset(y: reduceMotion ? 0 : translation ?? 0)
         .simultaneousGesture(
             DragGesture(minimumDistance: 5, coordinateSpace: .global)

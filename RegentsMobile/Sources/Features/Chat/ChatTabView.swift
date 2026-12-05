@@ -24,7 +24,6 @@ struct ChatTabView: View {
             NavigationStack {
                 VStack(spacing: RegentSpacing.md) {
                     RegentEmptyState(
-                        symbol: "lock.doc",
                         title: "Saved chats unavailable",
                         detail: explanation,
                         actionTitle: "Retry",
@@ -36,7 +35,10 @@ struct ChatTabView: View {
                     }
                 }
                 .padding(RegentSpacing.md)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .regentBackdrop(.field(.arcs))
                 .navigationTitle("Chats")
+                .navigationBarTitleDisplayMode(.inline)
                 .alert("Start a separate chat history?", isPresented: $confirmingSeparateHistory) {
                     Button("Start separate history") { model.startSeparateChatHistory() }
                     Button("Cancel", role: .cancel) {}
@@ -59,7 +61,6 @@ struct ChatTabView: View {
                     .id(thread.id)
                 } else {
                     RegentEmptyState(
-                        symbol: "bubble.left.and.text.bubble.right",
                         title: "Start a private chat",
                         detail: "Ask Inkling a question on this iPhone.",
                         actionTitle: "New Chat",
@@ -69,7 +70,7 @@ struct ChatTabView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.regentBg)
+            .regentBackdrop(model.activeThread == nil ? .field(.arcs) : .plain)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -98,12 +99,11 @@ struct ChatTabView: View {
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Color.regentTextMuted)
                         }
-                        .font(.regentSemiBold(14, relativeTo: .callout))
-                        .foregroundStyle(Color.regentText)
-                        .padding(.horizontal, 10)
+                        .font(.regentDisplay(15, relativeTo: .callout))
+                        .foregroundStyle(Color.regentChrome)
+                        .padding(.horizontal, 14)
                         .padding(.vertical, 6)
-                        .background(.thinMaterial, in: Capsule())
-                        .overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: 0.5) }
+                        .background(Color.regentScrim, in: Capsule())
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .disabled(model.activeThread == nil)
@@ -195,83 +195,86 @@ private struct ThreadListSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(filteredThreads) { thread in
-                    Button {
-                        model.selectedThreadID = thread.id
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 10) {
-                            if thread.isPinned {
-                                Image(systemName: "pin.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(Color.regentAccent)
-                            }
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(thread.title)
-                                    .font(.regentMedium(15))
-                                    .foregroundStyle(Color.regentText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                HStack(spacing: 8) {
-                                    Text(thread.route.shortProviderName)
-                                        .font(.regentMono(11, relativeTo: .caption2))
-                                        .foregroundStyle(
-                                            thread.route.privacyBoundary.leavesDevice
-                                                ? Color.regentAccent
-                                                : Color.regentSuccess
-                                        )
-                                    Text("\(thread.messages.filter { $0.role == .user || $0.role == .assistant }.count) msgs")
-                                        .font(.regentMono(11, relativeTo: .caption2))
-                                        .foregroundStyle(Color.regentTextMuted)
-                                    if thread.toolsEnabled {
-                                        Text("Tools")
+                RegentSection {
+                    ForEach(filteredThreads) { thread in
+                        Button {
+                            model.selectedThreadID = thread.id
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 10) {
+                                if thread.isPinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(Color.regentAccent)
+                                }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(thread.title)
+                                        .font(.regentDisplay(17, relativeTo: .headline))
+                                        .foregroundStyle(thread.id == model.selectedThreadID ? Color.regentChrome : Color.regentText)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    HStack(spacing: 8) {
+                                        Text(thread.route.shortProviderName)
                                             .font(.regentMono(11, relativeTo: .caption2))
-                                            .foregroundStyle(Color.regentAccent)
+                                            .foregroundStyle(
+                                                thread.route.privacyBoundary.leavesDevice
+                                                    ? Color.regentAccent
+                                                    : Color.regentSuccess
+                                            )
+                                        Text("\(thread.messages.filter { $0.role == .user || $0.role == .assistant }.count) msgs")
+                                            .font(.regentMono(11, relativeTo: .caption2))
+                                            .foregroundStyle(Color.regentTextMuted)
+                                        if thread.toolsEnabled {
+                                            Text("Tools")
+                                                .font(.regentMono(11, relativeTo: .caption2))
+                                                .foregroundStyle(Color.regentAccent)
+                                        }
                                     }
                                 }
+                                Spacer()
+                                if thread.id == model.selectedThreadID {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Color.regentAccent)
+                                }
                             }
-                            Spacer()
-                            if thread.id == model.selectedThreadID {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(Color.regentAccent)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .swipeActions(edge: .leading) {
+                            Button {
+                                model.togglePinThread(id: thread.id)
+                            } label: {
+                                Label(thread.isPinned ? "Unpin" : "Pin", systemImage: thread.isPinned ? "pin.slash" : "pin")
+                            }
+                            .tint(Color.regentAccent)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                model.deleteThread(id: thread.id)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
                             }
                         }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .swipeActions(edge: .leading) {
-                        Button {
-                            model.togglePinThread(id: thread.id)
-                        } label: {
-                            Label(thread.isPinned ? "Unpin" : "Pin", systemImage: thread.isPinned ? "pin.slash" : "pin")
-                        }
-                        .tint(Color.regentAccent)
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            model.deleteThread(id: thread.id)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                    }
-                    .contextMenu {
-                        Button(thread.isPinned ? "Unpin Thread" : "Pin Thread", systemImage: thread.isPinned ? "pin.slash" : "pin") {
-                            model.togglePinThread(id: thread.id)
-                        }
-                        ShareLink(
-                            item: thread.exportMarkdown(),
-                            subject: Text(thread.title),
-                            message: Text("Exported from Regents Mobile")
-                        ) {
-                            Label("Export Markdown", systemImage: "square.and.arrow.up")
-                        }
-                        Divider()
-                        Button("Delete", systemImage: "trash", role: .destructive) {
-                            model.deleteThread(id: thread.id)
+                        .contextMenu {
+                            Button(thread.isPinned ? "Unpin Thread" : "Pin Thread", systemImage: thread.isPinned ? "pin.slash" : "pin") {
+                                model.togglePinThread(id: thread.id)
+                            }
+                            ShareLink(
+                                item: thread.exportMarkdown(),
+                                subject: Text(thread.title),
+                                message: Text("Exported from Regents Mobile")
+                            ) {
+                                Label("Export Markdown", systemImage: "square.and.arrow.up")
+                            }
+                            Divider()
+                            Button("Delete", systemImage: "trash", role: .destructive) {
+                                model.deleteThread(id: thread.id)
+                            }
                         }
                     }
                 }
                 if !otherHistories.isEmpty {
-                    Section("Other encrypted histories") {
+                    RegentSection("Other encrypted histories") {
                         ForEach(otherHistories, id: \.self) { url in
                             let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                             let title = url.lastPathComponent == "threads.sealed" ? "Original history" : date?.formatted() ?? "Earlier history"
@@ -295,8 +298,7 @@ private struct ThreadListSheet: View {
             }
             .onAppear { otherHistories = model.otherChatHistoryURLs() }
             .searchable(text: $searchQuery, prompt: "Search encrypted chats")
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.plain)
             .navigationTitle("Encrypted Chats")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -316,5 +318,6 @@ private struct ThreadListSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(24)
+        .presentationBackground(Color.regentBg)
     }
 }

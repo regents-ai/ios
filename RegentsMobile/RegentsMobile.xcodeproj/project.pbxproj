@@ -10,6 +10,8 @@
 		0D5C4AD671A649548C622801 /* pair-agent.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0D5C4AD671A649548C622802 /* pair-agent.txt */; };
 		1349F6B1D4EA3F50A38F6CB3 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100AC53164E0491E5848643A /* AppModel.swift */; };
 		686EB26B9E27B1B2CB115AA7 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E405F68467772FDE26443DE8 /* DesignSystem.swift */; };
+		B4CD0001000000000000BA01 /* RegentBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4CD0001000000000000FA01 /* RegentBackdrop.swift */; };
+		B4CD0002000000000000BA02 /* RegentBackdrop.metal in Sources */ = {isa = PBXBuildFile; fileRef = B4CD0002000000000000FA02 /* RegentBackdrop.metal */; };
 		DECC00010000000000500BA1 /* GuestApplePayCheckout.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECC00010000000000500FA1 /* GuestApplePayCheckout.swift */; };
 		DECC00020000000000500BA2 /* CoinbaseAppCheckout.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECC00020000000000500FA2 /* CoinbaseAppCheckout.swift */; };
 		6BC26F68EA3B1DD0D5DDDD99 /* AgentsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */; };
@@ -40,7 +42,9 @@
 		920789D117C014D794F2C13C /* Geist-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5C1E342EB0061822C7AA7CC8 /* Geist-Regular.ttf */; };
 		2756DA7D463EF1CFEB79B65F /* Geist-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 9A90047D693C74DA1D35F286 /* Geist-SemiBold.ttf */; };
 		F988CAD6B18D577F7B8514A1 /* GeistMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4D0D8D28BC4EFA8068C74B17 /* GeistMono-Regular.ttf */; };
-		88AE1CB824A9B82FE0690E35 /* GeistPixel-Circle.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 29F66B6CCEE320A6237A42E8 /* GeistPixel-Circle.ttf */; };
+		B4CD0003000000000000BA03 /* Archivo-ExpandedBlack.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B4CD0003000000000000FA03 /* Archivo-ExpandedBlack.ttf */; };
+		B4CD0004000000000000BA04 /* Archivo-ExpandedMedium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B4CD0004000000000000FA04 /* Archivo-ExpandedMedium.ttf */; };
+		B4CD0005000000000000BA05 /* Archivo-NarrowBlack.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B4CD0005000000000000FA05 /* Archivo-NarrowBlack.ttf */; };
 		D24DCD958DFDBC40AE7C9528 /* RegentsCore in Frameworks */ = {isa = PBXBuildFile; productRef = DE05FD60EED198775EAD54F3 /* RegentsCore */; };
 		7318705950ADFADB2B818DF0 /* RegentsPrivateCloud in Frameworks */ = {isa = PBXBuildFile; productRef = 61393E350A58F90B606C056D /* RegentsPrivateCloud */; };
 		989F97DC9327450E7AE8484A /* RegentsWallet in Frameworks */ = {isa = PBXBuildFile; productRef = 7129319F9E51D47947129BB5 /* RegentsWallet */; };
@@ -55,6 +59,8 @@
 		3C49DCBFFC3B2BBDC66999CE /* RegentsMobile.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RegentsMobile.entitlements; sourceTree = "<group>"; };
 		100AC53164E0491E5848643A /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/AppModel.swift"; sourceTree = "<group>"; };
 		E405F68467772FDE26443DE8 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/DesignSystem.swift"; sourceTree = "<group>"; };
+		B4CD0001000000000000FA01 /* RegentBackdrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentBackdrop.swift"; sourceTree = "<group>"; };
+		B4CD0002000000000000FA02 /* RegentBackdrop.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = "Sources/RegentBackdrop.metal"; sourceTree = "<group>"; };
 		DECC00010000000000500FA1 /* GuestApplePayCheckout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/GuestApplePayCheckout.swift"; sourceTree = "<group>"; };
 		DECC00020000000000500FA2 /* CoinbaseAppCheckout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/CoinbaseAppCheckout.swift"; sourceTree = "<group>"; };
 		FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Agents/AgentsTabView.swift"; sourceTree = "<group>"; };
@@ -85,7 +91,9 @@
 		5C1E342EB0061822C7AA7CC8 /* Geist-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/Geist-Regular.ttf"; sourceTree = "<group>"; };
 		9A90047D693C74DA1D35F286 /* Geist-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/Geist-SemiBold.ttf"; sourceTree = "<group>"; };
 		4D0D8D28BC4EFA8068C74B17 /* GeistMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/GeistMono-Regular.ttf"; sourceTree = "<group>"; };
-		29F66B6CCEE320A6237A42E8 /* GeistPixel-Circle.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/GeistPixel-Circle.ttf"; sourceTree = "<group>"; };
+		B4CD0003000000000000FA03 /* Archivo-ExpandedBlack.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/Archivo-ExpandedBlack.ttf"; sourceTree = "<group>"; };
+		B4CD0004000000000000FA04 /* Archivo-ExpandedMedium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/Archivo-ExpandedMedium.ttf"; sourceTree = "<group>"; };
+		B4CD0005000000000000FA05 /* Archivo-NarrowBlack.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/Archivo-NarrowBlack.ttf"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -128,6 +136,8 @@
 			children = (
 				100AC53164E0491E5848643A /* AppModel.swift */,
 				E405F68467772FDE26443DE8 /* DesignSystem.swift */,
+				B4CD0001000000000000FA01 /* RegentBackdrop.swift */,
+				B4CD0002000000000000FA02 /* RegentBackdrop.metal */,
 				DECC00010000000000500FA1 /* GuestApplePayCheckout.swift */,
 				DECC00020000000000500FA2 /* CoinbaseAppCheckout.swift */,
 				FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */,
@@ -166,7 +176,9 @@
 				5C1E342EB0061822C7AA7CC8 /* Geist-Regular.ttf */,
 				9A90047D693C74DA1D35F286 /* Geist-SemiBold.ttf */,
 				4D0D8D28BC4EFA8068C74B17 /* GeistMono-Regular.ttf */,
-				29F66B6CCEE320A6237A42E8 /* GeistPixel-Circle.ttf */,
+				B4CD0003000000000000FA03 /* Archivo-ExpandedBlack.ttf */,
+				B4CD0004000000000000FA04 /* Archivo-ExpandedMedium.ttf */,
+				B4CD0005000000000000FA05 /* Archivo-NarrowBlack.ttf */,
 			);
 			name = Resources;
 			sourceTree = "<group>";
@@ -254,7 +266,9 @@
 				920789D117C014D794F2C13C /* Geist-Regular.ttf in Resources */,
 				2756DA7D463EF1CFEB79B65F /* Geist-SemiBold.ttf in Resources */,
 				F988CAD6B18D577F7B8514A1 /* GeistMono-Regular.ttf in Resources */,
-				88AE1CB824A9B82FE0690E35 /* GeistPixel-Circle.ttf in Resources */,
+				B4CD0003000000000000BA03 /* Archivo-ExpandedBlack.ttf in Resources */,
+				B4CD0004000000000000BA04 /* Archivo-ExpandedMedium.ttf in Resources */,
+				B4CD0005000000000000BA05 /* Archivo-NarrowBlack.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -287,6 +301,8 @@
 			files = (
 				1349F6B1D4EA3F50A38F6CB3 /* AppModel.swift in Sources */,
 				686EB26B9E27B1B2CB115AA7 /* DesignSystem.swift in Sources */,
+				B4CD0001000000000000BA01 /* RegentBackdrop.swift in Sources */,
+				B4CD0002000000000000BA02 /* RegentBackdrop.metal in Sources */,
 				DECC00010000000000500BA1 /* GuestApplePayCheckout.swift in Sources */,
 				DECC00020000000000500BA2 /* CoinbaseAppCheckout.swift in Sources */,
 				6BC26F68EA3B1DD0D5DDDD99 /* AgentsTabView.swift in Sources */,

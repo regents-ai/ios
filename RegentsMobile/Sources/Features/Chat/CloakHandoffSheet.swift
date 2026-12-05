@@ -23,9 +23,9 @@ struct CloakHandoffSheet: View {
         NavigationStack {
             List {
                 if let peer = model.cloakPeer.connection {
-                    Section("Your desktop") {
+                    RegentSection("Your desktop") {
                         LabeledContent(peer.name, value: peer.confirmed ? "Paired" : "Awaiting approval")
-                        Text(verbatim: peer.origin.host ?? "").font(.footnote).foregroundStyle(.secondary)
+                        Text(verbatim: peer.origin.host ?? "").font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
                         if !peer.confirmed { Text("Approve this iPhone in Cloak on your desktop.") }
                         Button("Refresh") { Task { await model.syncCloak() } }
                         Button("Disconnect", role: .destructive) {
@@ -38,7 +38,7 @@ struct CloakHandoffSheet: View {
                     }
                     if peer.confirmed {
                         if let thread = model.activeThread, !thread.messages.isEmpty {
-                            Section("Send to " + peer.name) {
+                            RegentSection("Send to " + peer.name) {
                                 if thread.pendingCloakTransfer == nil {
                                     Button("Review conversation") { prepare(thread, peer: peer, compare: false) }
                                     if thread.messages.contains(where: { $0.role == .user }) {
@@ -48,7 +48,7 @@ struct CloakHandoffSheet: View {
                             }
                         }
                         if !model.cloakPeer.incoming.isEmpty {
-                            Section("From " + peer.name) {
+                            RegentSection("From " + peer.name) {
                                 ForEach(model.cloakPeer.incoming) { transfer in
                                     Button(transfer.title) {
                                         review = Review(snapshot: transfer, peer: peer.id, name: peer.name, source: nil)
@@ -59,7 +59,7 @@ struct CloakHandoffSheet: View {
                         }
                     }
                 } else {
-                    Section("Pair your desktop") {
+                    RegentSection("Pair your desktop") {
                         Text("Connect both devices to your Tailscale network. Open iPhone handoff in Cloak and copy its pairing invitation.")
                         PasteButton(payloadType: String.self) { strings in
                             guard let value = strings.first, let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)) else {
@@ -75,7 +75,7 @@ struct CloakHandoffSheet: View {
                 }
                 let queued = model.threads.filter { $0.pendingCloakTransfer != nil }
                 if !queued.isEmpty {
-                    Section("Waiting to send") {
+                    RegentSection("Waiting to send") {
                         ForEach(queued) { thread in
                             VStack(alignment: .leading) {
                                 Text(thread.pendingCloakTransfer?.title ?? thread.title)
@@ -87,44 +87,55 @@ struct CloakHandoffSheet: View {
                     }
                 }
                 if let current = model.activeThread { comparison(current) }
-                if let delivered = model.lastCloakDelivery { Text(delivered).foregroundStyle(.secondary) }
-                if let notice = model.cloakPeer.notice { Text(notice).foregroundStyle(.secondary) }
+                if model.lastCloakDelivery != nil || model.cloakPeer.notice != nil {
+                    RegentSection {
+                        if let delivered = model.lastCloakDelivery { Text(delivered).foregroundStyle(Color.regentTextMuted) }
+                        if let notice = model.cloakPeer.notice { Text(notice).foregroundStyle(Color.regentTextMuted) }
+                    }
+                }
             }
+            .regentGroupedList(.plain)
             .navigationTitle("Cloak handoff")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .sheet(item: $review) { item in
                 NavigationStack {
                     List {
-                        Section {
+                        RegentSection {
                             Text(item.source == nil ? "Save a separate copy on this iPhone." : "Only the text below will be sent to the paired desktop. Attachments, drafts and private instructions stay here.")
                         }
-                        Section(item.snapshot.title) {
+                        RegentSection(item.snapshot.title) {
                             ForEach(item.snapshot.messages) { message in
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(message.role == .user ? "You" : message.model ?? "Assistant")
-                                        .font(.caption.bold()).foregroundStyle(.secondary)
+                                        .font(.regentSemiBold(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted)
                                     Text(verbatim: message.text).textSelection(.enabled)
                                 }
                             }
                         }
-                        if let error { Text(error).foregroundStyle(.red) }
-                        Button(item.source == nil ? "Continue on iPhone" : "Send to " + item.name) {
-                            run {
-                                if let id = item.source {
-                                    try model.queueCloak(item.snapshot, from: id, to: item.peer)
-                                    review = nil
-                                    await model.syncCloak()
-                                } else {
-                                    try await model.openCloak(item.snapshot, from: item.peer)
-                                    review = nil
-                                    dismiss()
+                        RegentSection {
+                            if let error { Text(error).foregroundStyle(Color.regentError) }
+                            Button(item.source == nil ? "Continue on iPhone" : "Send to " + item.name) {
+                                run {
+                                    if let id = item.source {
+                                        try model.queueCloak(item.snapshot, from: id, to: item.peer)
+                                        review = nil
+                                        await model.syncCloak()
+                                    } else {
+                                        try await model.openCloak(item.snapshot, from: item.peer)
+                                        review = nil
+                                        dismiss()
+                                    }
                                 }
-                            }
-                        }.disabled(working)
+                            }.disabled(working)
+                        }
                     }
+                    .regentGroupedList(.plain)
                     .navigationTitle(item.source == nil ? "From " + item.name : "Review handoff")
+                    .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { review = nil } } }
                 }
+                .presentationBackground(Color.regentBg)
             }
             .alert("Cloak handoff", isPresented: Binding(get: { error != nil && review == nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
@@ -137,6 +148,7 @@ struct CloakHandoffSheet: View {
                 }
             }
         }
+        .presentationBackground(Color.regentBg)
     }
 
     private func prepare(_ thread: ChatThread, peer: CloakPeer.Connection, compare: Bool) {
@@ -163,13 +175,13 @@ struct CloakHandoffSheet: View {
             }
             let unique = answers.enumerated().filter { index, answer in !answers.prefix(index).contains { $0.1.id == answer.1.id } }.map(\.element)
             if unique.count > 1 {
-                Section("Compare replies") {
-                    Text(verbatim: question.text).font(.headline)
+                RegentSection("Compare replies") {
+                    Text(verbatim: question.text).font(.regentDisplay(17, relativeTo: .headline))
                     let columns = width == .regular && !typeSize.isAccessibilitySize ? 2 : 1
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: columns), alignment: .leading, spacing: 16) {
                         ForEach(unique, id: \.0) { answer in
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(answer.1.model ?? "Assistant").font(.subheadline.bold())
+                                Text(answer.1.model ?? "Assistant").font(.regentSemiBold(14, relativeTo: .subheadline))
                                 Text(verbatim: answer.1.text).textSelection(.enabled)
                                 Button("Continue this conversation") { model.selectedThreadID = answer.0; dismiss() }
                                     .buttonStyle(.borderless)

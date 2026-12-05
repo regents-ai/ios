@@ -5,8 +5,6 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Bindable var model: AppModel
-    @AppStorage(RegentAppearance.preferenceKey, store: RegentAppearance.preferenceStore)
-    private var appearanceRaw = RegentAppearance.system.rawValue
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmDeleteWeights = false
@@ -16,18 +14,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                // MARK: - Appearance
-                Section("Appearance") {
-                    Picker("Theme", selection: $appearanceRaw) {
-                        ForEach(RegentAppearance.allCases) { item in
-                            Text(item.label).tag(item.rawValue)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .sensoryFeedback(.selection, trigger: appearanceRaw)
-                }
-
-                Section("Diagnostics") {
+                RegentSection("Diagnostics") {
                     if #available(iOS 27, *) {
                         NavigationLink {
                             MemoryReportsView()
@@ -36,12 +23,12 @@ struct SettingsView: View {
                         }
                     } else {
                         Text("Memory-limit reports require iOS 27 or later.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.regentTextMuted)
                     }
                 }
 
                 // MARK: - Cloak Security Profile & Privacy Shield
-                Section {
+                RegentSection {
                     Picker("Allowed connections", selection: $model.allowedConnections) {
                         ForEach(AllowedConnectionsPolicy.allCases) { policy in
                             Text(policy.shortTitle).tag(policy)
@@ -76,7 +63,7 @@ struct SettingsView: View {
                 }
 
                 // MARK: - Local-Only Memory (USER.md / MEMORY.md)
-                Section {
+                RegentSection {
                     Button {
                         showingLocalMemoryEditor = true
                     } label: {
@@ -95,10 +82,12 @@ struct SettingsView: View {
                 }
 
                 // MARK: - On-Device Inkling-2-Mini Checkpoint
-                Section {
+                RegentSection {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB")
-                            .font(.regentMedium(14))
+                            .font(.regentDisplay(17, relativeTo: .headline))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         Text(model.hardwareStatus.summaryText)
                             .font(.regentMono(11, relativeTo: .caption2))
                             .foregroundStyle(Color.regentTextMuted)
@@ -120,7 +109,7 @@ struct SettingsView: View {
                 }
 
                 // MARK: - Venice AI Private Cloud
-                Section {
+                RegentSection {
                     SecureField("Venice API Key (optional if using Base USDC x402)", text: $model.veniceAPIKey)
                         .font(.regentMono(13))
                         .textInputAutocapitalization(.never)
@@ -147,7 +136,7 @@ struct SettingsView: View {
                 }
 
                 // MARK: - Boundless MPP
-                Section {
+                RegentSection {
                     TextField("Cloak / Boundless Gateway URL (HTTPS)", text: $model.boundlessGatewayURL)
                         .font(.regentMono(13))
                         .keyboardType(.URL)
@@ -165,10 +154,10 @@ struct SettingsView: View {
                 }
 
                 // MARK: - Network & Privacy Posture
-                Section("Privacy & Network") {
+                RegentSection("Privacy & Network") {
                     VStack(alignment: .leading, spacing: 6) {
                         Label("Direct HTTPS · Ephemeral Sessions", systemImage: "network.badge.shield.half.filled")
-                            .font(.regentMedium(14))
+                            .font(.regentDisplay(17, relativeTo: .headline))
                             .foregroundStyle(Color.regentText)
                         Text("On-device Inkling sends 0 bytes over the network. Remote calls to Venice and Boundless use ephemeral direct HTTPS with no cookies or disk cache. To mask your IP address, route Regents through a VPN such as WireGuard or Orbot. iCloud Private Relay does not cover these HTTPS requests.")
                             .font(.regentBody(12))
@@ -178,7 +167,7 @@ struct SettingsView: View {
                 }
 
                 // MARK: - Account
-                Section("Regents Account") {
+                RegentSection("Regents Account") {
                     if let session = model.session {
                         if let email = session.linkedEmail {
                             LabeledContent("Email", value: email)
@@ -204,9 +193,9 @@ struct SettingsView: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.glows)
             .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -338,13 +327,13 @@ private struct MemoryReportsView: View {
             if history.reports.isEmpty && history.storageError == nil {
                 Text("iOS hasn’t delivered any memory-limit reports for Regents.")
             } else if !history.reports.isEmpty {
-                Section {
+                RegentSection {
                     Text("iOS recorded these memory-limit terminations. The 10 most recent reports are kept on this device.")
-                        .font(.subheadline)
+                        .font(.regentBody(16))
                 }
             }
             ForEach(history.reports, id: \.self) { report in
-                Section {
+                RegentSection {
                     LabeledContent("App build", value: "\(report.appVersion) (\(report.appBuild))")
                     LabeledContent("Device", value: "\(report.deviceModel), iOS \(report.systemVersion)")
                     ShareLink(item: report.shareText) {
@@ -356,8 +345,7 @@ private struct MemoryReportsView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Color.regentBg)
+        .regentGroupedList(.plain)
         .navigationTitle("Memory-limit reports")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -384,7 +372,7 @@ private struct LocalMemoryEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
+                RegentSection {
                     TextEditor(text: $userProfile)
                         .font(.regentBody(14))
                         .frame(minHeight: 110)
@@ -397,7 +385,7 @@ private struct LocalMemoryEditorSheet: View {
                     Text("Your role, preferences, and style notes. Strictly local to this iPhone.")
                 }
 
-                Section {
+                RegentSection {
                     TextEditor(text: $memoryNotes)
                         .font(.regentBody(14))
                         .frame(minHeight: 140)
@@ -410,8 +398,7 @@ private struct LocalMemoryEditorSheet: View {
                     Text("Persistent working notes injected ONLY into On-Device Inkling 2 Mini turns — never transmitted to Venice or Boundless.")
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.plain)
             .navigationTitle("Local-Only Memory")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

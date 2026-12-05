@@ -25,35 +25,38 @@ struct WritingModelTrainingPreview: View {
         .sheet(item: $page) { order in
             NavigationStack {
                 Form {
-                    Section {
+                    RegentSection {
                         Text("This preview uses sample data. No payment is taken.")
                     }
                     if order.stage == .needsExamples {
-                        Section("Writing examples") {
+                        RegentSection("Writing examples") {
                             Text("Review selected examples from your own writing before approving the upload.")
                             Button("Approve sample examples") { advance(order, to: .awaitingPayment) }
                                 .accessibilityIdentifier("training-preview-approve")
                         }
                     } else if order.stage == .awaitingPayment {
-                        Section("Payment methods") {
+                        RegentSection("Payment methods") {
                             Button("Card or Stripe Link") { advance(order, to: .paymentPending) }
                                 .accessibilityIdentifier("training-preview-card")
                             Button("USDC on Base") { advance(order, to: .paymentPending) }
                                 .accessibilityIdentifier("training-preview-usdc")
                         }
                     } else if order.stage == .ready {
-                        Section("Result") {
+                        RegentSection("Result") {
                             Text("The writing adapter and evaluation are ready to download.")
                         }
                     }
                 }
+                .regentGroupedList(.plain)
                 .navigationTitle("Techtree preview")
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { page = nil }
                     }
                 }
             }
+            .presentationBackground(Color.regentBg)
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

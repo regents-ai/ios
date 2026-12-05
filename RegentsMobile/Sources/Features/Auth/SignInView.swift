@@ -41,12 +41,13 @@ struct SignInView: View {
                             .frame(width: 50, height: 30)
                             .accessibilityHidden(true)
                         Text(stepTitle)
-                            .font(.regentDisplay(30, relativeTo: .largeTitle))
+                            .font(.regentDisplay(28, relativeTo: .largeTitle))
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
                         Text(instructions)
                             .font(.regentBody(16))
-                            .foregroundStyle(Color.regentTextMuted)
+                            .lineSpacing(1.2)
+                            .foregroundStyle(Color.regentText)
                     }
                     .staggeredEntrance(0)
 
@@ -61,7 +62,7 @@ struct SignInView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Wallet sign-in unavailable", systemImage: "wrench.and.screwdriver")
-                                .font(.regentSemiBold(15))
+                                .font(.regentDisplay(17, relativeTo: .headline))
                                 .foregroundStyle(Color.regentWarning)
                             Text("This build needs Privy and Coinbase project settings to open a wallet. You can still use chat.")
                                 .font(.regentBody(14))
@@ -80,7 +81,7 @@ struct SignInView: View {
                 .padding(RegentSpacing.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(Color.regentBg)
+            .regentBackdrop(.field(.rings))
             .foregroundStyle(Color.regentText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -122,15 +123,15 @@ struct SignInView: View {
                         }
                     } label: {
                         Label(item.rawValue, systemImage: item == .email ? "envelope" : "message")
-                            .font(.regentMedium(15, relativeTo: .callout))
-                            .foregroundStyle(item == method ? Color.regentOnAccent : Color.regentText)
+                            .font(.regentSemiBold(15, relativeTo: .callout))
+                            .foregroundStyle(item == method ? Color.regentOnChrome : Color.regentChrome)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background {
                                 if item == method {
                                     if reduceMotion {
-                                        Capsule().fill(Color.regentAccent)
+                                        Capsule().fill(Color.regentChrome)
                                     } else {
-                                        Capsule().fill(Color.regentAccent)
+                                        Capsule().fill(Color.regentChrome)
                                             .matchedGeometryEffect(id: "method", in: selector)
                                     }
                                 }
@@ -142,8 +143,7 @@ struct SignInView: View {
                 }
             }
             .padding(3)
-            .background(.thinMaterial, in: Capsule())
-            .overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: 1) }
+            .background(Color.regentTrack, in: Capsule())
             .disabled(isSubmitting)
 
             VStack(alignment: .leading, spacing: RegentSpacing.sm) {
@@ -163,7 +163,7 @@ struct SignInView: View {
             Button {
                 Task { await sendCode() }
             } label: {
-                if isSubmitting { ProgressView().tint(Color.regentOnAccent) } else { Text("Send Code") }
+                if isSubmitting { ProgressView().tint(Color.regentOnChrome) } else { Text("Send Code") }
             }
             .buttonStyle(RegentPrimaryButtonStyle())
             .accessibilityHint("Sends a six-digit sign-in code.")
@@ -178,14 +178,14 @@ struct SignInView: View {
                 VerificationCodeField(code: $code)
                     .frame(height: codeFieldHeight)
                     .padding(.horizontal, RegentSpacing.sm)
-                    .background(Color.regentSurfaceElevated, in: RoundedRectangle(cornerRadius: RegentRadius.chip))
+                    .background(Color.regentBg, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                     .disabled(isSubmitting)
             }
             .regentCard()
             Button {
                 Task { await verifyCode() }
             } label: {
-                if isSubmitting { ProgressView().tint(Color.regentOnAccent) } else { Text("Verify & Open Wallet") }
+                if isSubmitting { ProgressView().tint(Color.regentOnChrome) } else { Text("Verify & Open Wallet") }
             }
             .buttonStyle(RegentPrimaryButtonStyle())
             .disabled(isSubmitting || code.count != 6)

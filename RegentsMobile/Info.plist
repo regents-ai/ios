@@ -60,7 +60,9 @@
 		<string>Geist-Medium.ttf</string>
 		<string>Geist-SemiBold.ttf</string>
 		<string>GeistMono-Regular.ttf</string>
-		<string>GeistPixel-Circle.ttf</string>
+		<string>Archivo-ExpandedBlack.ttf</string>
+		<string>Archivo-ExpandedMedium.ttf</string>
+		<string>Archivo-NarrowBlack.ttf</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
@@ -74,7 +76,7 @@
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
-		<string>RegentBg</string>
+		<string>LaunchBackground</string>
 	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>

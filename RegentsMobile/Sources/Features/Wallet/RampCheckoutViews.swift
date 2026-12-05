@@ -102,7 +102,7 @@ struct RampAmountSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
+                RegentSection {
                     Picker("Country", selection: $draft.country) {
                         Text("Select a country").tag("")
                         ForEach(Self.countries, id: \.identifier) { region in
@@ -145,7 +145,7 @@ struct RampAmountSheet: View {
                         }
                     }
                 }
-                Section {
+                RegentSection {
                     if let method = draft.paymentMethod, draft.method == .coinbase,
                        let limits = options?.limitsByCurrency?[draft.currency]?[method] {
                         if let min = limits.min { LabeledContent("Minimum", value: min + " " + draft.currency) }
@@ -165,7 +165,7 @@ struct RampAmountSheet: View {
                                 .keyboardType(.decimalPad)
                                 .focused($enteringAmount)
                                 .accessibilityLabel("\(amountTitle) in \(unit)")
-                            Text(unit).foregroundStyle(.secondary)
+                            Text(unit).foregroundStyle(Color.regentTextMuted)
                         }
                     }
                     if draft.direction == .buy {
@@ -186,6 +186,7 @@ struct RampAmountSheet: View {
                     if let error { Label(error, systemImage: "exclamationmark.circle") }
                 }
             }
+            .regentGroupedList(.plain)
             .disabled(busy)
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) {
@@ -208,7 +209,7 @@ struct RampAmountSheet: View {
                 }
                 .buttonStyle(RegentPrimaryButtonStyle())
                 .disabled(!eligible || parsed == nil || exceedsBalance || busy || (draft.direction == .sell && available == nil))
-                .padding().background(.bar)
+                .padding().background(Color.regentBg)
             }
             .navigationTitle(draft.direction.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -222,6 +223,7 @@ struct RampAmountSheet: View {
             }
         }
         .interactiveDismissDisabled(busy)
+        .presentationBackground(Color.regentBg)
     }
 
     private var presets: some View {
@@ -274,14 +276,14 @@ struct RampActivitySection: View {
     @Bindable var model: AppModel
     var body: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.md) {
-            Text("Wallet Activity").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("Wallet Activity").font(.regentDisplay(20, relativeTo: .title3)).accessibilityAddTraits(.isHeader)
             if let error = model.rampActivityError {
                 Text(error)
                 Button("Retry Activity") { Task { await model.refreshRampActivity() } }
             } else if model.rampActivityLoading && model.rampActivity.isEmpty {
                 ProgressView("Loading Activity")
             } else if model.rampActivity.isEmpty {
-                Text("Your Coinbase purchases and cash outs appear here.").font(.subheadline).foregroundStyle(.secondary)
+                Text("Your Coinbase purchases and cash outs appear here.").font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.regentTextMuted)
             }
             ForEach(model.rampActivity) { transaction in
                 NavigationLink(value: transaction.id) {
@@ -289,9 +291,12 @@ struct RampActivitySection: View {
                         Image(systemName: transaction.direction.icon)
                         VStack(alignment: .leading) {
                             Text(transaction.direction.title + " · " + transaction.displayAmount)
-                            Text(transaction.statusTitle).font(.subheadline).foregroundStyle(.secondary)
+                                .font(.regentDisplay(17, relativeTo: .headline))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Text(transaction.statusTitle).font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.regentTextMuted)
                             if let date = RampTransaction.date(transaction.createdAt) {
-                                Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                                Text(date.formatted(date: .abbreviated, time: .shortened)).font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted)
                             }
                         }
                         Spacer()
@@ -300,7 +305,11 @@ struct RampActivitySection: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).regentCard()
+        }
+        .font(.regentBody(16))
+        .foregroundStyle(Color.regentText)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .regentCard()
     }
 }
 
@@ -328,22 +337,23 @@ struct RampReceiptView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         Text(receipt.displayAmount)
-                            .font(.largeTitle.bold()).monospacedDigit()
+                            .foregroundStyle(Color.regentText)
+                            .font(.regentNumeral(40, relativeTo: .largeTitle)).monospacedDigit()
                             .accessibilityLabel("\(receipt.direction.title), \(receipt.displayAmount)")
                         Label(receipt.statusTitle, systemImage: statusIcon(receipt.status))
-                            .font(.headline)
+                            .font(.regentDisplay(17, relativeTo: .headline))
                             .contentTransition(reduceMotion ? .identity : .opacity)
                             .animation(reduceMotion ? nil : RegentMotion.snappy, value: receipt.status)
                         if let settled = receipt.settlement, receipt.status == .complete {
                             VStack(alignment: .leading, spacing: 12) {
-                                Text("Completed payment").font(.headline)
+                                Text("Completed payment").font(.regentDisplay(17, relativeTo: .headline))
                                 if let fiat = settled.fiatAmount { detail(receipt.direction == .buy ? "You paid" : "Paid out", fiat + " " + settled.fiatCurrency) }
                                 if let crypto = settled.cryptoAmount { detail(receipt.direction == .buy ? "USDC received" : "USDC sold", crypto + " USDC") }
                                 if let fee = settled.fees { detail("Fees paid", fee + " " + settled.fiatCurrency) }
                             }.frame(maxWidth: .infinity, alignment: .leading).regentCard()
                         } else if let quote = receipt.quote {
                             VStack(alignment: .leading, spacing: 12) {
-                                Text(receipt.status == .awaitingCheckout ? "Coinbase quote" : "Original quote").font(.headline)
+                                Text(receipt.status == .awaitingCheckout ? "Coinbase quote" : "Original quote").font(.regentDisplay(17, relativeTo: .headline))
                                 if let fiat = quote.fiatAmount {
                                     detail(receipt.direction == .buy ? "You pay" : "Estimated payout", fiat + " " + quote.fiatCurrency)
                                 }
@@ -391,6 +401,7 @@ struct RampReceiptView: View {
                             ShareLink(item: receipt.id.uuidString.lowercased()) { Label("Share support reference", systemImage: "square.and.arrow.up") }
                         }.frame(maxWidth: .infinity, alignment: .leading).regentCard()
                     }
+                    .font(.regentBody(16))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
                 }
@@ -404,6 +415,8 @@ struct RampReceiptView: View {
                     actions: { Button("Refresh receipt") { Task { await refresh() } } }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .regentBackdrop(.glows)
         .navigationTitle(receipt?.direction.title ?? "Wallet receipt")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: id) {
@@ -430,14 +443,18 @@ struct RampReceiptView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if let transfer = reviewed.transfer {
-                            Text("Send \(transfer.amount) USDC on Base?").font(.title2.bold())
+                            Text("Send \(transfer.amount) USDC on Base?").font(.regentDisplay(24, relativeTo: .title2))
                             Text("Coinbase pays out after it receives this transfer.")
                             detail("From your smart account", reviewed.walletAddress.rawValue)
                             detail("To Coinbase", transfer.address.rawValue)
                             if let date = RampTransaction.date(transfer.expiresAt) { detail("Deadline", date.formatted()) }
                         }
-                    }.padding()
+                    }
+                    .font(.regentBody(16))
+                    .foregroundStyle(Color.regentText)
+                    .padding()
                 }
+                .regentBackdrop(.plain)
                 .safeAreaInset(edge: .bottom) {
                     if let transfer = reviewed.transfer {
                         Button("Confirm and send \(transfer.amount) USDC") {
@@ -445,7 +462,7 @@ struct RampReceiptView: View {
                             run { try await model.signRampTransfer(reviewed) }
                         }
                         .buttonStyle(RegentPrimaryButtonStyle())
-                        .padding().background(.bar)
+                        .padding().background(Color.regentBg)
                     }
                 }
                 .navigationTitle("Review transfer")
@@ -454,6 +471,7 @@ struct RampReceiptView: View {
             }
             .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
             .presentationDragIndicator(.visible)
+            .presentationBackground(Color.regentBg)
         }
         .sheet(isPresented: $requoting) {
             RampAmountSheet(model: model, draft: $replacement) { fresh in
@@ -483,7 +501,7 @@ struct RampReceiptView: View {
             }
         } else if receipt.status == .pending && receipt.method == .coinbase && receipt.providerId == nil {
             Text("Coinbase hasn’t confirmed this checkout. You can leave it in Activity and review a new quote.")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
             Button("Check status and review a new quote") {
                 run {
                     let latest = try await model.refreshRamp(id: receipt.id)
@@ -521,7 +539,7 @@ struct RampReceiptView: View {
 
     private func detail(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted)
             Text(value).textSelection(.enabled)
         }.accessibilityElement(children: .combine)
     }

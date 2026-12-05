@@ -14,7 +14,7 @@ struct ScreenshotSearchView: View {
                     .id(connection.id)
             } else {
                 List {
-                    Section("Your Mac") {
+                    RegentSection("Your Mac") {
                         if let connection = model.cloakPeer.connection {
                             Label(connection.name, systemImage: "laptopcomputer")
                             Text("Approve this iPhone in Cloak on your Mac.")
@@ -27,6 +27,7 @@ struct ScreenshotSearchView: View {
                         .accessibilityIdentifier("screenshot-search-pair")
                     }
                 }
+                .regentGroupedList(.plain)
             }
         }
         .navigationTitle("Find screenshots")
@@ -66,7 +67,7 @@ private struct PairedScreenshotSearch: View {
 
     var body: some View {
         List {
-            Section {
+            RegentSection {
                 LabeledContent("Mac", value: connection.name)
                     .accessibilityIdentifier("screenshot-search-device")
                 if let folderError {
@@ -89,7 +90,7 @@ private struct PairedScreenshotSearch: View {
             }
 
             if !folderID.isEmpty {
-                Section {
+                RegentSection {
                     TextField("Describe a screenshot", text: $query)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -98,7 +99,7 @@ private struct PairedScreenshotSearch: View {
                         .onSubmit(startSearch)
                         .accessibilityIdentifier("screenshot-search-query")
                     if terms.utf8.count > 256 {
-                        Text("Use a shorter search.").foregroundStyle(.secondary)
+                        Text("Use a shorter search.").foregroundStyle(Color.regentTextMuted)
                     }
                     if phase.pending == nil {
                         Button("Search", systemImage: "magnifyingglass", action: startSearch)
@@ -116,10 +117,10 @@ private struct PairedScreenshotSearch: View {
 
                 switch phase {
                 case let .ready(_, results):
-                    Section("Results") {
+                    RegentSection("Results") {
                         if results.isEmpty {
                             Text("No matching screenshots.")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.regentTextMuted)
                                 .accessibilityIdentifier("screenshot-search-empty")
                         } else {
                             ForEach(results) { result in
@@ -137,12 +138,13 @@ private struct PairedScreenshotSearch: View {
                         }
                     }
                 case let .failed(message):
-                    Section { Text(message) }
+                    RegentSection { Text(message) }
                 default:
                     EmptyView()
                 }
             }
         }
+        .regentGroupedList(.plain)
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -221,6 +223,7 @@ private struct ScreenshotPreview: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .regentBackdrop(.plain)
             .navigationTitle(Text(verbatim: result.name))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -249,5 +252,6 @@ private struct ScreenshotPreview: View {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
+        .presentationBackground(Color.regentBg)
     }
 }

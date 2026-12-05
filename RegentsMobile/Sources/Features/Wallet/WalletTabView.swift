@@ -31,7 +31,7 @@ struct WalletTabView: View {
                 }
                 .padding(16)
             }
-            .background(Color.regentBg)
+            .regentBackdrop(.glows)
             .refreshable {
                 guard model.allowsLiveActions else { return }
                 await model.refreshPortfolio()
@@ -39,6 +39,7 @@ struct WalletTabView: View {
                 await model.refreshVeniceBalance()
             }
             .navigationTitle("Base Wallet")
+            .navigationBarTitleDisplayMode(.inline)
             .task(id: model.session?.smartAccountAddress) {
                 if model.isSignedIn { await model.refreshRampActivity() }
             }
@@ -90,7 +91,6 @@ struct WalletTabView: View {
 
     private var signedOutCard: some View {
         RegentEmptyState(
-            symbol: "wallet.bifold",
             title: "Your Base wallet",
             detail: "Sign in to fund your smart account, send USDC, and review requests from your agents.",
             actionTitle: "Sign In"
@@ -98,12 +98,10 @@ struct WalletTabView: View {
     }
 
     private var baseWalletHeroCard: some View {
-        let shape = RoundedRectangle(cornerRadius: RegentRadius.outer, style: .continuous)
-        return VStack(alignment: .leading, spacing: RegentSpacing.lg) {
+        VStack(alignment: .leading, spacing: RegentSpacing.lg) {
             HStack(spacing: RegentSpacing.sm) {
-                Label("BASE MAINNET", systemImage: "checkmark.shield.fill")
-                    .font(.regentMono(11, relativeTo: .caption2))
-                    .foregroundStyle(Color.regentAccent)
+                Label("Base Mainnet", systemImage: "checkmark.shield.fill")
+                    .regentEyebrowStyle(14)
                 Spacer()
                 if model.isRefreshingWallet { ProgressView().controlSize(.small) }
             }
@@ -112,7 +110,9 @@ struct WalletTabView: View {
                 Text("Smart Account")
                     .font(.regentMedium(14, relativeTo: .subheadline))
                 Text(displayBalance)
-                    .font(.regentDisplay(40, relativeTo: .largeTitle))
+                    .font(.regentNumeral(44, relativeTo: .largeTitle))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : RegentMotion.snappy, value: displayBalance)
@@ -139,12 +139,11 @@ struct WalletTabView: View {
                         Image(systemName: copiedAddress ? "checkmark" : "doc.on.doc")
                             .font(.caption.weight(.medium))
                             .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                            .symbolEffect(.bounce, value: reduceMotion ? 0 : addressCopies)
                     }
-                    .foregroundStyle(copiedAddress ? Color.regentSuccess : Color.regentText)
+                    .foregroundStyle(copiedAddress ? Color.regentSuccess : Color.regentChrome)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(.thinMaterial, in: Capsule())
+                    .background(Color.regentTrack, in: Capsule())
                     .frame(minHeight: 44)
                 }
                 .buttonStyle(RegentPressScaleButtonStyle())
@@ -158,13 +157,9 @@ struct WalletTabView: View {
                 }
             }
         }
-        .padding(RegentSpacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(Color.regentText)
-        .background(RadialGradient(colors: [Color.regentAccent.opacity(0.24), .clear],
-                                   center: .topTrailing, startRadius: 0, endRadius: 220), in: shape)
-        .background(LinearGradient(colors: [.regentSurfaceElevated, .regentSurface, .regentBg],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing), in: shape)
+        .regentCard(padding: RegentSpacing.lg)
         .overlay(alignment: .bottomTrailing) {
             RegentEmblem()
                 .fill(Color.regentAccent.opacity(0.42))
@@ -172,10 +167,6 @@ struct WalletTabView: View {
                 .padding(RegentSpacing.md)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-        }
-        .overlay {
-            shape.strokeBorder(LinearGradient(colors: [.regentAccent.opacity(0.6), .regentBorder, .regentTextMuted.opacity(0.5)],
-                                              startPoint: .topLeading, endPoint: .bottomTrailing))
         }
         .staggeredEntrance(0)
     }
@@ -203,8 +194,7 @@ struct WalletTabView: View {
         }
         .buttonStyle(RegentPressScaleButtonStyle())
         .disabled(model.session?.smartAccountAddress == nil)
-        .padding(6)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: RegentRadius.outer, style: .continuous))
+        .regentCard(padding: 6)
     }
 
     private func walletAction(_ title: String, symbol: String, busy: Bool = false) -> some View {
@@ -213,12 +203,12 @@ struct WalletTabView: View {
                 ProgressView().controlSize(.small)
             } else {
                 Image(systemName: symbol)
-                    .font(.headline)
-                    .foregroundStyle(Color.regentAccent)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.regentChrome)
             }
             Text(title)
-                .font(.regentMedium(14, relativeTo: .subheadline))
-                .foregroundStyle(Color.regentText)
+                .font(.regentSemiBold(14, relativeTo: .subheadline))
+                .foregroundStyle(Color.regentChrome)
         }
         .frame(maxWidth: .infinity, minHeight: 54)
         .contentShape(Rectangle())
@@ -227,11 +217,11 @@ struct WalletTabView: View {
     private var veniceX402Card: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.md) {
             Label("Venice credit", systemImage: "lock.icloud")
-                .font(.regentSemiBold(17))
+                .font(.regentDisplay(17, relativeTo: .headline))
                 .foregroundStyle(Color.regentText)
             if let usd = model.veniceCreditUSD {
                 Text(usd.formatted(.currency(code: "USD")))
-                    .font(.regentSemiBold(28, relativeTo: .title))
+                    .font(.regentNumeral(32, relativeTo: .title))
                     .foregroundStyle(Color.regentText)
                     .monospacedDigit()
                     .contentTransition(.numericText())
@@ -274,7 +264,7 @@ struct SendUSDCSheet: View {
         NavigationStack {
             Form {
                 if !model.agents.isEmpty {
-                    Section("Quick Pick · My Agents") {
+                    RegentSection("Quick Pick · My Agents") {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(model.agents) { agent in
@@ -282,17 +272,20 @@ struct SendUSDCSheet: View {
                                         recipientAddress = agent.walletAddress
                                     } label: {
                                         Label(agent.name, systemImage: agent.kind.systemSymbol)
-                                            .font(.regentMedium(13))
+                                            .font(.regentSemiBold(13))
+                                            .foregroundStyle(Color.regentChrome)
+                                            .padding(.horizontal, 12)
+                                            .frame(minHeight: 36)
+                                            .background(Color.regentTrack, in: Capsule())
                                     }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
+                                    .buttonStyle(RegentPressScaleButtonStyle())
                                 }
                             }
                         }
                     }
                 }
 
-                Section("Base USDC Transfer (Gasless Paymaster)") {
+                RegentSection("Base USDC Transfer (Gasless Paymaster)") {
                     HStack {
                         TextField("0x… recipient on Base", text: $recipientAddress)
                             .font(.regentMono(13))
@@ -324,14 +317,14 @@ struct SendUSDCSheet: View {
                 }
 
                 if let localError {
-                    Section {
+                    RegentSection {
                         Text(localError)
                             .font(.regentBody(13))
                             .foregroundStyle(Color.regentError)
                     }
                 }
 
-                Section {
+                RegentSection {
                     Button {
                         Task { await submitTransfer() }
                     } label: {
@@ -345,8 +338,7 @@ struct SendUSDCSheet: View {
                     .disabled(!model.allowsLiveActions || isSending || EVMAddress(recipientAddress) == nil || enteredAmount == nil)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.plain)
             .navigationTitle("Send Base USDC")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -391,8 +383,8 @@ struct ReceiveUSDCSheet: View {
             ScrollView {
                 VStack(spacing: 20) {
                     Text("Send USDC or ETH on Base Mainnet only.")
-                        .font(.regentBody(14))
-                        .foregroundStyle(Color.regentTextMuted)
+                        .font(.regentBody(16))
+                        .foregroundStyle(Color.regentText)
                         .multilineTextAlignment(.center)
 
                     QRCodeView(payload: address)
@@ -425,7 +417,7 @@ struct ReceiveUSDCSheet: View {
                 }
                 .padding(.top, 24)
             }
-            .background(Color.regentBg)
+            .regentBackdrop(.plain)
             .navigationTitle("Receive on Base")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -437,6 +429,7 @@ struct ReceiveUSDCSheet: View {
         .presentationDetents([.height(490), .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(24)
+        .presentationBackground(Color.regentBg)
     }
 }
 
@@ -454,7 +447,7 @@ private struct VeniceX402TopUpSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Base USDC x402 Top-Up") {
+                RegentSection("Base USDC x402 Top-Up") {
                     TextField("Amount (USDC)", text: $amountText)
                         .keyboardType(.decimalPad)
                         .font(.regentMono(16))
@@ -470,14 +463,14 @@ private struct VeniceX402TopUpSheet: View {
                 }
 
                 if let localError {
-                    Section {
+                    RegentSection {
                         Text(localError)
                             .font(.regentBody(13))
                             .foregroundStyle(Color.regentError)
                     }
                 }
 
-                Section {
+                RegentSection {
                     Button {
                         Task { await topUp() }
                     } label: {
@@ -491,8 +484,7 @@ private struct VeniceX402TopUpSheet: View {
                     .disabled(!model.allowsLiveActions || isSubmitting || enteredAmount == nil)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.plain)
             .navigationTitle("Top Up Venice")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -504,6 +496,7 @@ private struct VeniceX402TopUpSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(24)
+        .presentationBackground(Color.regentBg)
     }
 
     private func topUp() async {

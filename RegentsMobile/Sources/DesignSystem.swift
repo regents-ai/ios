@@ -1,36 +1,116 @@
 import CoreImage.CIFilterBuiltins
+import Observation
 import RegentsCore
 import SwiftUI
 import UIKit
 
-// MARK: - Regent Color System (Adaptive Light/Dark via Assets.xcassets)
+// MARK: - Chapters
 
-extension Color {
-    static let regentBg = Color("RegentBg")
-    static let regentSurface = Color("RegentSurface")
-    static let regentSurfaceElevated = Color("RegentSurfaceElevated")
-    static let regentBorder = Color("RegentBorder")
-    static let regentText = Color("RegentText")
-    static let regentTextMuted = Color("RegentTextMuted")
-    static let regentAccent = Color("RegentAccent")
-    static let regentOnAccent = Color("RegentOnAccent")
-    static let regentSuccess = Color("RegentSuccess")
-    static let regentError = Color("RegentError")
-    static let regentWarning = Color("RegentWarning")
-}
+/// Each tab reads in one key colour; its glows and field art take the chapter's darker glow and ramp.
+enum RegentChapter: CaseIterable, Sendable {
+    case lilac, coral, lime
 
-// MARK: - Geist Typography with Dynamic Type Scaling
-
-extension Font {
-    static func regentDisplay(_ size: CGFloat = 24, relativeTo textStyle: TextStyle = .title2) -> Font {
-        .custom("GeistPixel-Circle", size: size, relativeTo: textStyle)
+    var key: Color {
+        switch self {
+        case .lilac: Color(hex: 0x968EF1)
+        case .coral: Color(hex: 0xEB7D81)
+        case .lime: Color(hex: 0xC9F56C)
+        }
     }
 
-    static func regentBody(_ size: CGFloat = 15, relativeTo textStyle: TextStyle = .body) -> Font {
+    var glow: Color {
+        switch self {
+        case .lilac: Color(hex: 0x422E8E)
+        case .coral: Color(hex: 0x8F3842)
+        case .lime: Color(hex: 0x526527)
+        }
+    }
+
+    var glowRest: Color {
+        switch self {
+        case .lilac: Color(hex: 0x2E2454)
+        case .coral: Color(hex: 0x382124)
+        case .lime: Color(hex: 0x303621)
+        }
+    }
+
+    /// Eight stops, coolest to hottest, used only by field art.
+    var ramp: [Color] {
+        let stops: [UInt32] = switch self {
+        case .lilac: [0x2B234B, 0x5138C7, 0x6A82DF, 0x6BA584, 0x568320, 0x6F9B41, 0xBDEFE8, 0xE3C976]
+        case .coral: [0x4F262A, 0xA03936, 0xB76038, 0x849B3D, 0x3AD457, 0x2EAF9B, 0x4891EE, 0xA9FFFA]
+        case .lime: [0x2C4423, 0x4E792A, 0x856A3D, 0xC34D5F, 0xA85597, 0x7E69F0, 0xA1BCF8, 0xB5E4FB]
+        }
+        return stops.map(Color.init(hex:))
+    }
+}
+
+@MainActor @Observable
+final class RegentStage {
+    static let shared = RegentStage()
+    var chapter: RegentChapter = .lilac
+
+    private init() {}
+}
+
+// MARK: - Colour
+
+extension Color {
+    fileprivate init(hex: UInt32) {
+        self.init(
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255
+        )
+    }
+
+    static let regentBg = Color(hex: 0x1C1C1C)
+    static let regentSurface = Color(hex: 0x232323)
+
+    @MainActor static var regentText: Color { RegentStage.shared.chapter.key }
+    @MainActor static var regentAccent: Color { RegentStage.shared.chapter.key }
+    @MainActor static var regentRule: Color { RegentStage.shared.chapter.key }
+    @MainActor static var regentGlow: Color { RegentStage.shared.chapter.glow }
+    @MainActor static var regentGlowRest: Color { RegentStage.shared.chapter.glowRest }
+    static let regentOnAccent = Color(hex: 0x1C1C1C)
+
+    static let regentTextMuted = Color.white.opacity(0.62)
+    static let regentBorder = Color.white.opacity(0.07)
+    static let regentChrome = Color.white
+    static let regentOnChrome = Color(hex: 0x1C1C1C)
+    static let regentChromePressed = Color(hex: 0xBEBEBE)
+    static let regentScrim = Color(hex: 0x1C1C1C).opacity(0.65)
+    static let regentTrack = Color.white.opacity(0.15)
+    static let regentPillDone = Color.white.opacity(0.27)
+
+    static let regentSuccess = Color(hex: 0xABFAF2)
+    static let regentWarning = Color(hex: 0xE9C572)
+    static let regentError = Color(hex: 0xE05B8E)
+}
+
+// MARK: - Typography with Dynamic Type Scaling
+
+extension Font {
+    /// The measured sizes assume a 0.72 em cap height; Archivo's is 0.686, so its faces scale by 1.05.
+    private static let archivoCapScale: CGFloat = 1.05
+
+    static func regentDisplay(_ size: CGFloat = 24, relativeTo textStyle: TextStyle = .title2) -> Font {
+        .custom("Archivo-ExpandedBlack", size: size * archivoCapScale, relativeTo: textStyle)
+    }
+
+    static func regentEyebrow(_ size: CGFloat = 16, relativeTo textStyle: TextStyle = .subheadline) -> Font {
+        .custom("Archivo-ExpandedMedium", size: size * archivoCapScale, relativeTo: textStyle)
+    }
+
+    static func regentNumeral(_ size: CGFloat, relativeTo textStyle: TextStyle = .largeTitle) -> Font {
+        .custom("Archivo-NarrowBlack", size: size * archivoCapScale, relativeTo: textStyle)
+    }
+
+    static func regentBody(_ size: CGFloat = 16, relativeTo textStyle: TextStyle = .body) -> Font {
         .custom("Geist-Regular", size: size, relativeTo: textStyle)
     }
 
-    static func regentMedium(_ size: CGFloat = 15, relativeTo textStyle: TextStyle = .body) -> Font {
+    static func regentMedium(_ size: CGFloat = 16, relativeTo textStyle: TextStyle = .body) -> Font {
         .custom("Geist-Medium", size: size, relativeTo: textStyle)
     }
 
@@ -43,62 +123,31 @@ extension Font {
     }
 }
 
-// MARK: - Appearance Preference
+private struct RegentEyebrowStyle: ViewModifier {
+    let size: CGFloat
 
-enum RegentAppearance: String, CaseIterable, Identifiable {
-    case system
-    case dark
-    case light
-
-    static var preferenceKey: String {
-        #if DEBUG
-        if UIPreviewMode.current != nil { return "regents.showcase.appearance" }
-        #endif
-        return "regents.appearance"
+    func body(content: Content) -> some View {
+        content
+            .font(.regentEyebrow(size))
+            .tracking(size * 1.05 * 0.05)
+            .textCase(nil)
+            .foregroundStyle(Color.regentText)
     }
+}
 
-    @MainActor static let preferenceStore: UserDefaults = {
-        #if DEBUG
-        if UIPreviewMode.current != nil {
-            guard let store = UserDefaults(suiteName: "RegentsShowcaseAppearance") else {
-                preconditionFailure("Could not open showcase preferences")
-            }
-            // Launch arguments take precedence over subsequent changes to the same key.
-            let arguments = store.volatileDomain(forName: UserDefaults.argumentDomain)
-            let theme = (arguments["regents.appearance"] as? String).flatMap(RegentAppearance.init(rawValue:))
-            store.set((theme ?? .system).rawValue, forKey: preferenceKey)
-            return store
-        }
-        #endif
-        return .standard
-    }()
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .system: "System"
-        case .dark: "Dark"
-        case .light: "Light"
-        }
-    }
-
-    var colorScheme: ColorScheme? {
-        switch self {
-        case .system: nil
-        case .dark: .dark
-        case .light: .light
-        }
+extension View {
+    /// Eyebrows and labels: the wide medium face, 0.05 em tracking, in the key colour.
+    func regentEyebrowStyle(_ size: CGFloat = 16) -> some View {
+        modifier(RegentEyebrowStyle(size: size))
     }
 }
 
 // MARK: - Geometry & Motion
 
 enum RegentRadius {
-    static let outer: CGFloat = 20
-    static let card: CGFloat = 16
-    static let control: CGFloat = 12
-    static let chip: CGFloat = 10
+    static let outer: CGFloat = 12
+    static let card: CGFloat = 12
+    static let chip: CGFloat = 12
 }
 
 enum RegentSpacing {
@@ -109,10 +158,16 @@ enum RegentSpacing {
 }
 
 enum RegentMotion {
-    static let standard = Animation.spring(duration: 0.35, bounce: 0)
-    static let momentum = Animation.spring(duration: 0.32, bounce: 0.18)
-    static let snappy = Animation.snappy(duration: 0.18)
+    static let standard = Animation.timingCurve(0.3, 0.95, 0.85, 1, duration: 0.25)
+    static let momentum = Animation.timingCurve(0.3, 0.95, 0.85, 1, duration: 0.32)
+    static let snappy = Animation.timingCurve(0.3, 0.95, 0.85, 1, duration: 0.18)
+    static let enter = Animation.timingCurve(0.3, 0.95, 0.85, 1, duration: 0.65)
+    static let fade = Animation.linear(duration: 0.77)
+    static let count = Animation.timingCurve(0.45, 0, 0.4, 1, duration: 1.95)
     static let reduceMotionCrossfade = Animation.easeOut(duration: 0.14)
+
+    static let stagger: Double = 0.1
+    static let bodyDelay: Double = 0.8
 
     static func animation(_ animation: Animation, reduceMotion: Bool) -> Animation {
         reduceMotion ? reduceMotionCrossfade : animation
@@ -121,12 +176,17 @@ enum RegentMotion {
     static func transition(reduceMotion: Bool) -> AnyTransition {
         guard !reduceMotion else { return .opacity }
         return .asymmetric(
-            insertion: .scale(scale: 0.94, anchor: .top).combined(with: .opacity),
+            insertion: .offset(y: 8).combined(with: .opacity),
             removal: .opacity
         )
     }
+
+    static func entranceDelay(_ index: Int) -> Double {
+        Double(min(max(index, 0), 6)) * stagger
+    }
 }
 
+/// Fades and rises once, then holds still.
 private struct StaggeredEntrance: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
@@ -135,13 +195,48 @@ private struct StaggeredEntrance: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(appeared ? 1 : 0)
-            .offset(y: appeared || reduceMotion ? 0 : 6)
+            .offset(y: appeared || reduceMotion ? 0 : 48)
             .onAppear {
-                // Four beats fit within 260 ms, including the final settle.
-                let delay = Double(min(max(index, 0), 3)) * 0.04
-                let settle = Animation.spring(duration: 0.14, bounce: 0).delay(delay)
-                let animation = RegentMotion.animation(settle, reduceMotion: reduceMotion)
-                withAnimation(animation) { appeared = true }
+                guard !appeared else { return }
+                let rise = RegentMotion.enter.delay(RegentMotion.entranceDelay(index))
+                withAnimation(RegentMotion.animation(rise, reduceMotion: reduceMotion)) { appeared = true }
+            }
+    }
+}
+
+/// A body line fades in alone, after its headline has landed.
+private struct BodyFadeEntrance: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+    let headlineIndex: Int
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(appeared ? 1 : 0)
+            .onAppear {
+                guard !appeared else { return }
+                let delay = RegentMotion.entranceDelay(headlineIndex) + RegentMotion.bodyDelay
+                withAnimation(RegentMotion.animation(RegentMotion.fade.delay(delay), reduceMotion: reduceMotion)) {
+                    appeared = true
+                }
+            }
+    }
+}
+
+/// A control arrives last: fade and scale from 0.8.
+private struct ControlEntrance: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+    let delay: Double
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(appeared ? 1 : 0)
+            .scaleEffect(appeared || reduceMotion ? 1 : 0.8)
+            .onAppear {
+                guard !appeared else { return }
+                let arrive = Animation.timingCurve(0.3, 0.95, 0.85, 1, duration: 0.6).delay(delay)
+                withAnimation(RegentMotion.animation(arrive, reduceMotion: reduceMotion)) { appeared = true }
             }
     }
 }
@@ -151,10 +246,20 @@ extension View {
         modifier(StaggeredEntrance(index: index))
     }
 
+    func bodyFadeEntrance(after headlineIndex: Int = 0) -> some View {
+        modifier(BodyFadeEntrance(headlineIndex: headlineIndex))
+    }
+
+    func controlEntrance(delay: Double) -> some View {
+        modifier(ControlEntrance(delay: delay))
+    }
+
     func regentSheet(detents: Set<PresentationDetent> = [.large]) -> some View {
-        presentationDetents(detents)
+        tint(Color.regentAccent)
+            .presentationDetents(detents)
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(24)
+            .presentationBackground(Color.regentBg)
     }
 }
 
@@ -175,83 +280,149 @@ struct RegentEmblem: Shape {
     }
 }
 
+/// A centred story block: headline, one body line, one pill.
 struct RegentEmptyState: View {
-    let symbol: String
     let title: String
     let detail: String
     let actionTitle: String
     let action: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: RegentSpacing.md) {
-            Image(systemName: symbol)
-                .font(.title2.weight(.medium))
-                .foregroundStyle(Color.regentAccent)
-                .frame(width: 48, height: 48)
-                .background(Color.regentAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: RegentRadius.control))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                Text(title)
-                    .font(.regentSemiBold(23, relativeTo: .title2))
-                    .foregroundStyle(Color.regentText)
-                    .accessibilityAddTraits(.isHeader)
-                Text(detail)
-                    .font(.regentBody(15))
-                    .foregroundStyle(Color.regentTextMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        VStack(spacing: RegentSpacing.md) {
+            Text(title)
+                .font(.regentDisplay(24))
+                .foregroundStyle(Color.regentText)
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+                .staggeredEntrance(0)
+            Text(detail)
+                .font(.regentBody(16))
+                .lineSpacing(1.2)
+                .foregroundStyle(Color.regentText)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 300)
+                .fixedSize(horizontal: false, vertical: true)
+                .bodyFadeEntrance()
             Button(actionTitle, action: action)
-                .buttonStyle(RegentPrimaryButtonStyle())
+                .buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
+                .padding(.top, RegentSpacing.sm)
+                .controlEntrance(delay: 1.0)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
         .padding(RegentSpacing.lg)
-        .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.outer))
-        .overlay {
-            RoundedRectangle(cornerRadius: RegentRadius.outer)
-                .strokeBorder(Color.regentBorder, lineWidth: 0.5)
+    }
+}
+
+// MARK: - Grouped Lists
+
+/// A grouped section on surface, with key-colour rules, an eyebrow header and a white hint footer.
+struct RegentSection<Content: View, Header: View, Footer: View>: View {
+    private let content: Content
+    private let header: Header
+    private let footer: Footer
+
+    init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Header, @ViewBuilder footer: () -> Footer) {
+        self.content = content()
+        self.header = header()
+        self.footer = footer()
+    }
+
+    var body: some View {
+        Section {
+            content
+        } header: {
+            header.regentEyebrowStyle(14)
+        } footer: {
+            footer
+                .font(.regentBody(13, relativeTo: .footnote))
+                .foregroundStyle(Color.regentTextMuted)
         }
-        .staggeredEntrance(0)
+        .listRowBackground(Color.regentSurface)
+        .listRowSeparatorTint(Color.regentRule)
+        .listSectionSeparator(.hidden)
+    }
+}
+
+extension RegentSection where Header == EmptyView, Footer == EmptyView {
+    init(@ViewBuilder content: () -> Content) {
+        self.init(content: content, header: { EmptyView() }, footer: { EmptyView() })
+    }
+}
+
+extension RegentSection where Footer == EmptyView {
+    init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Header) {
+        self.init(content: content, header: header, footer: { EmptyView() })
+    }
+}
+
+extension RegentSection where Header == EmptyView {
+    init(@ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
+        self.init(content: content, header: { EmptyView() }, footer: footer)
+    }
+}
+
+extension RegentSection where Header == Text, Footer == EmptyView {
+    init(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+        self.init(content: content, header: { Text(titleKey) }, footer: { EmptyView() })
+    }
+
+    @_disfavoredOverload
+    init<S: StringProtocol>(_ title: S, @ViewBuilder content: () -> Content) {
+        self.init(content: content, header: { Text(title) }, footer: { EmptyView() })
+    }
+}
+
+extension View {
+    /// A grouped Form or List on the page's backdrop, its rows in Geist and the key colour.
+    func regentGroupedList(_ backdrop: RegentBackdropStyle = .plain) -> some View {
+        scrollContentBackground(.hidden)
+            .font(.regentBody(16))
+            .foregroundStyle(Color.regentText)
+            .regentBackdrop(backdrop)
     }
 }
 
 // MARK: - Reusable Surfaces & Controls (44pt+ Targets, Reduce Motion Safe)
 
 struct RegentCardModifier: ViewModifier {
-    var elevated: Bool = false
     var padding: CGFloat = 16
 
     func body(content: Content) -> some View {
         content
             .padding(padding)
-            .background(elevated ? Color.regentSurfaceElevated : Color.regentSurface)
-            .clipShape(RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
+            .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)
-                    .strokeBorder(Color.regentBorder.opacity(0.65), lineWidth: 1)
+                    .strokeBorder(Color.regentBorder, lineWidth: 1)
             )
     }
 }
 
 extension View {
-    func regentCard(elevated: Bool = false, padding: CGFloat = 16) -> some View {
-        modifier(RegentCardModifier(elevated: elevated, padding: padding))
+    func regentCard(padding: CGFloat = 16) -> some View {
+        modifier(RegentCardModifier(padding: padding))
     }
 }
 
+/// The white pill. Fills its container unless it hugs its label.
 struct RegentPrimaryButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
+    var fillsWidth = true
 
     func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed && isEnabled
         configuration.label
-            .font(.regentSemiBold(15, relativeTo: .callout))
-            .foregroundStyle(Color.regentOnAccent)
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .padding(.horizontal, 16)
-            .background(Color.regentAccent.opacity(isEnabled ? 1 : 0.45))
-            .clipShape(RoundedRectangle(cornerRadius: RegentRadius.control, style: .continuous))
-            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.9 : 1)
+            .font(.regentSemiBold(16, relativeTo: .callout))
+            .foregroundStyle(Color.regentOnChrome)
+            .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: 48)
+            .padding(.horizontal, 24)
+            .background(
+                isEnabled ? (pressed ? Color.regentChromePressed : Color.regentChrome) : Color.regentPillDone,
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+            .scaleEffect(pressed && !reduceMotion ? 0.95 : 1)
             .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
@@ -262,17 +433,34 @@ struct RegentSecondaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.regentMedium(15, relativeTo: .callout))
-            .foregroundStyle(Color.regentText.opacity(isEnabled ? 1 : 0.45))
-            .frame(maxWidth: .infinity, minHeight: 46)
+            .font(.regentSemiBold(16, relativeTo: .callout))
+            .foregroundStyle(Color.regentChrome)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: 48)
             .padding(.horizontal, 16)
-            .background(Color.regentSurfaceElevated)
-            .clipShape(RoundedRectangle(cornerRadius: RegentRadius.control, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: RegentRadius.control, style: .continuous)
-                    .strokeBorder(Color.regentBorder, lineWidth: 1)
-            )
-            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1)
+            .background(Color.regentTrack, in: Capsule())
+            .contentShape(Capsule())
+            .opacity(isEnabled ? 1 : 0.45)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.95 : 1)
+            .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
+    }
+}
+
+/// A 40 pt round control on the scrim, with a white glyph, inside a 44 pt target.
+struct RegentIconButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(Color.regentChrome)
+            .frame(width: 40, height: 40)
+            .background(Color.regentScrim, in: Circle())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? 1 : 0.45)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.95 : 1)
             .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
@@ -302,6 +490,7 @@ struct PrivacyBoundaryPill: View {
         case .boundless: "Boundless MPP"
         }
     }
+    private var tone: Color { boundary.leavesDevice ? Color.regentAccent : Color.regentSuccess }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showExplanation = false
 
@@ -314,17 +503,14 @@ struct PrivacyBoundaryPill: View {
                     .font(.caption.weight(.semibold))
                     .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 Text(compactLabel)
-                    .font(.regentMono(11, relativeTo: .caption2))
+                    .font(.regentDisplay(13, relativeTo: .caption))
+                    .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .foregroundStyle(boundary.leavesDevice ? Color.regentAccent : Color.regentSuccess)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                (boundary.leavesDevice ? Color.regentAccent : Color.regentSuccess)
-                    .opacity(0.12)
-            )
-            .clipShape(Capsule())
+            .foregroundStyle(tone)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(tone.opacity(0.12), in: Capsule())
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -336,10 +522,11 @@ struct PrivacyBoundaryPill: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         Label(boundary.badge, systemImage: boundary.leavesDevice ? "network.badge.shield.half.filled" : "lock.shield.fill")
-                            .font(.regentSemiBold(15))
-                            .foregroundStyle(boundary.leavesDevice ? Color.regentAccent : Color.regentSuccess)
+                            .font(.regentDisplay(17, relativeTo: .headline))
+                            .foregroundStyle(tone)
                         Text(boundary.detail)
-                            .font(.regentBody(14))
+                            .font(.regentBody(16))
+                            .lineSpacing(1.2)
                             .foregroundStyle(Color.regentText)
                         if boundary.leavesDevice {
                             Text("Regents Mobile uses ephemeral direct HTTPS (no cookies or cache). To mask your IP address, route this app through a VPN such as WireGuard or Orbot in iOS Settings. iCloud Private Relay does not cover these HTTPS requests.")
@@ -351,6 +538,7 @@ struct PrivacyBoundaryPill: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
                 }
+                .regentBackdrop(.plain)
                 .navigationTitle("Chat privacy")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -360,6 +548,7 @@ struct PrivacyBoundaryPill: View {
                 }
             }
             .presentationDetents([.medium, .large])
+            .presentationBackground(Color.regentBg)
         }
     }
 }
@@ -388,7 +577,7 @@ struct QRCodeView: View {
                 .scaledToFit()
                 .padding(12)
                 .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: RegentRadius.control, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
         } else {
             ContentUnavailableView("QR Unavailable", systemImage: "qrcode")
         }

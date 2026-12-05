@@ -4,8 +4,8 @@ import WebKit
 struct GuestApplePayTerms: View {
     var body: some View {
         Text("By continuing, you agree to Coinbase’s [Guest Checkout Terms](https://www.coinbase.com/legal/guest-checkout/us), [User Agreement](https://www.coinbase.com/legal/user_agreement), and [Privacy Policy](https://www.coinbase.com/legal/privacy).")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+            .font(.regentBody(13, relativeTo: .footnote))
+            .foregroundStyle(Color.regentTextMuted)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -33,7 +33,7 @@ struct GuestApplePayCheckout: View {
                         .overlay(alignment: .top) {
                             if loading {
                                 ProgressView("Opening Coinbase…")
-                                    .padding().background(.regularMaterial, in: Capsule())
+                                    .padding().background(Color.regentScrim, in: Capsule())
                                     .allowsHitTesting(false)
                             }
                         }
@@ -49,6 +49,7 @@ struct GuestApplePayCheckout: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .presentationBackground(Color.regentBg)
     }
 }
 

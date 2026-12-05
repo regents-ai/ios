@@ -177,12 +177,11 @@ struct ChatDetailView: View {
                                 Image(systemName: "arrow.down")
                                 if hasUnreadReply { Text("New reply") }
                             }
-                            .font(.regentMedium(14))
-                            .foregroundStyle(Color.regentText)
+                            .font(.regentSemiBold(14))
+                            .foregroundStyle(Color.regentChrome)
                             .padding(.horizontal, 14)
                             .frame(minWidth: 44, minHeight: 44)
-                            .background(Color.regentSurfaceElevated, in: Capsule())
-                            .overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: 1) }
+                            .background(Color.regentScrim, in: Capsule())
                         }
                         .accessibilityLabel("Jump to latest")
                         .accessibilityValue(hasUnreadReply ? "New reply" : "")
@@ -199,6 +198,7 @@ struct ChatDetailView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composerArea }
+        .regentBackdrop(thread.messages.isEmpty ? .field(.arcs) : .plain)
         .toolbar {
             if composerFocused {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -299,7 +299,7 @@ struct ChatDetailView: View {
                     model.selectedThreadID = activeID
                 } label: {
                     Label("View reply in progress", systemImage: "bubble.left.and.bubble.right")
-                        .font(.regentMedium(14, relativeTo: .callout))
+                        .font(.regentSemiBold(14, relativeTo: .callout))
                         .frame(minHeight: 44)
                 }
                 .accessibilityHint("Opens the chat generating a reply. Your draft stays here.")
@@ -318,8 +318,7 @@ struct ChatDetailView: View {
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(Color.regentSurface)
-                            .clipShape(Capsule())
+                            .background(Color.regentSurface, in: Capsule())
                         }
                         ForEach(draft.attachments) { item in
                             HStack(spacing: 6) {
@@ -342,9 +341,7 @@ struct ChatDetailView: View {
                             .transition(RegentMotion.transition(reduceMotion: reduceMotion))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(Color.regentSurface)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().strokeBorder(Color.regentBorder.opacity(0.7), lineWidth: 1))
+                            .background(Color.regentSurface, in: Capsule())
                         }
                     }
                     .padding(.horizontal, 12)
@@ -362,11 +359,11 @@ struct ChatDetailView: View {
                         }
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(Color.regentText)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Color.regentChrome)
+                            .frame(width: 40, height: 40)
+                            .background(Color.regentScrim, in: Circle())
                             .frame(width: 44, height: 44)
-                            .background(Color.regentSurface, in: Circle())
-                            .overlay { Circle().strokeBorder(Color.regentBorder, lineWidth: 1) }
                     }
                     .disabled(draft.isImporting)
                     .accessibilityLabel("Attach local file or scan photo with on-device OCR")
@@ -380,7 +377,7 @@ struct ChatDetailView: View {
                     )
                     .textFieldStyle(.plain)
                     .lineLimit(1...((verticalSizeClass == .compact || typeSize.isAccessibilitySize) ? 3 : 6))
-                    .font(.regentBody(17))
+                    .font(.regentBody(16))
                     .foregroundStyle(Color.regentText)
                     .focused($composerFocused)
                     .onSubmit {
@@ -411,9 +408,9 @@ struct ChatDetailView: View {
                         Button(action: sendDraft) {
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(canSend ? Color.regentOnAccent : Color.regentTextMuted)
+                                .foregroundStyle(Color.regentOnChrome)
                                 .frame(width: 32, height: 32)
-                                .background(canSend ? Color.regentAccent : Color.regentSurfaceElevated, in: Circle())
+                                .background(canSend ? Color.regentChrome : Color.regentPillDone, in: Circle())
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
@@ -423,17 +420,12 @@ struct ChatDetailView: View {
                         .accessibilityLabel("Send message")
                     }
                 }
-                .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: 22))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 22)
-                        .strokeBorder(Color.regentBorder, lineWidth: 1)
-                        .allowsHitTesting(false)
-                }
+                .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(Color.regentBg)
+        .background(thread.messages.isEmpty ? Color.clear : Color.regentBg)
         .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: draft.attachments.count)
     }
 
@@ -493,14 +485,14 @@ struct ReasoningEffortPicker: View {
                     } label: {
                         Text(effort.label)
                             .font(.regentMedium(12, relativeTo: .caption))
-                            .foregroundStyle(selection == effort ? Color.regentText : Color.regentTextMuted)
+                            .foregroundStyle(selection == effort ? Color.regentOnChrome : Color.regentTextMuted)
                             .frame(maxWidth: .infinity, minHeight: 32)
                             .background {
                                 if selection == effort {
                                     if reduceMotion {
-                                        Capsule().fill(Color.regentSurfaceElevated)
+                                        Capsule().fill(Color.regentChrome)
                                     } else {
-                                        Capsule().fill(Color.regentSurfaceElevated)
+                                        Capsule().fill(Color.regentChrome)
                                             .matchedGeometryEffect(id: "effort", in: indicator)
                                     }
                                 }
@@ -513,7 +505,7 @@ struct ReasoningEffortPicker: View {
                 }
             }
             .padding(3)
-            .background(Color.regentBg.opacity(0.65), in: Capsule())
+            .background(Color.regentScrim, in: Capsule())
             .animation(RegentMotion.animation(RegentMotion.momentum, reduceMotion: reduceMotion), value: selection)
             .sensoryFeedback(.selection, trigger: selection)
         }
@@ -552,8 +544,7 @@ private struct ChatMessageRow: View {
                                 .foregroundStyle(Color.regentAccent)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
-                                .background(Color.regentSurface)
-                                .clipShape(Capsule())
+                                .background(Color.regentSurface, in: Capsule())
                         }
                     }
                 }
@@ -561,12 +552,12 @@ private struct ChatMessageRow: View {
                 HStack {
                     Spacer(minLength: 44)
                     Text(message.text.isEmpty ? "(Attachment only)" : message.text)
-                        .font(.regentBody(15))
+                        .font(.regentBody(16))
+                        .lineSpacing(1.2)
                         .foregroundStyle(Color.regentText)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(Color.regentAccent.opacity(0.14))
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
                         .textSelection(.enabled)
                         .contextMenu {
                             Button("Copy", systemImage: "doc.on.doc") {
@@ -597,13 +588,7 @@ private struct ChatMessageRow: View {
                             .font(.regentMono(12, relativeTo: .caption))
                             .foregroundStyle(Color.regentTextMuted)
                     }
-                    .padding(10)
-                    .background(Color.regentSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.regentBorder.opacity(0.6), lineWidth: 1)
-                    )
+                    .regentCard(padding: 10)
                 }
 
                 if !message.text.isEmpty {
@@ -632,7 +617,7 @@ private struct ChatMessageRow: View {
                         if message.text.isEmpty || message.interruption == .memoryPressure, !model.isStreaming {
                             Button(action: retryReply) {
                                 Label("Retry", systemImage: "arrow.clockwise")
-                                    .font(.regentMedium(14, relativeTo: .callout))
+                                    .font(.regentSemiBold(14, relativeTo: .callout))
                                     .padding(.horizontal, 6)
                                     .frame(minHeight: 44)
                                     .contentShape(Rectangle())
@@ -692,13 +677,7 @@ private struct ChatMessageRow: View {
                             .font(.regentMono(12, relativeTo: .caption))
                             .foregroundStyle(Color.regentAccent)
                     }
-                    .padding(10)
-                    .background(Color.regentSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.regentBorder.opacity(0.6), lineWidth: 1)
-                    )
+                    .regentCard(padding: 10)
                 }
             }
 
@@ -807,9 +786,7 @@ private struct ChatMessageRow: View {
             .foregroundStyle(tint)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(Color.regentSurface)
-            .clipShape(Capsule())
-            .overlay(Capsule().strokeBorder(Color.regentBorder.opacity(0.6), lineWidth: 1))
+            .background(Color.regentSurface, in: Capsule())
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -835,15 +812,15 @@ private struct EditUserMessageSheet: View {
                     .font(.regentBody(13))
                     .foregroundStyle(Color.regentTextMuted)
                 TextEditor(text: $text)
-                    .font(.regentBody(15))
+                    .font(.regentBody(16))
+                    .foregroundStyle(Color.regentText)
+                    .scrollContentBackground(.hidden)
                     .padding(10)
-                    .background(Color.regentSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.regentBorder, lineWidth: 1))
+                    .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
                 Spacer()
             }
             .padding(16)
-            .background(Color.regentBg)
+            .regentBackdrop(.plain)
             .navigationTitle("Edit Message")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -871,11 +848,12 @@ struct ToolApprovalCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            VStack(alignment: .leading, spacing: 8) {
                 Label("Base USDC Payment Draft", systemImage: "signature")
-                    .font(.regentSemiBold(14))
+                    .font(.regentDisplay(17, relativeTo: .headline))
                     .foregroundStyle(Color.regentText)
-                Spacer()
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Text(statusLabel)
                     .font(.regentMono(11, relativeTo: .caption2))
                     .foregroundStyle(statusColor)
@@ -892,8 +870,10 @@ struct ToolApprovalCard: View {
                         .foregroundStyle(Color.regentTextMuted)
                     Spacer()
                     Text(approval.recipientName)
-                        .font(.regentMedium(14))
+                        .font(.regentDisplay(17, relativeTo: .headline))
                         .foregroundStyle(Color.regentText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 Text(approval.recipientAddress)
                     .font(.regentMono(11, relativeTo: .caption2))
@@ -901,7 +881,7 @@ struct ToolApprovalCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
 
-                Divider().overlay(Color.regentBorder.opacity(0.5))
+                Rectangle().fill(Color.regentRule).frame(height: 1)
 
                 HStack {
                     Text("Amount")
@@ -910,7 +890,7 @@ struct ToolApprovalCard: View {
                     Spacer()
                     Text("$\(approval.amountUSDC) USDC")
                         .monospacedDigit()
-                        .font(.regentSemiBold(16))
+                        .font(.regentDisplay(17, relativeTo: .headline))
                         .foregroundStyle(Color.regentText)
                 }
 
@@ -954,7 +934,7 @@ struct ToolApprovalCard: View {
                 }
             }
         }
-        .regentCard(elevated: true)
+        .regentCard()
         .staggeredEntrance(0)
     }
 
@@ -1036,11 +1016,12 @@ private struct OnDeviceDownloadBanner: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label("Download Inkling for offline chat", systemImage: "arrow.down.circle")
-                    .font(.regentSemiBold(13))
+                    .font(.regentDisplay(14, relativeTo: .subheadline))
                     .foregroundStyle(Color.regentText)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Control Deck", action: openControlDeck)
-                    .font(.regentMedium(12))
+                    .font(.regentSemiBold(13))
             }
             switch model.modelInstallState {
             case .downloading(let progress):
@@ -1059,12 +1040,11 @@ private struct OnDeviceDownloadBanner: View {
                     Button("Download") {
                         Task { await model.modelManager.startDownload() }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
                 }
             }
         }
-        .regentCard(elevated: true, padding: 12)
+        .regentCard(padding: 12)
         .disabled(!model.allowsLiveActions)
     }
 }
@@ -1098,14 +1078,15 @@ private struct EmptyChatWelcomeView: View {
                     .frame(width: 48, height: 40)
                     .accessibilityHidden(true)
                 Text("Regents Chat")
-                    .font(.regentDisplay(34, relativeTo: .largeTitle))
+                    .font(.regentDisplay(28, relativeTo: .largeTitle))
                     .foregroundStyle(Color.regentText)
                     .accessibilityAddTraits(.isHeader)
                 Text(thread.toolsEnabled
                      ? "Explore your wallet, manage agents, and review payment drafts in one conversation."
                      : "Think through a question on your iPhone, or choose a private cloud model.")
                     .font(.regentBody(16))
-                    .foregroundStyle(Color.regentTextMuted)
+                    .lineSpacing(1.2)
+                    .foregroundStyle(Color.regentText)
                     .fixedSize(horizontal: false, vertical: true)
                 if hasLocalMemory && !thread.route.privacyBoundary.leavesDevice {
                     Label("Local memory active", systemImage: "memorychip")
@@ -1137,7 +1118,7 @@ private struct EmptyChatWelcomeView: View {
                             .foregroundStyle(Color.regentAccent)
                             .frame(width: 24)
                         Text(item.prompt)
-                            .font(.regentMedium(14, relativeTo: .callout))
+                            .font(.regentMedium(16, relativeTo: .callout))
                             .foregroundStyle(Color.regentText)
                             .multilineTextAlignment(.leading)
                         Spacer(minLength: 0)

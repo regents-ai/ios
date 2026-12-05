@@ -15,7 +15,7 @@ struct AgentsTabView: View {
         NavigationStack {
             List {
                 if model.allowsLiveActions || writingPreviewCheckout != nil {
-                    Section("Techtree") {
+                    RegentSection("Techtree") {
                         NavigationLink {
                             writingTrainingDestination
                         } label: {
@@ -25,12 +25,11 @@ struct AgentsTabView: View {
                     }
                 }
 
-                Section("On your Mac") {
+                RegentSection("On your Mac") {
                     NavigationLink {
                         ScreenshotSearchView(model: model)
                     } label: {
                         Label("Find screenshots", systemImage: "photo.on.rectangle.angled")
-                            .font(.regentSemiBold())
                     }
                     .accessibilityIdentifier("screenshot-search-open")
                 }
@@ -45,14 +44,14 @@ struct AgentsTabView: View {
                         .listRowSeparator(.hidden)
                 } else {
                     if !model.agentBalancesAvailable {
-                        Section {
+                        RegentSection {
                             Label("Base USDC balances are temporarily unavailable; showing cached agent list.", systemImage: "exclamationmark.triangle")
                                 .font(.regentBody(12))
                                 .foregroundStyle(Color.regentWarning)
                         }
                     }
 
-                    Section("Base wallets") {
+                    RegentSection("Base wallets") {
                         ForEach(model.agents) { agent in
                             AgentRowView(
                                 agent: agent,
@@ -74,13 +73,13 @@ struct AgentsTabView: View {
                 }
             }
             .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.glows)
             .refreshable {
                 guard model.isSignedIn, model.allowsLiveActions else { return }
                 await model.refreshAgents()
             }
             .navigationTitle("Agents")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if model.isSignedIn {
                     ToolbarItem(placement: .primaryAction) {
@@ -151,7 +150,7 @@ struct AgentsTabView: View {
 
     private var signedOutState: some View {
         RegentEmptyState(
-            symbol: "cpu", title: "Agent wallets",
+            title: "Agent wallets",
             detail: "Sign in to pair a Regent agent, track its Base balance, and receive its payment requests.",
             actionTitle: "Sign In"
         ) { model.showingSignInSheet = true }
@@ -159,7 +158,7 @@ struct AgentsTabView: View {
 
     private var emptyAgentsState: some View {
         RegentEmptyState(
-            symbol: "qrcode.viewfinder", title: "Pair your first agent",
+            title: "Pair your first agent",
             detail: "Connect an agent with a one-time SIWA code. You can also watch a Base address from the Add menu.",
             actionTitle: "Pair an Agent"
         ) { showingPairSheet = true }
@@ -219,19 +218,22 @@ private struct AgentRowView: View {
         VStack(alignment: .leading, spacing: RegentSpacing.md) {
             HStack(spacing: RegentSpacing.sm) {
                 Image(systemName: agent.kind.systemSymbol)
-                    .font(.headline)
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Color.regentAccent)
                     .frame(width: 38, height: 38)
                     .background(Color.regentAccent.opacity(0.12),
-                                in: RoundedRectangle(cornerRadius: RegentRadius.control))
+                                in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                     .accessibilityHidden(true)
                 Text(agent.name)
-                    .font(.regentSemiBold(17))
+                    .font(.regentDisplay(17, relativeTo: .headline))
                     .foregroundStyle(Color.regentText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Menu { actions } label: {
                     Image(systemName: "ellipsis")
-                        .font(.headline)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color.regentChrome)
                         .frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel("Actions for \(agent.name)")
@@ -242,7 +244,7 @@ private struct AgentRowView: View {
             layout {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(agent.trust.label)
-                        .font(.regentMedium(11, relativeTo: .caption))
+                        .font(.regentDisplay(11, relativeTo: .caption))
                         .foregroundStyle(statusColor)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -254,7 +256,7 @@ private struct AgentRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
                     Text(agent.usdcBalance.map { "$\($0)" } ?? "—")
-                        .font(.regentSemiBold(20, relativeTo: .title3))
+                        .font(.regentNumeral(24, relativeTo: .title3))
                         .foregroundStyle(Color.regentText)
                         .monospacedDigit()
                         .contentTransition(reduceMotion ? .identity : .numericText())
@@ -320,7 +322,7 @@ private struct PairAgentSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
+                RegentSection {
                     HStack(alignment: .top, spacing: RegentSpacing.sm) {
                         ForEach(Array(["Code", "Agent Auth", "Live"].enumerated()), id: \.offset) { index, title in
                             let position = index + 1
@@ -341,12 +343,12 @@ private struct PairAgentSheet: View {
                     .padding(.vertical, 5)
                 }
                 if paired {
-                    Section {
+                    RegentSection {
                         Label("Agent paired", systemImage: "checkmark.seal.fill")
                             .foregroundStyle(Color.regentSuccess)
                     }
                 } else if let issued {
-                    Section("Run on your agent") {
+                    RegentSection("Run on your agent") {
                         Text(issued.code)
                             .font(.regentMono(24, relativeTo: .title2))
                             .textSelection(.enabled)
@@ -379,7 +381,7 @@ private struct PairAgentSheet: View {
                         Link("Set up an agent signing key", destination: URL(string: "https://siwa.regents.sh/skill.md")!)
                     }
 
-                    Section("Verification") {
+                    RegentSection("Verification") {
                         switch expired ? .gone : status?.status {
                         case .awaitingConfirmation:
                             VStack(alignment: .leading, spacing: 8) {
@@ -411,7 +413,7 @@ private struct PairAgentSheet: View {
                         }
                     }
                 } else {
-                    Section("Agent Identity") {
+                    RegentSection("Agent Identity") {
                         TextField("Agent Name (e.g. Muse Alpha)", text: $name)
                         Picker("Kind", selection: $kind) {
                             ForEach(AgentKind.allCases) { item in
@@ -420,7 +422,7 @@ private struct PairAgentSheet: View {
                         }
                     }
 
-                    Section {
+                    RegentSection {
                         Button {
                             Task { await issueCode() }
                         } label: {
@@ -436,15 +438,14 @@ private struct PairAgentSheet: View {
                 }
 
                 if let localError {
-                    Section {
+                    RegentSection {
                         Text(localError)
                             .font(.regentBody(13))
                             .foregroundStyle(Color.regentError)
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.plain)
             .navigationTitle("Pair Agent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -541,7 +542,7 @@ private struct AddAgentAddressSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Address-Only Agent") {
+                RegentSection("Address-Only Agent") {
                     TextField("Name", text: $name)
                     Picker("Kind", selection: $kind) {
                         ForEach(AgentKind.allCases) { item in
@@ -555,14 +556,14 @@ private struct AddAgentAddressSheet: View {
                 }
 
                 if let localError {
-                    Section {
+                    RegentSection {
                         Text(localError)
                             .font(.regentBody(13))
                             .foregroundStyle(Color.regentError)
                     }
                 }
 
-                Section {
+                RegentSection {
                     Button {
                         Task { await addAgent() }
                     } label: {
@@ -580,8 +581,7 @@ private struct AddAgentAddressSheet: View {
                     )
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.plain)
             .navigationTitle("Add Base Address")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

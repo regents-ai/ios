@@ -35,7 +35,7 @@ struct InferenceInspectorSheet: View {
         NavigationStack {
             Form {
                 // MARK: - Sampling Presets
-                Section("Quick Presets") {
+                RegentSection("Quick Presets") {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) { presetButtons.fixedSize(horizontal: true, vertical: false) }
                         VStack(alignment: .leading, spacing: 8) { presetButtons }
@@ -45,7 +45,7 @@ struct InferenceInspectorSheet: View {
 
                 // MARK: - Inkling Reasoning Effort
                 if isLocalInkling {
-                    Section {
+                    RegentSection {
                         ReasoningEffortPicker(selection: $effort)
                     } header: {
                         Text("Inkling 2 Mini Reasoning")
@@ -55,7 +55,7 @@ struct InferenceInspectorSheet: View {
                 }
 
                 // MARK: - Sampling Sliders
-                Section {
+                RegentSection {
                     sliderRow(
                         title: "Temperature",
                         readout: parameters.temperature <= 0.0001
@@ -141,7 +141,7 @@ struct InferenceInspectorSheet: View {
                 }
 
                 // MARK: - System Prompt & Presets
-                Section {
+                RegentSection {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(SystemPromptPreset.catalog) { preset in
@@ -170,7 +170,7 @@ struct InferenceInspectorSheet: View {
 
                 // MARK: - KV Cache Controls
                 if isLocalInkling {
-                    Section("KV Prefix Cache") {
+                    RegentSection("KV Prefix Cache") {
                         LabeledContent("Resident Context Tokens", value: "\(model.engineSnapshot.kvCacheTokens)")
                         Button("Clear KV Cache") {
                             Task { await model.clearLocalKVCache() }
@@ -178,8 +178,7 @@ struct InferenceInspectorSheet: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.plain)
             .navigationTitle("Model Controls")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

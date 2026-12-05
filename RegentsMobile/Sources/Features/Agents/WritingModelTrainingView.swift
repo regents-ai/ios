@@ -31,13 +31,14 @@ struct WritingModelTrainingView: View {
                 newOrder
                 orderHistory
             } else {
-                Section {
+                RegentSection {
                     Button("Sign in", action: showSignIn)
                 } footer: {
                     Text("Sign in to request training and track your orders.")
                 }
             }
         }
+        .regentGroupedList(.glows)
         .navigationTitle("Train a writing model")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: isSignedIn) {
@@ -67,7 +68,7 @@ struct WritingModelTrainingView: View {
     }
 
     private var newOrder: some View {
-        Section {
+        RegentSection {
             TextField("X username", text: $handle, prompt: Text("@username"))
                 .keyboardType(.asciiCapable)
                 .textInputAutocapitalization(.never)
@@ -92,23 +93,23 @@ struct WritingModelTrainingView: View {
     }
 
     private var orderHistory: some View {
-        Section("Your training orders") {
+        RegentSection("Your training orders") {
             if let loadError {
-                Text(loadError).foregroundStyle(.secondary)
+                Text(loadError).foregroundStyle(Color.regentTextMuted)
                 Button("Try again") { Task { await refresh() } }
                     .disabled(isRefreshing || review != nil)
             } else if orders.isEmpty {
                 if hasLoadedOrders {
-                    Text("No training orders yet.").foregroundStyle(.secondary)
+                    Text("No training orders yet.").foregroundStyle(Color.regentTextMuted)
                 } else {
                     ProgressView("Loading orders…")
                 }
             }
             ForEach(orders) { order in
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(verbatim: "@\(order.handle)").font(.headline)
+                    Text(verbatim: "@\(order.handle)").font(.regentDisplay(17, relativeTo: .headline)).lineLimit(1)
                     Text(status(for: order.stage))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.regentTextMuted)
                         .accessibilityIdentifier("training-status")
                     if order.stage == .awaitingPayment {
                         if let quote = order.quote, quote.currency == "USD", quote.totalMinor > 0 {
@@ -117,7 +118,7 @@ struct WritingModelTrainingView: View {
                             }
                         } else {
                             Text("Pricing is unavailable. Pull to refresh.")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.regentTextMuted)
                         }
                     } else if order.stage == .needsExamples {
                         if canOpenCheckout, service.verifiedWebsiteURL(for: order) != nil {
@@ -125,10 +126,10 @@ struct WritingModelTrainingView: View {
                                 .accessibilityIdentifier("training-continue")
                         } else if !canOpenCheckout {
                             Text("Training setup is unavailable in your App Store region.")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.regentTextMuted)
                         } else {
                             Text("Training setup is unavailable. Pull to refresh.")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.regentTextMuted)
                         }
                     } else if order.stage == .ready, service.verifiedWebsiteURL(for: order) != nil {
                         Button("View results") { openOrder(order) }
@@ -149,7 +150,7 @@ struct WritingModelTrainingView: View {
     private func checkout(for order: WritingModelOrder, quote: WritingModelOrder.Quote, now: Date) -> some View {
         if now >= quote.expiresAt {
             Text("This price expired. Review the account again for a new price.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.regentTextMuted)
         } else {
             let amount = (Decimal(quote.totalMinor) / 100).formatted(.currency(code: quote.currency))
             LabeledContent("Total", value: amount)
@@ -161,10 +162,10 @@ struct WritingModelTrainingView: View {
                 .accessibilityIdentifier("training-continue")
             } else if !canOpenCheckout {
                 Text("Checkout is unavailable in your App Store region.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.regentTextMuted)
             } else {
                 Text("Checkout is unavailable. Pull to refresh.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.regentTextMuted)
             }
         }
     }

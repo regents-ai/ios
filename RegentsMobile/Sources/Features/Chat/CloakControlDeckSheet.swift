@@ -22,7 +22,7 @@ struct CloakControlDeckSheet: View {
         NavigationStack {
             List {
                 // MARK: - 1. On-Device Engine & Live Telemetry (Cloak Status + LM Studio RAM Bar)
-                Section {
+                RegentSection {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 10) {
                             Image(systemName: snap.phase.hasLoadedWeights ? "cpu.fill" : "cpu")
@@ -31,10 +31,11 @@ struct CloakControlDeckSheet: View {
                                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                                 .symbolEffect(.pulse, options: .nonRepeating, isActive: !reduceMotion && snap.phase == .loading)
                                 .frame(width: 40, height: 40)
-                                .background(phaseColor.opacity(0.10), in: RoundedRectangle(cornerRadius: RegentRadius.control))
+                                .background(phaseColor.opacity(0.10), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Inkling 2 Mini")
-                                    .font(.regentSemiBold(19, relativeTo: .title3))
+                                    .font(.regentDisplay(20, relativeTo: .title3))
+                                    .lineLimit(1)
                                     .foregroundStyle(Color.regentText)
                                 Text(snap.phase.label)
                                     .font(.regentMono(11, relativeTo: .caption2))
@@ -91,7 +92,7 @@ struct CloakControlDeckSheet: View {
                 }
 
                 // MARK: - 3. Cloak Allowed Connections Policy & Privacy Shield
-                Section {
+                RegentSection {
                     Picker("Allowed Connections", selection: $model.allowedConnections) {
                         ForEach(AllowedConnectionsPolicy.allCases) { policy in
                             Label(policy.shortTitle, systemImage: policy.symbol).tag(policy)
@@ -119,7 +120,7 @@ struct CloakControlDeckSheet: View {
                 }
 
                 // MARK: - 2. Checkpoint Storage (Download / Import Local Folder / Verify)
-                Section {
+                RegentSection {
                     checkpointSummaryRow
 
                     Button {
@@ -164,7 +165,7 @@ struct CloakControlDeckSheet: View {
                         hasLocalMemory: !model.localMemory.isEmpty,
                         toolsEnabled: thread.toolsEnabled
                     )
-                    Section("Active Guarantees · This Thread") {
+                    RegentSection("Active Guarantees · This Thread") {
                         ForEach(guarantees) { item in
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: item.symbol)
@@ -184,14 +185,14 @@ struct CloakControlDeckSheet: View {
                     }
                 }
 
-                Section("Hardware") {
+                RegentSection("Hardware") {
                     Text(model.hardwareStatus.summaryText)
                         .font(.regentBody(13))
                         .foregroundStyle(Color.regentTextMuted)
                 }
 
                 // MARK: - 5. Quick Funds Snapshot
-                Section("Balances") {
+                RegentSection("Balances") {
                     LabeledContent(
                         "Base Wallet USDC",
                         value: model.primaryHoldings.map { "$\($0.usdcBalance)" } ?? (model.isSignedIn ? "$0.00" : "Not signed in")
@@ -201,8 +202,7 @@ struct CloakControlDeckSheet: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.plain)
             .navigationTitle("Control Deck")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -233,7 +233,7 @@ struct CloakControlDeckSheet: View {
         return VStack(spacing: 2) {
             ZStack {
                 Circle().trim(from: 0, to: 0.75)
-                    .stroke(Color.regentBorder, style: stroke)
+                    .stroke(Color.regentTrack, style: stroke)
                 Circle().trim(from: 0, to: 0.75 * active)
                     .stroke(memoryColor, style: stroke)
                 Circle().trim(from: max(0, 0.75 * peak - 0.002), to: min(0.75, 0.75 * peak + 0.002))
@@ -244,20 +244,21 @@ struct CloakControlDeckSheet: View {
             .overlay {
                 VStack(spacing: 2) {
                     Text(snap.footprintCurrentGB, format: .number.precision(.fractionLength(2)))
-                        .font(.regentDisplay(29, relativeTo: .title))
+                        .font(.regentNumeral(32, relativeTo: .title))
                         .monospacedDigit()
                         .contentTransition(reduceMotion ? .identity : .numericText())
-                    Text("GB active").font(.caption)
+                    Text("GB active").font(.regentBody(12, relativeTo: .caption))
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .padding(.horizontal, 12)
             }
             Text(String(format: "%.2f GB peak", snap.footprintPeakGB))
-                .font(.caption.monospacedDigit())
+                .font(.regentBody(12, relativeTo: .caption).monospacedDigit())
                 .foregroundStyle(Color.regentTextMuted)
             Text(String(format: "of %.1f GB RAM", snap.physicalMemoryGB))
-                .font(.caption2.monospacedDigit())
+                .font(.regentBody(11, relativeTo: .caption2).monospacedDigit())
+                .foregroundStyle(Color.regentTextMuted)
         }
         .animation(reduceMotion ? nil : RegentMotion.standard, value: active)
         .animation(reduceMotion ? nil : RegentMotion.standard, value: peak)
@@ -301,8 +302,7 @@ struct CloakControlDeckSheet: View {
             .foregroundStyle(color)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(color.opacity(0.14))
-            .clipShape(Capsule())
+            .background(color.opacity(0.14), in: Capsule())
     }
 
     private func telemetryChip(title: String, value: String) -> some View {
@@ -319,8 +319,7 @@ struct CloakControlDeckSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Color.regentSurfaceElevated)
-        .clipShape(RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+        .background(Color.regentBg, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
     }
 
     @ViewBuilder

@@ -21,36 +21,40 @@ struct RequestsTabView: View {
                 if !model.isSignedIn {
                     ScrollView {
                         RegentEmptyState(
-                            symbol: "signature", title: "Payment requests",
+                            title: "Payment requests",
                             detail: "Sign in to review Base USDC requests. Each payment needs your signature.",
                             actionTitle: "Sign In"
                         ) { model.showingSignInSheet = true }
                         .padding(RegentSpacing.md)
                     }
-                    .background(Color.regentBg)
+                    .defaultScrollAnchor(.center, for: .alignment)
+                    .regentBackdrop(.field(.arcs))
                 } else if model.paymentRequests.isEmpty && model.requestsLoadState == .loaded {
                     ScrollView {
                         RegentEmptyState(
-                            symbol: "checkmark.seal", title: "You’re all caught up",
+                            title: "You’re all caught up",
                             detail: "When a paired agent requests USDC, you’ll see the amount and recipient here.",
                             actionTitle: "View Agents"
                         ) { model.selectedTab = .agents }
                         .padding(RegentSpacing.md)
                     }
-                    .background(Color.regentBg)
+                    .defaultScrollAnchor(.center, for: .alignment)
+                    .regentBackdrop(.field(.arcs))
                 } else {
                     List {
                         if case .failed(let message) = model.requestsLoadState {
-                            RegentEmptyState(symbol: "arrow.clockwise", title: "Couldn’t load requests",
+                            RegentEmptyState(title: "Couldn’t load requests",
                                              detail: message, actionTitle: "Retry") {
                                 Task { await model.refreshPaymentRequests() }
                             }
+                            .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                         } else if model.paymentRequests.isEmpty {
                             ProgressView("Loading requests…")
+                                .listRowBackground(Color.clear)
                         }
                         if !waitingRequests.isEmpty {
-                            Section("Waiting for Your Signature") {
+                            RegentSection("Waiting for Your Signature") {
                                 ForEach(waitingRequests) { request in
                                     Button {
                                         selectedRequest = request
@@ -67,7 +71,7 @@ struct RequestsTabView: View {
                         }
 
                         if !resolvedRequests.isEmpty {
-                            Section("History") {
+                            RegentSection("History") {
                                 ForEach(resolvedRequests) { request in
                                     Button {
                                         selectedRequest = request
@@ -84,8 +88,7 @@ struct RequestsTabView: View {
                         }
                     }
                     .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .background(Color.regentBg)
+                    .regentGroupedList(.glows)
                     .refreshable {
                         guard model.allowsLiveActions else { return }
                         await model.refreshPaymentRequests()
@@ -93,6 +96,7 @@ struct RequestsTabView: View {
                 }
             }
             .navigationTitle("Requests")
+            .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $selectedRequest) { request in
                 PaymentRequestDetailSheet(
                     model: model, request: request,
@@ -129,7 +133,9 @@ private struct PaymentRequestRow: View {
         VStack(alignment: .leading, spacing: RegentSpacing.sm) {
             HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.sm) {
                 Text(request.agentName)
-                    .font(.regentSemiBold(16))
+                    .font(.regentDisplay(17, relativeTo: .headline))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -154,7 +160,7 @@ private struct PaymentRequestRow: View {
             }
         }
         .foregroundStyle(Color.regentText)
-        .regentCard(elevated: waiting)
+        .regentCard()
         .overlay {
             if waiting {
                 RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)
@@ -166,7 +172,7 @@ private struct PaymentRequestRow: View {
 
     private var amount: some View {
         Text("$\(request.amount) USDC")
-            .font(.regentSemiBold(request.status == .waiting ? 24 : 16, relativeTo: .headline))
+            .font(request.status == .waiting ? .regentNumeral(28, relativeTo: .title2) : .regentDisplay(17, relativeTo: .headline))
             .monospacedDigit()
             .contentTransition(reduceMotion ? .identity : .numericText())
             .fixedSize(horizontal: false, vertical: true)
@@ -175,7 +181,7 @@ private struct PaymentRequestRow: View {
     private var status: some View {
         Label(request.status.label, systemImage: request.status == .waiting ? "clock" :
                 (request.status == .paid ? "checkmark" : "minus"))
-            .font(.regentMedium(12, relativeTo: .caption))
+            .font(.regentDisplay(12, relativeTo: .caption))
             .foregroundStyle(statusColor)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -208,33 +214,33 @@ private struct PaymentRequestDetailSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
                         Label("Base Mainnet", systemImage: "shield.lefthalf.filled")
-                            .font(.regentMedium(13, relativeTo: .caption))
+                            .font(.regentDisplay(13, relativeTo: .caption))
                             .foregroundStyle(Color.regentAccent)
                         Text("$\(request.amount) USDC")
                             .monospacedDigit()
                             .contentTransition(reduceMotion ? .identity : .numericText())
-                            .font(.regentDisplay(34, relativeTo: .largeTitle))
+                            .font(.regentNumeral(40, relativeTo: .largeTitle))
                             .foregroundStyle(Color.regentText)
                         Text("Requested by \(request.agentName)")
                             .font(.regentBody(14))
                             .foregroundStyle(Color.regentTextMuted)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .regentCard(elevated: true)
+                    .regentCard()
                     .staggeredEntrance(0)
 
                     VStack(alignment: .leading, spacing: 10) {
                         detailRow("Status", value: request.status.label)
-                        Divider().overlay(Color.regentBorder.opacity(0.5))
+                        Rectangle().fill(Color.regentRule).frame(height: 1)
                         detailRow("Recipient", value: request.to, mono: true)
-                        Divider().overlay(Color.regentBorder.opacity(0.5))
+                        Rectangle().fill(Color.regentRule).frame(height: 1)
                         detailRow("Agent Wallet", value: request.agentWallet, mono: true)
                         if !request.note.isEmpty {
-                            Divider().overlay(Color.regentBorder.opacity(0.5))
+                            Rectangle().fill(Color.regentRule).frame(height: 1)
                             detailRow("Note", value: request.note)
                         }
                         if let txHash = request.txHash {
-                            Divider().overlay(Color.regentBorder.opacity(0.5))
+                            Rectangle().fill(Color.regentRule).frame(height: 1)
                             detailRow("Transaction", value: txHash, mono: true)
                         }
                     }
@@ -252,7 +258,7 @@ private struct PaymentRequestDetailSheet: View {
                                 Task { await approveAndPay() }
                             } label: {
                                 if isWorking {
-                                    ProgressView().tint(Color.regentOnAccent)
+                                    ProgressView().tint(Color.regentOnChrome)
                                 } else {
                                     Text("Sign & Pay $\(request.amount) USDC")
                                 }
@@ -270,7 +276,7 @@ private struct PaymentRequestDetailSheet: View {
                 }
                 .padding(20)
             }
-            .background(Color.regentBg)
+            .regentBackdrop(.glows)
             .navigationTitle("Payment Request")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

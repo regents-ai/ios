@@ -14,20 +14,20 @@ struct CloudRequestReviewSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Destination") {
+                RegentSection("Destination") {
                     LabeledContent("Provider", value: prepared.providerName)
                     LabeledContent("Model", value: prepared.modelName)
                     LabeledContent("Transport", value: prepared.transport)
                 }
 
-                Section("Exact Outgoing Message") {
+                RegentSection("Exact Outgoing Message") {
                     Text(prepared.outgoingText)
                         .font(.regentBody(14))
                         .foregroundStyle(Color.regentText)
                         .textSelection(.enabled)
                 }
 
-                Section("Privacy Shield") {
+                RegentSection("Privacy Shield") {
                     HStack {
                         Image(systemName: prepared.replacementCount > 0 ? "checkmark.shield.fill" : "shield")
                             .foregroundStyle(prepared.replacementCount > 0 ? Color.regentSuccess : Color.regentTextMuted)
@@ -59,7 +59,7 @@ struct CloudRequestReviewSheet: View {
                         .foregroundStyle(Color.regentTextMuted)
                 }
 
-                Section("Included Context") {
+                RegentSection("Included Context") {
                     Text(prepared.priorTurnCount == 0
                          ? "No earlier messages included."
                          : "Includes \(prepared.priorTurnCount) earlier messages.")
@@ -84,7 +84,7 @@ struct CloudRequestReviewSheet: View {
                     }
                 }
 
-                Section {
+                RegentSection {
                     Button("Send to \(prepared.providerName)") {
                         onSend()
                     }
@@ -93,8 +93,7 @@ struct CloudRequestReviewSheet: View {
                     .listRowBackground(Color.clear)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.plain)
             .navigationTitle("Review Cloud Request")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -106,6 +105,7 @@ struct CloudRequestReviewSheet: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(24)
+        .presentationBackground(Color.regentBg)
     }
 }
 
@@ -119,7 +119,7 @@ struct SentCloudReceiptSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Request details") {
+                RegentSection("Request details") {
                     if !receipt.hasConfirmedTransmission {
                         Text("An earlier version recorded this request before checking whether it left your iPhone.")
                     }
@@ -129,13 +129,13 @@ struct SentCloudReceiptSheet: View {
                     LabeledContent(receipt.hasConfirmedTransmission ? "Sent At" : "Prepared At", value: receipt.sentAt.formatted(date: .abbreviated, time: .shortened))
                 }
 
-                Section(receipt.hasConfirmedTransmission ? "Text sent" : "Prepared text") {
+                RegentSection(receipt.hasConfirmedTransmission ? "Text sent" : "Prepared text") {
                     Text(receipt.outgoingText)
                         .font(.regentBody(14))
                         .textSelection(.enabled)
                 }
 
-                Section("Privacy Shield & Restoration") {
+                RegentSection("Privacy Shield & Restoration") {
                     LabeledContent("Shielded Details", value: "\(receipt.replacementCount)")
                     LabeledContent("Restored in Reply", value: "\(receipt.restoredPlaceholderCount)")
                     Label(receipt.localContextExcludedNote, systemImage: "lock.iphone")
@@ -160,7 +160,7 @@ struct SentCloudReceiptSheet: View {
                     }
                 }
 
-                Section(receipt.hasConfirmedTransmission ? "Sent messages (\(receipt.wireMessages.count))" : "Prepared messages (\(receipt.wireMessages.count))") {
+                RegentSection(receipt.hasConfirmedTransmission ? "Sent messages (\(receipt.wireMessages.count))" : "Prepared messages (\(receipt.wireMessages.count))") {
                     DisclosureGroup("View messages", isExpanded: $showWireMessages) {
                         ForEach(receipt.wireMessages) { msg in
                             VStack(alignment: .leading, spacing: 4) {
@@ -176,8 +176,7 @@ struct SentCloudReceiptSheet: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.regentBg)
+            .regentGroupedList(.plain)
             .navigationTitle(receipt.hasConfirmedTransmission ? "What Regents Sent" : "Earlier Cloud Request")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -189,5 +188,6 @@ struct SentCloudReceiptSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(24)
+        .presentationBackground(Color.regentBg)
     }
 }

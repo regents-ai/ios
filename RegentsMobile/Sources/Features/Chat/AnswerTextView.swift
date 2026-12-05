@@ -49,7 +49,7 @@ struct AnswerTextView: View {
                 piece.imageURL = nil
                 if run.inlinePresentationIntent?.contains(.code) == true {
                     piece.swiftUI.font = .regentMono(13, relativeTo: .callout)
-                    piece.swiftUI.backgroundColor = Color.regentSurfaceElevated
+                    piece.swiftUI.backgroundColor = Color.regentSurface
                 }
                 out.append(piece)
             }
@@ -185,14 +185,15 @@ private struct SegmentsStack: View {
                         .foregroundStyle(Color.regentTextMuted)
                         .padding(.leading, 12)
                         .overlay(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 1.5)
-                                .fill(Color.regentBorder)
+                            Capsule()
+                                .fill(Color.regentRule)
                                 .frame(width: 3)
                         }
 
                 case .rule:
-                    Divider()
-                        .overlay(Color.regentBorder.opacity(0.6))
+                    Rectangle()
+                        .fill(Color.regentRule)
+                        .frame(height: 1)
                         .padding(.vertical, 2)
 
                 case .table(let header, let rows):
@@ -208,7 +209,7 @@ private struct SegmentsStack: View {
                                 }
                             }
                             ForEach(rows.indices, id: \.self) { row in
-                                Divider().overlay(Color.regentBorder.opacity(0.6))
+                                Rectangle().fill(Color.regentRule).frame(height: 1)
                                 GridRow {
                                     ForEach(rows[row].indices, id: \.self) { col in
                                         Text(rows[row][col])
@@ -220,11 +221,10 @@ private struct SegmentsStack: View {
                                 }
                             }
                         }
-                        .background(Color.regentSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.regentBorder.opacity(0.7), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)
+                                .strokeBorder(Color.regentBorder, lineWidth: 1)
                         )
                     }
                 }
@@ -253,11 +253,11 @@ private struct CodeBlockCard: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .symbolEffect(.bounce, value: reduceMotion ? 0 : copyCount)
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                         Text(copied ? "Copied" : "Copy")
                     }
-                    .font(.regentMedium(12, relativeTo: .caption))
-                    .foregroundStyle(copied ? Color.regentSuccess : Color.regentAccent)
+                    .font(.regentSemiBold(12, relativeTo: .caption))
+                    .foregroundStyle(copied ? Color.regentSuccess : Color.regentChrome)
                     .frame(minHeight: 40)
                 }
                 .buttonStyle(RegentPressScaleButtonStyle())
@@ -265,7 +265,9 @@ private struct CodeBlockCard: View {
             }
             .textSelection(.disabled)
             .padding(.horizontal, 12)
-            .background(Color.regentSurfaceElevated)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Color.regentBorder).frame(height: 1)
+            }
 
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(verbatim: code)
@@ -276,12 +278,7 @@ private struct CodeBlockCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Color.regentSurface)
-        .clipShape(RoundedRectangle(cornerRadius: RegentRadius.card))
-        .overlay {
-            RoundedRectangle(cornerRadius: RegentRadius.card)
-                .strokeBorder(Color.regentBorder, lineWidth: 0.75)
-        }
+        .regentCard(padding: 0)
         .sensoryFeedback(.success, trigger: copyCount)
         .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: copied)
         .task(id: copyCount) {
@@ -322,11 +319,6 @@ private struct DisplayMathCard: View {
                 .padding(.vertical, 10)
         }
         .frame(maxWidth: .infinity, alignment: .center)
-        .background(Color.regentSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.regentBorder.opacity(0.6), lineWidth: 1)
-        )
+        .regentCard(padding: 0)
     }
 }
