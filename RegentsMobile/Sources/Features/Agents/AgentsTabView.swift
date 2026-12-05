@@ -227,10 +227,9 @@ private struct AgentRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 if stacked { rankLabel }
                 Text(agent.name)
-                    .font(.regentDisplay(22, relativeTo: .title3))
+                    .font(.regentDisplay(17, relativeTo: .headline))
                     .foregroundStyle(Color.regentText)
-                    .lineLimit(stacked ? 2 : 1)
-                    .truncationMode(.tail)
+                    .lineLimit(2)
                 HStack(spacing: RegentSpacing.xs) {
                     Text(agent.trust.label)
                         .font(.regentMedium(13, relativeTo: .footnote))

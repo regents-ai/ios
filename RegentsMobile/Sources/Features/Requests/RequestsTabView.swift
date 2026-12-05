@@ -136,8 +136,7 @@ private struct PaymentRequestRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(request.agentName)
                     .font(.regentDisplay(17, relativeTo: .headline))
-                    .lineLimit(stacked ? 2 : 1)
-                    .truncationMode(.tail)
+                    .lineLimit(2)
                 if !request.note.isEmpty {
                     Text(request.note)
                         .font(.regentBody(14, relativeTo: .subheadline))
