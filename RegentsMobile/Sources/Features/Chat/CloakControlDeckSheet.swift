@@ -105,6 +105,7 @@ struct CloakControlDeckSheet: View {
                         .foregroundStyle(Color.regentTextMuted)
 
                     Toggle("Privacy Shield", isOn: $model.privacyShieldPolicy.blockSecrets)
+                        .tint(Color.regentAccent)
                         .onChange(of: model.privacyShieldPolicy.blockSecrets) { _, newValue in
                             model.privacyShieldPolicy.maskEntities = newValue
                         }
@@ -114,6 +115,7 @@ struct CloakControlDeckSheet: View {
                         .foregroundStyle(Color.regentTextMuted)
 
                     Toggle("Review before sending to cloud", isOn: $model.reviewBeforeCloudSend)
+                        .tint(Color.regentAccent)
                         .disabled(!model.allowedConnections.allowsRemoteAI)
                 } header: {
                     Text("Privacy & connections")
@@ -267,10 +269,10 @@ struct CloakControlDeckSheet: View {
     }
 
     private var telemetryReadings: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            telemetryChip(title: "KV Cache", value: "\(snap.kvCacheTokens.formatted()) tok")
-            telemetryChip(title: "Decode", value: snap.lastTokensPerSecond.map { String(format: "%.1f tok/s", $0) } ?? "—")
-            telemetryChip(title: "Expert Hit", value: snap.coldExpertHitRate.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
+        RegentHairlines {
+            telemetryStat(title: "KV Cache", value: "\(snap.kvCacheTokens.formatted()) tok")
+            telemetryStat(title: "Decode", value: snap.lastTokensPerSecond.map { String(format: "%.1f tok/s", $0) } ?? "—")
+            telemetryStat(title: "Expert Hit", value: snap.coldExpertHitRate.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
         }
     }
 
@@ -305,7 +307,7 @@ struct CloakControlDeckSheet: View {
             .background(color.opacity(0.14), in: Capsule())
     }
 
-    private func telemetryChip(title: String, value: String) -> some View {
+    private func telemetryStat(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.regentMono(10, relativeTo: .caption2))
@@ -313,13 +315,11 @@ struct CloakControlDeckSheet: View {
             Text(value)
                 .monospacedDigit()
                 .contentTransition(reduceMotion ? .identity : .numericText())
-                .font(.regentMono(12, relativeTo: .caption))
+                .font(.regentNumeral(20, relativeTo: .title3))
                 .foregroundStyle(Color.regentText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color.regentBg, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder
@@ -334,6 +334,7 @@ struct CloakControlDeckSheet: View {
         case .downloading(let progress):
             VStack(alignment: .leading, spacing: 6) {
                 ProgressView(value: progress.fractionCompleted)
+                    .tint(Color.regentAccent)
                 HStack {
                     Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes))")
                         .font(.regentMono(11, relativeTo: .caption2))

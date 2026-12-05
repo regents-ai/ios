@@ -52,8 +52,9 @@ struct RegentsMobileApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        guard let title = UIFont(name: "Archivo-ExpandedBlack", size: 17 * 1.05) else {
-            preconditionFailure("Archivo-ExpandedBlack is missing from the app bundle")
+        // Inline titles sit between two buttons; the medium wide face at 14 fits every title in the app.
+        guard let title = UIFont(name: "Archivo-ExpandedMedium", size: 14 * 1.05) else {
+            preconditionFailure("Archivo-ExpandedMedium is missing from the app bundle")
         }
         UINavigationBar.appearance().titleTextAttributes = [
             .font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: title),
@@ -66,6 +67,8 @@ struct RegentsMobileApp: App {
             RootTabView(model: model)
                 .environment(appDelegate.memoryTerminations)
                 .preferredColorScheme(.dark)
+                // System chrome inherits white; switches, sliders, progress and checks set the key colour.
+                .tint(Color.regentChrome)
                 .task {
                     guard model.allowsLiveActions else { return }
                     appDelegate.attach(model: model)
@@ -107,7 +110,6 @@ struct RootTabView: View {
         TabView(selection: $model.selectedTab) {
             Tab("Chat", systemImage: "bubble.left.and.text.bubble.right", value: AppTab.chat) {
                 ChatTabView(model: model)
-                    .tint(Color.regentAccent)
                     #if DEBUG
                     .background {
                         if model.previewMode != nil {
@@ -121,21 +123,17 @@ struct RootTabView: View {
 
             Tab("Wallet", systemImage: "creditcard", value: AppTab.wallet) {
                 WalletTabView(model: model)
-                    .tint(Color.regentAccent)
             }
 
             Tab("Agents", systemImage: "cpu", value: AppTab.agents) {
                 AgentsTabView(model: model)
-                    .tint(Color.regentAccent)
             }
 
             Tab("Requests", systemImage: "bell.badge", value: AppTab.requests) {
                 RequestsTabView(model: model)
-                    .tint(Color.regentAccent)
             }
             .badge(model.waitingPaymentRequestCount)
         }
-        .tint(Color.regentChrome)
         .onChange(of: model.selectedTab, initial: true) { _, tab in
             RegentStage.shared.chapter = switch tab {
             case .chat, .requests: .lilac

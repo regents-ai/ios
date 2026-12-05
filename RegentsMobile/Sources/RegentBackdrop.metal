@@ -22,48 +22,35 @@ half3 rampColor(float value, half3 ground, device const half4 *ramp, int count) 
     return lower;
 }
 
-// Art lives in the top quarter and the bottom third; from 29% to 69% of the height the page is ground.
-float edgeMask(float y, float height) {
-    float top = 1.0 - smoothstep(0.18 * height, 0.29 * height, y);
-    float bottom = smoothstep(0.69 * height, 0.80 * height, y);
-    return max(top, bottom);
+// The ramp read through a short blur, so neighbouring stops melt together instead of banding.
+half3 softRamp(float value, half3 ground, device const half4 *ramp, int count) {
+    return 0.25h * rampColor(value - 0.08, ground, ramp, count)
+         + 0.5h * rampColor(value, ground, ramp, count)
+         + 0.25h * rampColor(value + 0.08, ground, ramp, count);
 }
 
-// A wide ridge crossing the top and a soft disc rising from the bottom-right corner; bands contract.
-float ringsField(float2 p, float2 size, float time) {
+// Concentric ripples in two edge bands, drifting toward the middle and fading. The top band hangs from
+// the top edge; the bottom band rests on the floor, the top of the tab bar or composer, and fades out
+// before it, so nothing below the floor sits on art. A tall floor inset (the keyboard) hides the bottom band.
+float arcsField(float2 p, float2 size, float time, float clearBottom) {
     float w = size.x;
     float h = size.y;
-    float phase = time / 5.4;
-
-    float2 ringCentre = float2(0.62 * w, -1.6 * w);
-    float ringRadius = 1.6 * w - 0.02 * h;
-    float ridgeDistance = abs(length(p - ringCentre) - ringRadius);
-    float ridge = exp(-(ridgeDistance * ridgeDistance) / (2.0 * 58.0 * 58.0));
-    ridge *= 0.86 + 0.14 * cos(tau * (ridgeDistance / 72.0 + phase));
-
-    float2 discCentre = float2(1.05 * w, h + 0.12 * w - 14.0 * sin(tau * phase));
-    float discDistance = length(p - discCentre);
-    float disc = 1.0 - smoothstep(0.0, 0.85 * w, discDistance);
-    disc *= 0.86 + 0.14 * cos(tau * (discDistance / 72.0 + phase));
-
-    float haze = 0.16 * (1.0 - smoothstep(0.0, 0.55 * w, length(p - float2(0.0, h))))
-               + 0.12 * (1.0 - smoothstep(0.0, 0.5 * w, length(p)));
-    return max(max(ridge, disc), haze);
-}
-
-// Concentric ripples born at the top and bottom edges, drifting toward the middle and fading.
-float arcsField(float2 p, float2 size, float time) {
-    float w = size.x;
-    float h = size.y;
+    float floorY = h - clearBottom;
     float phase = time / 5.4;
 
     float topDistance = length(p - float2(0.5 * w, -0.6 * w)) - 0.6 * w;
-    float bottomDistance = length(p - float2(0.5 * w, h + 0.6 * w)) - 0.6 * w;
+    float bottomDistance = length(p - float2(0.5 * w, floorY + 0.6 * w)) - 0.6 * w;
     float topEnvelope = pow(1.0 - smoothstep(-40.0, 0.27 * h, topDistance), 1.2);
-    float bottomEnvelope = pow(1.0 - smoothstep(-40.0, 0.33 * h, bottomDistance), 1.2);
+    float bottomEnvelope = pow(1.0 - smoothstep(-40.0, 0.24 * h, bottomDistance), 1.2);
     float topWave = 0.5 + 0.5 * cos(tau * (topDistance / 68.0 - phase));
     float bottomWave = 0.5 + 0.5 * cos(tau * (bottomDistance / 68.0 - phase));
-    return max(topEnvelope * (0.4 + 0.6 * topWave), bottomEnvelope * (0.4 + 0.6 * bottomWave));
+
+    float topBand = 1.0 - smoothstep(0.18 * h, 0.29 * h, p.y);
+    float bottomBand = smoothstep(floorY - 0.24 * h, floorY - 0.12 * h, p.y)
+                     * (1.0 - smoothstep(floorY - 56.0, floorY - 8.0, p.y))
+                     * (1.0 - smoothstep(0.25 * h, 0.32 * h, clearBottom));
+    return max(topBand * topEnvelope * (0.7 + 0.3 * topWave),
+               bottomBand * bottomEnvelope * (0.7 + 0.3 * bottomWave));
 }
 
 float hash(float2 p) {
@@ -82,9 +69,11 @@ float grain(float2 p, float time, float art) {
 
 } // namespace regent
 
-// kind 0: corner glows breathing on a 3.8 s cycle. kind 1: rings field. kind 2: arcs field.
-[[ stitchable ]] half4 regentBackdrop(float2 position, float2 size, float time, float kind, half4 ground,
-                                      device const half4 *ramp, int rampCount, half4 glow, half4 glowRest) {
+// kind 0: corner glows breathing on a 3.8 s cycle. kind 1: field art at half strength over the ground.
+// clearBottom is the page's bottom inset in points: the tab bar, any composer and the keyboard.
+[[ stitchable ]] half4 regentBackdrop(float2 position, float2 size, float time, float kind, float clearBottom,
+                                      half4 ground, device const half4 *ramp, int rampCount,
+                                      half4 glow, half4 glowRest) {
     half3 color;
     float art;
     if (kind < 0.5) {
@@ -96,9 +85,8 @@ float grain(float2 p, float time, float art) {
         color = mix(color, bright, half(bottomRight));
         art = 0.1 * max(topLeft, bottomRight);
     } else {
-        float field = kind < 1.5 ? regent::ringsField(position, size, time) : regent::arcsField(position, size, time);
-        art = field * regent::edgeMask(position.y, size.y);
-        color = regent::rampColor(art, ground.rgb, ramp, rampCount);
+        art = 0.8 * regent::arcsField(position, size, time, clearBottom);
+        color = mix(ground.rgb, regent::softRamp(art, ground.rgb, ramp, rampCount), 0.5h);
     }
     color += half(regent::grain(position, time, art));
     return half4(color, 1.0);

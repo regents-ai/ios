@@ -28,7 +28,7 @@ struct RequestsTabView: View {
                         .padding(RegentSpacing.md)
                     }
                     .defaultScrollAnchor(.center, for: .alignment)
-                    .regentBackdrop(.field(.arcs))
+                    .regentBackdrop(.field)
                 } else if model.paymentRequests.isEmpty && model.requestsLoadState == .loaded {
                     ScrollView {
                         RegentEmptyState(
@@ -39,7 +39,7 @@ struct RequestsTabView: View {
                         .padding(RegentSpacing.md)
                     }
                     .defaultScrollAnchor(.center, for: .alignment)
-                    .regentBackdrop(.field(.arcs))
+                    .regentBackdrop(.field)
                 } else {
                     List {
                         if case .failed(let message) = model.requestsLoadState {
@@ -63,11 +63,10 @@ struct RequestsTabView: View {
                                     }
                                     .buttonStyle(RegentPressScaleButtonStyle())
                                     .accessibilityHint("Opens the amount, recipient, and payment details.")
-                                    .listRowBackground(Color.clear)
-                                    .listRowSeparator(.hidden)
-                                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                                 }
                             }
+                            .unboxed()
                         }
 
                         if !resolvedRequests.isEmpty {
@@ -80,11 +79,10 @@ struct RequestsTabView: View {
                                     }
                                     .buttonStyle(RegentPressScaleButtonStyle())
                                     .accessibilityHint("Opens the amount, recipient, and payment details.")
-                                    .listRowBackground(Color.clear)
-                                    .listRowSeparator(.hidden)
-                                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                                 }
                             }
+                            .unboxed()
                         }
                     }
                     .listStyle(.plain)
@@ -127,60 +125,51 @@ private struct PaymentRequestRow: View {
     let request: MobilePaymentRequest
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let waiting = request.status == .waiting
-        VStack(alignment: .leading, spacing: RegentSpacing.sm) {
-            HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.sm) {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: RegentSpacing.sm))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: RegentSpacing.md))
+        layout {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(request.agentName)
                     .font(.regentDisplay(17, relativeTo: .headline))
-                    .lineLimit(1)
+                    .lineLimit(stacked ? 2 : 1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.regentTextMuted)
-                    .accessibilityHidden(true)
-            }
-            if !request.note.isEmpty {
-                Text(request.note)
-                    .font(.regentBody(14, relativeTo: .subheadline))
-                    .foregroundStyle(Color.regentTextMuted)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    amount
-                    Spacer(minLength: RegentSpacing.sm)
-                    status
+                if !request.note.isEmpty {
+                    Text(request.note)
+                        .font(.regentBody(14, relativeTo: .subheadline))
+                        .foregroundStyle(Color.regentTextMuted)
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    amount
-                    status
-                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: stacked ? .leading : .trailing, spacing: 6) {
+                amount
+                status
             }
         }
+        .padding(.vertical, 14)
         .foregroundStyle(Color.regentText)
-        .regentCard()
-        .overlay {
-            if waiting {
-                RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)
-                    .strokeBorder(Color.regentWarning.opacity(0.5), lineWidth: 1)
-            }
-        }
         .accessibilityElement(children: .combine)
     }
 
     private var amount: some View {
         Text("$\(request.amount) USDC")
-            .font(request.status == .waiting ? .regentNumeral(28, relativeTo: .title2) : .regentDisplay(17, relativeTo: .headline))
+            .font(.regentNumeral(request.status == .waiting ? 22 : 17, relativeTo: .headline))
             .monospacedDigit()
             .contentTransition(reduceMotion ? .identity : .numericText())
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private var status: some View {
-        Label(request.status.label, systemImage: request.status == .waiting ? "clock" :
-                (request.status == .paid ? "checkmark" : "minus"))
+        // A list row would give a Label its wide icon column and move the row's hairline to the chip.
+        HStack(spacing: 4) {
+            Image(systemName: request.status == .waiting ? "clock" : (request.status == .paid ? "checkmark" : "minus"))
+                .accessibilityHidden(true)
+            Text(request.status.label)
+        }
             .font(.regentDisplay(12, relativeTo: .caption))
             .foregroundStyle(statusColor)
             .padding(.horizontal, 8)
@@ -211,40 +200,43 @@ private struct PaymentRequestDetailSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: RegentSpacing.lg) {
+                    VStack(spacing: RegentSpacing.sm) {
                         Label("Base Mainnet", systemImage: "shield.lefthalf.filled")
-                            .font(.regentDisplay(13, relativeTo: .caption))
-                            .foregroundStyle(Color.regentAccent)
-                        Text("$\(request.amount) USDC")
-                            .monospacedDigit()
-                            .contentTransition(reduceMotion ? .identity : .numericText())
-                            .font(.regentNumeral(40, relativeTo: .largeTitle))
-                            .foregroundStyle(Color.regentText)
+                            .regentEyebrowStyle(14)
+                        HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
+                            Text("$\(request.amount)")
+                                .font(.regentNumeral(64, relativeTo: .largeTitle))
+                                .monospacedDigit()
+                                .contentTransition(reduceMotion ? .identity : .numericText())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.3)
+                            Text("USDC")
+                                .font(.regentNumeral(20, relativeTo: .title3))
+                                .fixedSize()
+                        }
+                        .foregroundStyle(Color.regentAccent)
+                        .accessibilityElement(children: .combine)
                         Text("Requested by \(request.agentName)")
                             .font(.regentBody(14))
                             .foregroundStyle(Color.regentTextMuted)
+                            .multilineTextAlignment(.center)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .regentCard()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, RegentSpacing.md)
                     .staggeredEntrance(0)
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        detailRow("Status", value: request.status.label)
-                        Rectangle().fill(Color.regentRule).frame(height: 1)
-                        detailRow("Recipient", value: request.to, mono: true)
-                        Rectangle().fill(Color.regentRule).frame(height: 1)
-                        detailRow("Agent Wallet", value: request.agentWallet, mono: true)
+                    RegentHairlines {
+                        RegentFactRow("Status", value: request.status.label)
+                        RegentFactRow("Recipient", value: request.to, mono: true)
+                        RegentFactRow("Agent Wallet", value: request.agentWallet, mono: true)
                         if !request.note.isEmpty {
-                            Rectangle().fill(Color.regentRule).frame(height: 1)
-                            detailRow("Note", value: request.note)
+                            RegentFactRow("Note", value: request.note)
                         }
                         if let txHash = request.txHash {
-                            Rectangle().fill(Color.regentRule).frame(height: 1)
-                            detailRow("Transaction", value: txHash, mono: true)
+                            RegentFactRow("Transaction", value: txHash, mono: true)
                         }
                     }
-                    .regentCard()
 
                     if let localError {
                         Text(localError)
@@ -286,18 +278,6 @@ private struct PaymentRequestDetailSheet: View {
             }
         }
         .regentSheet()
-    }
-
-    private func detailRow(_ label: String, value: String, mono: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.regentMedium(12, relativeTo: .caption))
-                .foregroundStyle(Color.regentTextMuted)
-            Text(value)
-                .font(mono ? .regentMono(12, relativeTo: .caption) : .regentBody(14))
-                .foregroundStyle(Color.regentText)
-                .textSelection(.enabled)
-        }
     }
 
     private func approveAndPay() async {

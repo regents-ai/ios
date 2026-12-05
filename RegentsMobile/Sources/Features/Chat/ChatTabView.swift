@@ -36,7 +36,7 @@ struct ChatTabView: View {
                 }
                 .padding(RegentSpacing.md)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .regentBackdrop(.field(.arcs))
+                .regentBackdrop(.field)
                 .navigationTitle("Chats")
                 .navigationBarTitleDisplayMode(.inline)
                 .alert("Start a separate chat history?", isPresented: $confirmingSeparateHistory) {
@@ -70,7 +70,7 @@ struct ChatTabView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .regentBackdrop(model.activeThread == nil ? .field(.arcs) : .plain)
+            .regentBackdrop(model.activeThread == nil ? .field : .plain)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -97,7 +97,6 @@ struct ChatTabView: View {
                             }
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.regentTextMuted)
                         }
                         .font(.regentDisplay(15, relativeTo: .callout))
                         .foregroundStyle(Color.regentChrome)
@@ -273,6 +272,7 @@ private struct ThreadListSheet: View {
                         }
                     }
                 }
+                .unboxed()
                 if !otherHistories.isEmpty {
                     RegentSection("Other encrypted histories") {
                         ForEach(otherHistories, id: \.self) { url in
@@ -294,6 +294,7 @@ private struct ThreadListSheet: View {
                         if let reason = model.historySwitchUnavailableReason { Text(reason) }
                         if let historyError { Text(historyError) }
                     }
+                    .unboxed()
                 }
             }
             .onAppear { otherHistories = model.otherChatHistoryURLs() }
@@ -315,9 +316,6 @@ private struct ThreadListSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(24)
-        .presentationBackground(Color.regentBg)
+        .regentSheet(detents: [.medium, .large])
     }
 }

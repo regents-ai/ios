@@ -135,7 +135,7 @@ struct CloakHandoffSheet: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { review = nil } } }
                 }
-                .presentationBackground(Color.regentBg)
+                .regentSheet()
             }
             .alert("Cloak handoff", isPresented: Binding(get: { error != nil && review == nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
@@ -148,7 +148,7 @@ struct CloakHandoffSheet: View {
                 }
             }
         }
-        .presentationBackground(Color.regentBg)
+        .regentSheet()
     }
 
     private func prepare(_ thread: ChatThread, peer: CloakPeer.Connection, compare: Bool) {

@@ -48,8 +48,7 @@ struct GuestApplePayCheckout: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close", action: onClose) }
             }
         }
-        .presentationDragIndicator(.visible)
-        .presentationBackground(Color.regentBg)
+        .regentSheet()
     }
 }
 

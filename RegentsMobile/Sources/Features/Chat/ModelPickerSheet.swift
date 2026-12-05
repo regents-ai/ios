@@ -63,6 +63,7 @@ struct ModelPickerSheet: View {
                 } header: {
                     Text("On-device")
                 }
+                .unboxed()
 
                 // MARK: - Section 2: Venice Private & TEE
                 RegentSection {
@@ -136,6 +137,7 @@ struct ModelPickerSheet: View {
                 } footer: {
                     Text("Zero prompt retention + Privacy Shield. Authenticate with a Venice API key or your Base USDC wallet (x402) in Settings.")
                 }
+                .unboxed()
 
                 // MARK: - Section 3: Boundless MPP
                 RegentSection {
@@ -183,6 +185,7 @@ struct ModelPickerSheet: View {
                 } footer: {
                     Text("Accountless per-request inference. Configure your Boundless / Cloak gateway in Settings.")
                 }
+                .unboxed()
             }
             .regentGroupedList(.plain)
             .navigationTitle("Select Model")
@@ -203,10 +206,7 @@ struct ModelPickerSheet: View {
             }
         }
         .sensoryFeedback(.selection, trigger: pickedRoute)
-        .presentationDetents([.fraction(0.82), .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(24)
-        .presentationBackground(Color.regentBg)
+        .regentSheet(detents: [.fraction(0.82), .large])
     }
 
     private var localRuntimeDescription: String {

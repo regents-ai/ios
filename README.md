@@ -12,7 +12,7 @@ Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Rege
 
 ## Architecture
 
-- **`RegentsMobile/`** — Native Swift 6 / SwiftUI iOS 18+ application (`RegentsMobile.xcodeproj`), four-tab IA (`Chat`, `Wallet`, `Agents`, `Requests`), native APNs push handling, Coinbase hosted buy and cash out, and embedded guest Apple Pay checkout, CoreImage QR codes, adaptive Regent Light/Dark design system, and `increased-memory-limit` + `extended-virtual-addressing` entitlements for local MLX inference.
+- **`RegentsMobile/`** — Native Swift 6 / SwiftUI iOS 18+ application (`RegentsMobile.xcodeproj`), four-tab IA (`Chat`, `Wallet`, `Agents`, `Requests`), native APNs push handling, Coinbase hosted buy and cash out, and embedded guest Apple Pay checkout, CoreImage QR codes, a single dark look with its own key colour for each tab and two Archivo faces for headings and numbers, and `increased-memory-limit` + `extended-virtual-addressing` entitlements for local MLX inference.
 - **`Packages/RegentsKit/`** — Modular SwiftPM package:
   - `RegentsCore`: Base USDC exact integer math (`BaseUSDC`), validated `EVMAddress`, typed `RegentsAPIClient` matching `api-contract.openapiv3.yaml`, `InklingChatTemplate` + `InklingStreamParser`, local `RegentsToolExecutor`, and ChaCha20-Poly1305 `EncryptedChatStore`.
   - `RegentsInkling` + `LookAtMyQuantInkling`: On-device `Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB` MLX engine (streaming cold-expert runtime for 8 GB+ Apple Silicon iPhones), hardware RAM gate, and resumable Hugging Face downloader with streaming SHA-256 verification and `isExcludedFromBackup = true`.

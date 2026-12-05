@@ -103,7 +103,6 @@ struct ChatDetailView: View {
                                     composerFocused = true
                                 }
                             )
-                            .padding(.top, RegentSpacing.md)
                         } else {
                             ForEach(thread.messages) { message in
                                 ChatMessageRow(
@@ -129,7 +128,7 @@ struct ChatDetailView: View {
                     .padding(.vertical, 16)
                 }
                 .defaultScrollAnchor(thread.messages.isEmpty ? .top : .bottom, for: .initialOffset)
-                .defaultScrollAnchor(.top, for: .alignment)
+                .defaultScrollAnchor(thread.messages.isEmpty ? .center : .top, for: .alignment)
                 .scrollDismissesKeyboard(.immediately)
                 .onScrollPhaseChange { _, phase, context in
                     if phase == .interacting {
@@ -197,8 +196,8 @@ struct ChatDetailView: View {
                 }
             }
         }
+        .regentBackdrop(thread.messages.isEmpty ? .field : .plain)
         .safeAreaInset(edge: .bottom, spacing: 0) { composerArea }
-        .regentBackdrop(thread.messages.isEmpty ? .field(.arcs) : .plain)
         .toolbar {
             if composerFocused {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -359,10 +358,7 @@ struct ChatDetailView: View {
                         }
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(Color.regentChrome)
-                            .frame(width: 40, height: 40)
-                            .background(Color.regentScrim, in: Circle())
+                            .regentDisc(40)
                             .frame(width: 44, height: 44)
                     }
                     .disabled(draft.isImporting)
@@ -408,9 +404,9 @@ struct ChatDetailView: View {
                         Button(action: sendDraft) {
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(Color.regentOnChrome)
+                                .foregroundStyle(canSend ? Color.regentOnChrome : Color.regentChrome)
                                 .frame(width: 32, height: 32)
-                                .background(canSend ? Color.regentChrome : Color.regentPillDone, in: Circle())
+                                .background(canSend ? Color.regentChrome : Color.regentTrack, in: Circle())
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
@@ -1071,22 +1067,26 @@ private struct EmptyChatWelcomeView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: RegentSpacing.lg) {
-            VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+        VStack(spacing: RegentSpacing.lg) {
+            VStack(spacing: RegentSpacing.sm) {
                 RegentEmblem()
                     .foregroundStyle(Color.regentAccent)
-                    .frame(width: 48, height: 40)
+                    .frame(width: 40, height: 24)
+                    .padding(.bottom, RegentSpacing.xs)
                     .accessibilityHidden(true)
                 Text("Regents Chat")
-                    .font(.regentDisplay(28, relativeTo: .largeTitle))
+                    .font(.regentDisplay(24))
                     .foregroundStyle(Color.regentText)
+                    .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                 Text(thread.toolsEnabled
                      ? "Explore your wallet, manage agents, and review payment drafts in one conversation."
                      : "Think through a question on your iPhone, or choose a private cloud model.")
                     .font(.regentBody(16))
                     .lineSpacing(1.2)
-                    .foregroundStyle(Color.regentText)
+                    .foregroundStyle(Color.regentKeyMuted)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 300)
                     .fixedSize(horizontal: false, vertical: true)
                 if hasLocalMemory && !thread.route.privacyBoundary.leavesDevice {
                     Label("Local memory active", systemImage: "memorychip")
@@ -1101,14 +1101,15 @@ private struct EmptyChatWelcomeView: View {
 
             if showSuggestions {
                 suggestionButtons
+                    .staggeredEntrance(1)
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var suggestionButtons: some View {
-        VStack(spacing: 8) {
-            ForEach(suggestions.indices, id: \.self) { index in
-                let item = suggestions[index]
+        RegentHairlines {
+            ForEach(suggestions, id: \.prompt) { item in
                 Button {
                     onSelectPrompt(item.prompt)
                 } label: {
@@ -1124,13 +1125,12 @@ private struct EmptyChatWelcomeView: View {
                         Spacer(minLength: 0)
                         Image(systemName: "arrow.up.right")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.regentTextMuted)
+                            .foregroundStyle(Color.regentChrome)
                     }
-                    .regentCard(padding: 14)
+                    .padding(.vertical, 14)
                 }
                 .buttonStyle(RegentPressScaleButtonStyle())
                 .accessibilityHint("Puts this question in your message to edit or send.")
-                .staggeredEntrance(index + 1)
             }
         }
     }

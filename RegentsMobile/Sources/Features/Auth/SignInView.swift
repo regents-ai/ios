@@ -35,20 +35,26 @@ struct SignInView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: RegentSpacing.lg) {
-                    VStack(alignment: .leading, spacing: RegentSpacing.md) {
+                    VStack(spacing: RegentSpacing.sm) {
                         RegentEmblem()
                             .fill(Color.regentAccent)
-                            .frame(width: 50, height: 30)
+                            .frame(width: 40, height: 24)
+                            .padding(.bottom, RegentSpacing.xs)
                             .accessibilityHidden(true)
                         Text(stepTitle)
-                            .font(.regentDisplay(28, relativeTo: .largeTitle))
+                            .font(.regentDisplay(24))
+                            .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
                         Text(instructions)
                             .font(.regentBody(16))
                             .lineSpacing(1.2)
-                            .foregroundStyle(Color.regentText)
+                            .foregroundStyle(Color.regentKeyMuted)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 300)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(maxWidth: .infinity)
                     .staggeredEntrance(0)
 
                     if showsForm {
@@ -81,7 +87,8 @@ struct SignInView: View {
                 .padding(RegentSpacing.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .regentBackdrop(.field(.rings))
+            .defaultScrollAnchor(.center, for: .alignment)
+            .regentBackdrop(.glows)
             .foregroundStyle(Color.regentText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

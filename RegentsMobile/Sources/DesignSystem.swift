@@ -49,8 +49,15 @@ enum RegentChapter: CaseIterable, Sendable {
 final class RegentStage {
     static let shared = RegentStage()
     var chapter: RegentChapter = .lilac
+    /// Sheets currently up. Art on any page beneath the top sheet dims.
+    var sheetDepth = 0
 
     private init() {}
+}
+
+extension EnvironmentValues {
+    /// How many sheets deep a view sits: 0 on a tab page, 1 inside a sheet, 2 inside a sheet on a sheet.
+    @Entry var regentSheetLevel = 0
 }
 
 // MARK: - Colour
@@ -71,7 +78,8 @@ extension Color {
     @MainActor static var regentAccent: Color { RegentStage.shared.chapter.key }
     @MainActor static var regentRule: Color { RegentStage.shared.chapter.key }
     @MainActor static var regentGlow: Color { RegentStage.shared.chapter.glow }
-    @MainActor static var regentGlowRest: Color { RegentStage.shared.chapter.glowRest }
+    /// Body copy under a story headline.
+    @MainActor static var regentKeyMuted: Color { RegentStage.shared.chapter.key.opacity(0.7) }
     static let regentOnAccent = Color(hex: 0x1C1C1C)
 
     static let regentTextMuted = Color.white.opacity(0.62)
@@ -254,8 +262,21 @@ extension View {
         modifier(ControlEntrance(delay: delay))
     }
 
+    /// Every sheet: flat ground, rounded top, and the art on the pages beneath dimmed while it is up.
     func regentSheet(detents: Set<PresentationDetent> = [.large]) -> some View {
-        tint(Color.regentAccent)
+        modifier(RegentSheet(detents: detents))
+    }
+}
+
+private struct RegentSheet: ViewModifier {
+    let detents: Set<PresentationDetent>
+    @Environment(\.regentSheetLevel) private var level
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.regentSheetLevel, level + 1)
+            .onAppear { RegentStage.shared.sheetDepth += 1 }
+            .onDisappear { RegentStage.shared.sheetDepth -= 1 }
             .presentationDetents(detents)
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(24)
@@ -298,7 +319,7 @@ struct RegentEmptyState: View {
             Text(detail)
                 .font(.regentBody(16))
                 .lineSpacing(1.2)
-                .foregroundStyle(Color.regentText)
+                .foregroundStyle(Color.regentKeyMuted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 300)
                 .fixedSize(horizontal: false, vertical: true)
@@ -320,11 +341,19 @@ struct RegentSection<Content: View, Header: View, Footer: View>: View {
     private let content: Content
     private let header: Header
     private let footer: Footer
+    private var boxed = true
 
     init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Header, @ViewBuilder footer: () -> Footer) {
         self.content = content()
         self.header = header()
         self.footer = footer()
+    }
+
+    /// Rows sit on the page itself, divided only by the key-colour hairlines.
+    func unboxed() -> Self {
+        var section = self
+        section.boxed = false
+        return section
     }
 
     var body: some View {
@@ -337,7 +366,7 @@ struct RegentSection<Content: View, Header: View, Footer: View>: View {
                 .font(.regentBody(13, relativeTo: .footnote))
                 .foregroundStyle(Color.regentTextMuted)
         }
-        .listRowBackground(Color.regentSurface)
+        .listRowBackground(boxed ? Color.regentSurface : Color.clear)
         .listRowSeparatorTint(Color.regentRule)
         .listSectionSeparator(.hidden)
     }
@@ -402,6 +431,80 @@ extension View {
     func regentCard(padding: CGFloat = 16) -> some View {
         modifier(RegentCardModifier(padding: padding))
     }
+
+    /// A white glyph on a translucent disc, visible on flat ground and on art.
+    func regentDisc(_ diameter: CGFloat) -> some View {
+        font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(Color.regentChrome)
+            .frame(width: diameter, height: diameter)
+            .background(Color.regentTrack, in: Circle())
+    }
+}
+
+/// Unboxed rows with a 1 pt key-colour hairline between each.
+struct RegentHairlines<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Group(subviews: content) { rows in
+            VStack(spacing: 0) {
+                ForEach(rows) { row in
+                    if row.id != rows.first?.id {
+                        Rectangle().fill(Color.regentRule).frame(height: 1)
+                    }
+                    row
+                }
+            }
+        }
+    }
+}
+
+/// A label and its value on one line, stacking when the value is too long to sit beside it.
+struct RegentFactRow<Value: View>: View {
+    let label: String
+    @ViewBuilder let value: Value
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.md) {
+                labelText
+                Spacer(minLength: 0)
+                value.multilineTextAlignment(.trailing)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                labelText
+                value
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var labelText: some View {
+        Text(label)
+            .font(.regentBody(14, relativeTo: .subheadline))
+            .foregroundStyle(Color.regentTextMuted)
+    }
+}
+
+extension RegentFactRow where Value == RegentFactValue {
+    init(_ label: String, value: String, mono: Bool = false) {
+        self.init(label: label) { RegentFactValue(text: value, mono: mono) }
+    }
+}
+
+struct RegentFactValue: View {
+    let text: String
+    let mono: Bool
+
+    var body: some View {
+        Text(text)
+            .font(mono ? .regentMono(13, relativeTo: .footnote) : .regentMedium(15, relativeTo: .subheadline))
+            .foregroundStyle(Color.regentChrome)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+    }
 }
 
 /// The white pill. Fills its container unless it hugs its label.
@@ -440,25 +543,6 @@ struct RegentSecondaryButtonStyle: ButtonStyle {
             .padding(.horizontal, 16)
             .background(Color.regentTrack, in: Capsule())
             .contentShape(Capsule())
-            .opacity(isEnabled ? 1 : 0.45)
-            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.95 : 1)
-            .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
-    }
-}
-
-/// A 40 pt round control on the scrim, with a white glyph, inside a 44 pt target.
-struct RegentIconButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(Color.regentChrome)
-            .frame(width: 40, height: 40)
-            .background(Color.regentScrim, in: Circle())
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
             .opacity(isEnabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.95 : 1)
             .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
@@ -547,8 +631,7 @@ struct PrivacyBoundaryPill: View {
                     }
                 }
             }
-            .presentationDetents([.medium, .large])
-            .presentationBackground(Color.regentBg)
+            .regentSheet(detents: [.medium, .large])
         }
     }
 }

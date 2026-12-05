@@ -94,6 +94,7 @@ struct InferenceInspectorSheet: View {
                             in: 0...100,
                             step: 5
                         )
+                        .tint(Color.regentAccent)
                         .accessibilityLabel("Top K")
                         .accessibilityValue(parameters.topK == 0 ? "Off" : "\(parameters.topK)")
                     }
@@ -126,6 +127,7 @@ struct InferenceInspectorSheet: View {
                             in: 128...4096,
                             step: 128
                         )
+                        .tint(Color.regentAccent)
                         .accessibilityLabel("Maximum output tokens")
                         .accessibilityValue("\(parameters.maxTokens)")
                     }
@@ -252,6 +254,7 @@ struct InferenceInspectorSheet: View {
                     .foregroundStyle(Color.regentAccent)
             }
             Slider(value: value, in: range, step: step)
+                .tint(Color.regentAccent)
                 .accessibilityLabel(title)
                 .accessibilityValue(readout)
         }

@@ -56,7 +56,7 @@ struct WritingModelTrainingPreview: View {
                     }
                 }
             }
-            .presentationBackground(Color.regentBg)
+            .regentSheet()
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

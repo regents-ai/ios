@@ -23,6 +23,7 @@ struct AgentsTabView: View {
                         }
                         .accessibilityIdentifier("writing-training-open")
                     }
+                    .unboxed()
                 }
 
                 RegentSection("On your Mac") {
@@ -33,6 +34,7 @@ struct AgentsTabView: View {
                     }
                     .accessibilityIdentifier("screenshot-search-open")
                 }
+                .unboxed()
 
                 if !model.isSignedIn {
                     signedOutState
@@ -49,12 +51,14 @@ struct AgentsTabView: View {
                                 .font(.regentBody(12))
                                 .foregroundStyle(Color.regentWarning)
                         }
+                        .unboxed()
                     }
 
                     RegentSection("Base wallets") {
-                        ForEach(model.agents) { agent in
+                        ForEach(Array(model.agents.enumerated()), id: \.element.id) { index, agent in
                             AgentRowView(
                                 agent: agent,
+                                rank: index + 1,
                                 onSendUSDC: { agentToFund = agent },
                                 onRename: {
                                     renameDraft = agent.name
@@ -65,11 +69,11 @@ struct AgentsTabView: View {
                                     Task { try? await model.removeAgent(id: agent.id) }
                                 }
                             )
-                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 8))
+                            .staggeredEntrance(index)
                         }
                     }
+                    .unboxed()
                 }
             }
             .listStyle(.plain)
@@ -206,6 +210,7 @@ private struct LiveWritingModelTrainingView: View {
 
 private struct AgentRowView: View {
     let agent: MobileAgent
+    let rank: Int
     let onSendUSDC: () -> Void
     let onRename: () -> Void
     let allowsChanges: Bool
@@ -215,59 +220,39 @@ private struct AgentRowView: View {
     @State private var copies = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: RegentSpacing.md) {
-            HStack(spacing: RegentSpacing.sm) {
-                Image(systemName: agent.kind.systemSymbol)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Color.regentAccent)
-                    .frame(width: 38, height: 38)
-                    .background(Color.regentAccent.opacity(0.12),
-                                in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
-                    .accessibilityHidden(true)
+        // At accessibility sizes the rank sits above the name so a long word keeps the full width.
+        let stacked = typeSize.isAccessibilitySize
+        HStack(spacing: 14) {
+            if !stacked { rankLabel }
+            VStack(alignment: .leading, spacing: 4) {
+                if stacked { rankLabel }
                 Text(agent.name)
-                    .font(.regentDisplay(17, relativeTo: .headline))
+                    .font(.regentDisplay(22, relativeTo: .title3))
                     .foregroundStyle(Color.regentText)
-                    .lineLimit(1)
+                    .lineLimit(stacked ? 2 : 1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Menu { actions } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color.regentChrome)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("Actions for \(agent.name)")
-            }
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                : AnyLayout(HStackLayout(alignment: .bottom, spacing: 10))
-            layout {
-                VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: RegentSpacing.xs) {
                     Text(agent.trust.label)
-                        .font(.regentDisplay(11, relativeTo: .caption))
+                        .font(.regentMedium(13, relativeTo: .footnote))
                         .foregroundStyle(statusColor)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(statusColor.opacity(0.1), in: Capsule())
                     Text(EVMAddress(agent.walletAddress)?.shortDisplay ?? agent.walletAddress)
                         .font(.regentMono(12, relativeTo: .caption))
                         .foregroundStyle(Color.regentTextMuted)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
-                    Text(agent.usdcBalance.map { "$\($0)" } ?? "—")
-                        .font(.regentNumeral(24, relativeTo: .title3))
-                        .foregroundStyle(Color.regentText)
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-                        .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: agent.usdcBalance)
-                    Text("USDC")
-                        .font(.regentMono(11, relativeTo: .caption))
-                        .foregroundStyle(Color.regentTextMuted)
-                }
+                if stacked { balance(alignment: .leading) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !stacked { balance(alignment: .trailing) }
+            Menu { actions } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.regentChrome)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel("Actions for \(agent.name)")
         }
-        .regentCard()
+        .padding(.vertical, 10)
+        .frame(minHeight: 79)
         .contentShape(Rectangle())
         .contextMenu { actions }
         .swipeActions(edge: .trailing) {
@@ -275,6 +260,27 @@ private struct AgentRowView: View {
             Button("Send", action: onSendUSDC).tint(Color.regentAccent)
         }
         .sensoryFeedback(.success, trigger: copies)
+    }
+
+    private var rankLabel: some View {
+        Text(rank, format: .number.precision(.integerLength(2)))
+            .font(.regentEyebrow(15, relativeTo: .subheadline))
+            .foregroundStyle(Color.regentKeyMuted)
+            .monospacedDigit()
+    }
+
+    private func balance(alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 0) {
+            Text(agent.usdcBalance.map { "$\($0)" } ?? "—")
+                .font(.regentNumeral(17, relativeTo: .headline))
+                .foregroundStyle(Color.regentText)
+                .monospacedDigit()
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: agent.usdcBalance)
+            Text("USDC")
+                .font(.regentMono(10, relativeTo: .caption2))
+                .foregroundStyle(Color.regentTextMuted)
+        }
     }
 
     private var statusColor: Color { agent.trust == .paired ? .regentSuccess : .regentTextMuted }

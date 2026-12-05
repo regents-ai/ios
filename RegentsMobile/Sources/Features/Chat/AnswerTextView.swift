@@ -111,9 +111,9 @@ struct AnswerTextView: View {
                 if !pendingProse.characters.isEmpty { pendingProse.append(AttributedString("\n\n")) }
                 var styled = text
                 let font: Font = switch level {
-                case 1: .regentSemiBold(20, relativeTo: .title2)
-                case 2: .regentSemiBold(18, relativeTo: .title3)
-                default: .regentSemiBold(16, relativeTo: .headline)
+                case 1: .regentDisplay(18, relativeTo: .title2)
+                case 2: .regentDisplay(16, relativeTo: .title3)
+                default: .regentDisplay(15, relativeTo: .headline)
                 }
                 styled.swiftUI.font = font
                 pendingProse.append(styled)

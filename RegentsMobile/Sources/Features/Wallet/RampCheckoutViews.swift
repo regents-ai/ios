@@ -223,7 +223,7 @@ struct RampAmountSheet: View {
             }
         }
         .interactiveDismissDisabled(busy)
-        .presentationBackground(Color.regentBg)
+        .regentSheet()
     }
 
     private var presets: some View {
@@ -275,8 +275,8 @@ struct RampAmountSheet: View {
 struct RampActivitySection: View {
     @Bindable var model: AppModel
     var body: some View {
-        VStack(alignment: .leading, spacing: RegentSpacing.md) {
-            Text("Wallet Activity").font(.regentDisplay(20, relativeTo: .title3)).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+            Text("Wallet Activity").regentEyebrowStyle(14).accessibilityAddTraits(.isHeader)
             if let error = model.rampActivityError {
                 Text(error)
                 Button("Retry Activity") { Task { await model.refreshRampActivity() } }
@@ -285,31 +285,41 @@ struct RampActivitySection: View {
             } else if model.rampActivity.isEmpty {
                 Text("Your Coinbase purchases and cash outs appear here.").font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.regentTextMuted)
             }
-            ForEach(model.rampActivity) { transaction in
-                NavigationLink(value: transaction.id) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Image(systemName: transaction.direction.icon)
-                        VStack(alignment: .leading) {
-                            Text(transaction.direction.title + " · " + transaction.displayAmount)
-                                .font(.regentDisplay(17, relativeTo: .headline))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Text(transaction.statusTitle).font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.regentTextMuted)
-                            if let date = RampTransaction.date(transaction.createdAt) {
-                                Text(date.formatted(date: .abbreviated, time: .shortened)).font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted)
+            RegentHairlines {
+                ForEach(model.rampActivity) { transaction in
+                    NavigationLink(value: transaction.id) {
+                        HStack(spacing: RegentSpacing.sm) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(transaction.direction.title)
+                                    .font(.regentDisplay(16, relativeTo: .headline))
+                                    .foregroundStyle(Color.regentText)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Text(([transaction.statusTitle] + [RampTransaction.date(transaction.createdAt)?.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }).joined(separator: " · "))
+                                    .font(.regentBody(13, relativeTo: .footnote))
+                                    .foregroundStyle(Color.regentTextMuted)
                             }
+                            Spacer(minLength: RegentSpacing.sm)
+                            Text(transaction.displayAmount)
+                                .font(.regentNumeral(17, relativeTo: .headline))
+                                .foregroundStyle(Color.regentText)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.regentChrome)
+                                .accessibilityHidden(true)
                         }
-                        Spacer()
-                        Image(systemName: "chevron.right").accessibilityHidden(true)
-                    }.frame(minHeight: 44)
+                        .padding(.vertical, 12)
+                        .frame(minHeight: 44)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
-                .accessibilityElement(children: .combine)
             }
         }
         .font(.regentBody(16))
         .foregroundStyle(Color.regentText)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .regentCard()
     }
 }
 
@@ -339,41 +349,47 @@ struct RampReceiptView: View {
                         Text(receipt.displayAmount)
                             .foregroundStyle(Color.regentText)
                             .font(.regentNumeral(40, relativeTo: .largeTitle)).monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
                             .accessibilityLabel("\(receipt.direction.title), \(receipt.displayAmount)")
                         Label(receipt.statusTitle, systemImage: statusIcon(receipt.status))
                             .font(.regentDisplay(17, relativeTo: .headline))
                             .contentTransition(reduceMotion ? .identity : .opacity)
                             .animation(reduceMotion ? nil : RegentMotion.snappy, value: receipt.status)
                         if let settled = receipt.settlement, receipt.status == .complete {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("Completed payment").font(.regentDisplay(17, relativeTo: .headline))
-                                if let fiat = settled.fiatAmount { detail(receipt.direction == .buy ? "You paid" : "Paid out", fiat + " " + settled.fiatCurrency) }
-                                if let crypto = settled.cryptoAmount { detail(receipt.direction == .buy ? "USDC received" : "USDC sold", crypto + " USDC") }
-                                if let fee = settled.fees { detail("Fees paid", fee + " " + settled.fiatCurrency) }
-                            }.frame(maxWidth: .infinity, alignment: .leading).regentCard()
-                        } else if let quote = receipt.quote {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text(receipt.status == .awaitingCheckout ? "Coinbase quote" : "Original quote").font(.regentDisplay(17, relativeTo: .headline))
-                                if let fiat = quote.fiatAmount {
-                                    detail(receipt.direction == .buy ? "You pay" : "Estimated payout", fiat + " " + quote.fiatCurrency)
+                            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                                Text("Completed payment").regentEyebrowStyle(14)
+                                RegentHairlines {
+                                    if let fiat = settled.fiatAmount { RegentFactRow(receipt.direction == .buy ? "You paid" : "Paid out", value: fiat + " " + settled.fiatCurrency) }
+                                    if let crypto = settled.cryptoAmount { RegentFactRow(receipt.direction == .buy ? "USDC received" : "USDC sold", value: crypto + " USDC") }
+                                    if let fee = settled.fees { RegentFactRow("Fees paid", value: fee + " " + settled.fiatCurrency) }
                                 }
-                                if let crypto = quote.cryptoAmount { detail(receipt.direction == .buy ? "You receive" : "You sell", crypto + " USDC") }
-                                if let fees = quote.fees { detail("Fees", fees + " " + quote.fiatCurrency) }
-                                if let expiry = RampTransaction.date(quote.expiresAt) { detail("Refresh quote by", expiry.formatted()) }
-                                if let arrival = quote.estimatedArrival { detail("Estimated arrival", RampTransaction.date(arrival)?.formatted() ?? arrival) }
-                            }.frame(maxWidth: .infinity, alignment: .leading).regentCard()
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        } else if let quote = receipt.quote {
+                            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                                Text(receipt.status == .awaitingCheckout ? "Coinbase quote" : "Original quote").regentEyebrowStyle(14)
+                                RegentHairlines {
+                                    if let fiat = quote.fiatAmount {
+                                        RegentFactRow(receipt.direction == .buy ? "You pay" : "Estimated payout", value: fiat + " " + quote.fiatCurrency)
+                                    }
+                                    if let crypto = quote.cryptoAmount { RegentFactRow(receipt.direction == .buy ? "You receive" : "You sell", value: crypto + " USDC") }
+                                    if let fees = quote.fees { RegentFactRow("Fees", value: fees + " " + quote.fiatCurrency) }
+                                    if let expiry = RampTransaction.date(quote.expiresAt) { RegentFactRow("Refresh quote by", value: expiry.formatted()) }
+                                    if let arrival = quote.estimatedArrival { RegentFactRow("Estimated arrival", value: RampTransaction.date(arrival)?.formatted() ?? arrival) }
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
                         }
                         if receipt.method == .applePay && receipt.status == .awaitingCheckout { GuestApplePayTerms() }
                         if receipt.direction == .sell, let transfer = receipt.transfer {
-                            VStack(alignment: .leading, spacing: 12) {
-                                detail("Transfer", transfer.amount + " " + transfer.currency)
-                                detail("From", receipt.walletAddress.rawValue)
-                                detail("Coinbase deposit address", transfer.address.rawValue)
-                                if let date = RampTransaction.date(transfer.expiresAt) { detail("Send before", date.formatted()) }
-                            }.frame(maxWidth: .infinity, alignment: .leading).regentCard()
+                            RegentHairlines {
+                                RegentFactRow("Transfer", value: transfer.amount + " " + transfer.currency)
+                                RegentFactRow("From", value: receipt.walletAddress.rawValue, mono: true)
+                                RegentFactRow("Coinbase deposit address", value: transfer.address.rawValue, mono: true)
+                                if let date = RampTransaction.date(transfer.expiresAt) { RegentFactRow("Send before", value: date.formatted()) }
+                            }
                         }
                         if let reason = receipt.failureReason { Label(reason, systemImage: "exclamationmark.circle") }
-                        if let address = receipt.refundAddress { detail("Refund address", address) }
+                        if let address = receipt.refundAddress { RegentFactRow("Refund address", value: address, mono: true) }
                         if receipt.status == .transferRequired, model.needsTransferCheck(receipt) {
                             Text("Your wallet may have submitted this transfer. Refresh to check its status before taking further action.")
                         }
@@ -385,21 +401,23 @@ struct RampReceiptView: View {
                         }
                         .disabled(busy || loading)
                         if busy || loading { ProgressView(busy ? "Contacting Coinbase" : "Updating receipt") }
-                        VStack(alignment: .leading, spacing: 12) {
-                            detail("Network", "Base · USDC")
-                            detail("Method", receipt.method == .applePay ? "Guest Apple Pay" : receipt.paymentMethod.map(methodName) ?? "Coinbase")
-                            if let date = RampTransaction.date(receipt.createdAt) { detail("Created", date.formatted()) }
-                            if let provider = receipt.providerId { detail("Coinbase reference", provider) }
-                            detail("Support reference", receipt.id.uuidString.lowercased())
+                        RegentHairlines {
+                            RegentFactRow("Network", value: "Base · USDC")
+                            RegentFactRow("Method", value: receipt.method == .applePay ? "Guest Apple Pay" : receipt.paymentMethod.map(methodName) ?? "Coinbase")
+                            if let date = RampTransaction.date(receipt.createdAt) { RegentFactRow("Created", value: date.formatted()) }
+                            if let provider = receipt.providerId { RegentFactRow("Coinbase reference", value: provider, mono: true) }
+                            RegentFactRow("Support reference", value: receipt.id.uuidString.lowercased(), mono: true)
                             if canRequestAlerts, [.pending, .submitted, .transferRequired].contains(receipt.status) {
                                 Button("Notify me about wallet updates") {
                                     canRequestAlerts = false
                                     Task { await RegentsAppDelegate.requestPaymentNotifications() }
                                 }
+                                .frame(minHeight: 44)
                             }
-                            if let url = receipt.explorerURL { Link("View transaction on BaseScan", destination: url) }
+                            if let url = receipt.explorerURL { Link("View transaction on BaseScan", destination: url).frame(minHeight: 44) }
                             ShareLink(item: receipt.id.uuidString.lowercased()) { Label("Share support reference", systemImage: "square.and.arrow.up") }
-                        }.frame(maxWidth: .infinity, alignment: .leading).regentCard()
+                                .frame(minHeight: 44)
+                        }
                     }
                     .font(.regentBody(16))
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -445,9 +463,11 @@ struct RampReceiptView: View {
                         if let transfer = reviewed.transfer {
                             Text("Send \(transfer.amount) USDC on Base?").font(.regentDisplay(24, relativeTo: .title2))
                             Text("Coinbase pays out after it receives this transfer.")
-                            detail("From your smart account", reviewed.walletAddress.rawValue)
-                            detail("To Coinbase", transfer.address.rawValue)
-                            if let date = RampTransaction.date(transfer.expiresAt) { detail("Deadline", date.formatted()) }
+                            RegentHairlines {
+                                RegentFactRow("From your smart account", value: reviewed.walletAddress.rawValue, mono: true)
+                                RegentFactRow("To Coinbase", value: transfer.address.rawValue, mono: true)
+                                if let date = RampTransaction.date(transfer.expiresAt) { RegentFactRow("Deadline", value: date.formatted()) }
+                            }
                         }
                     }
                     .font(.regentBody(16))
@@ -469,9 +489,7 @@ struct RampReceiptView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { signing = nil } } }
             }
-            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
-            .presentationDragIndicator(.visible)
-            .presentationBackground(Color.regentBg)
+            .regentSheet(detents: typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         }
         .sheet(isPresented: $requoting) {
             RampAmountSheet(model: model, draft: $replacement) { fresh in
@@ -535,13 +553,6 @@ struct RampReceiptView: View {
             if receipt.method == .applePay { guest = RampGuestLink(url: url) }
             else { try await model.openHostedRamp(url, id: id) }
         }
-    }
-
-    private func detail(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted)
-            Text(value).textSelection(.enabled)
-        }.accessibilityElement(children: .combine)
     }
 
     private func statusIcon(_ status: RampTransaction.Status) -> String {

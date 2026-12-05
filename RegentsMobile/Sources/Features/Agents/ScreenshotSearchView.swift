@@ -252,6 +252,6 @@ private struct ScreenshotPreview: View {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
-        .presentationBackground(Color.regentBg)
+        .regentSheet()
     }
 }

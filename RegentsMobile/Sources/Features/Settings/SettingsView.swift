@@ -42,11 +42,14 @@ struct SettingsView: View {
                         .foregroundStyle(Color.regentTextMuted)
 
                     Toggle("Block keys and seed phrases", isOn: $model.privacyShieldPolicy.blockSecrets)
+                        .tint(Color.regentAccent)
                         .sensoryFeedback(.selection, trigger: model.privacyShieldPolicy.blockSecrets)
                     Toggle("Mask identifying details", isOn: $model.privacyShieldPolicy.maskEntities)
+                        .tint(Color.regentAccent)
                         .accessibilityHint("Replaces emails, wallet addresses, ENS names, and IP addresses before sending.")
                         .sensoryFeedback(.selection, trigger: model.privacyShieldPolicy.maskEntities)
                     Toggle("Review before sending to cloud", isOn: $model.reviewBeforeCloudSend)
+                        .tint(Color.regentAccent)
                         .disabled(!model.allowedConnections.allowsRemoteAI)
 
                     VStack(alignment: .leading, spacing: 4) {
@@ -116,6 +119,7 @@ struct SettingsView: View {
                         .autocorrectionDisabled()
 
                     Toggle("Prefer Base USDC Wallet (x402)", isOn: $model.useVeniceWalletX402)
+                        .tint(Color.regentAccent)
 
                     if let balance = model.veniceCreditUSD {
                         LabeledContent("Venice credit") {
@@ -262,6 +266,7 @@ struct SettingsView: View {
         case .downloading(let progress):
             VStack(alignment: .leading, spacing: 6) {
                 ProgressView(value: progress.fractionCompleted)
+                    .tint(Color.regentAccent)
                 Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes)) · \(progress.currentFile)")
                     .font(.regentMono(11, relativeTo: .caption2))
                     .foregroundStyle(Color.regentTextMuted)
