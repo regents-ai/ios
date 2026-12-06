@@ -176,6 +176,7 @@ struct ChatDetailView: View {
                 .overlay(alignment: .bottomTrailing) {
                     if awayFromLatest && !followsLatest {
                         Button {
+                            RegentHapticEngine.shared.playPrivacyToggle()
                             followsLatest = true
                             hasUnreadReply = false
                             if let lastID = thread.messages.last?.id {
@@ -185,8 +186,17 @@ struct ChatDetailView: View {
                             }
                         } label: {
                             HStack(spacing: RegentSpacing.xs) {
+                                if model.isStreaming {
+                                    Circle()
+                                        .fill(chapter.key)
+                                        .frame(width: 6, height: 6)
+                                }
                                 Image(systemName: "arrow.down")
-                                if hasUnreadReply { Text("New reply") }
+                                if model.isStreaming {
+                                    Text("Streaming")
+                                } else if hasUnreadReply {
+                                    Text("New reply")
+                                }
                             }
                             .font(.regentSemiBold(14))
                             .foregroundStyle(Color.regentChrome)
@@ -194,8 +204,9 @@ struct ChatDetailView: View {
                             .frame(minWidth: 44, minHeight: 44)
                             .background(Color.regentScrim, in: Capsule())
                         }
+                        .buttonStyle(RegentPressScaleButtonStyle())
                         .accessibilityLabel("Jump to latest")
-                        .accessibilityValue(hasUnreadReply ? "New reply" : "")
+                        .accessibilityValue(model.isStreaming ? "Streaming" : (hasUnreadReply ? "New reply" : ""))
                         .padding(.trailing, RegentSpacing.md)
                         .padding(.bottom, RegentSpacing.xs)
                         .transition(.opacity)
@@ -482,6 +493,7 @@ private struct ChatComposerBar: View {
                             Image(systemName: "arrow.up")
                                 .font(.regentIconAction)
                                 .foregroundStyle(canSend ? Color.regentOnChrome : Color.regentChrome)
+                                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                                 .frame(width: 32, height: 32)
                                 .background(canSend ? Color.regentChrome : Color.regentTrack, in: Circle())
                                 .frame(width: 44, height: 44)
@@ -637,18 +649,11 @@ private struct ChatMessageRow: View {
                 }
 
                 if model.streamingMessageID == message.id {
-                    HStack(spacing: RegentSpacing.compact) {
-                        ProgressView().controlSize(.small)
-                        Text(activeStatus)
-                        if model.engineSnapshot.generationID == message.id,
-                           model.engineSnapshot.phase == .generating,
-                           let rate = model.engineSnapshot.lastTokensPerSecond {
-                            Text(String(format: "%.1f tok/s", rate)).monospacedDigit()
-                        }
-                    }
-                    .font(.regentBody(13))
-                    .foregroundStyle(Color.regentTextMuted)
-                    .accessibilityElement(children: .combine)
+                    let liveRate: Double? = (model.engineSnapshot.generationID == message.id
+                        && model.engineSnapshot.phase == .generating)
+                        ? model.engineSnapshot.lastTokensPerSecond
+                        : nil
+                    LiveTokenPulseView(label: activeStatus, tokPerSec: liveRate)
                 } else if message.wasStopped || (message.text.isEmpty && message.toolCalls.isEmpty) {
                     HStack(spacing: RegentSpacing.compact) {
                         Text(interruptionText)

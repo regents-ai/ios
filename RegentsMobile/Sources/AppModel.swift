@@ -109,6 +109,56 @@ final class AppModel {
         return portfolio?.wallets.first { $0.walletAddress.lowercased() == addr }
     }
 
+    /// Overflow-safe aggregate Base USDC across the Smart Account, distinct Owner EOA, and paired agents.
+    var totalEcosystemUSDC: BaseUSDC? {
+        var seenAddresses = Set<String>()
+        var amounts: [BaseUSDC] = []
+        for wallet in portfolio?.wallets ?? [] {
+            let key = wallet.walletAddress.lowercased()
+            if seenAddresses.insert(key).inserted,
+               let parsed = BaseUSDC.parse(wallet.usdcBalance, allowZero: true) {
+                amounts.append(parsed)
+            }
+        }
+        for agent in agents {
+            let key = agent.walletAddress.lowercased()
+            if seenAddresses.insert(key).inserted,
+               let raw = agent.usdcBalance,
+               let parsed = BaseUSDC.parse(raw, allowZero: true) {
+                amounts.append(parsed)
+            }
+        }
+        guard !amounts.isEmpty else { return nil }
+        return BaseUSDC.sum(amounts)
+    }
+
+    var shouldOpenScreenshotSearch = false
+
+    struct RuntimeTelemetryPoint: Identifiable, Sendable {
+        let id = UUID()
+        let timestamp: Date
+        let tokensPerSecond: Double
+        let footprintGB: Double
+    }
+
+    private(set) var telemetryHistory: [RuntimeTelemetryPoint] = []
+
+    /// Masks sensitive USDC / ETH / Venice balances on screen when enabled.
+    var hideBalances: Bool {
+        didSet {
+            guard allowsLiveActions else { return }
+            UserDefaults.standard.set(hideBalances, forKey: "regents.privacy.hideBalances")
+        }
+    }
+
+    /// Require Face ID / Touch ID / device passcode confirmation before signing irreversible Base USDC transfers.
+    var requireBiometricForSigning: Bool {
+        didSet {
+            guard allowsLiveActions else { return }
+            UserDefaults.standard.set(requireBiometricForSigning, forKey: "regents.security.requireBiometricForSigning")
+        }
+    }
+
     var isSignedIn: Bool { session != nil }
 
     var writingModelOrders: WritingModelOrders {
@@ -322,6 +372,8 @@ final class AppModel {
             privacyShieldPolicy = PrivacyShieldPolicy(blockSecrets: true, maskEntities: true, privateTerms: [])
             reviewBeforeCloudSend = true
             privateTermsText = ""
+            hideBalances = false
+            requireBiometricForSigning = true
             localMemory = .init()
             veniceAPIKey = ""
             useVeniceWalletX402 = true
@@ -384,6 +436,8 @@ final class AppModel {
             privateTerms: PrivacyShieldPolicy.parsePrivateTerms(savedTerms)
         )
         self.reviewBeforeCloudSend = defaults.bool(forKey: "regents.cloud.reviewBeforeSend")
+        self.hideBalances = defaults.bool(forKey: "regents.privacy.hideBalances")
+        self.requireBiometricForSigning = defaults.object(forKey: "regents.security.requireBiometricForSigning") as? Bool ?? true
         self.localMemory = .init()
         self.veniceAPIKey = ""
         self.useVeniceWalletX402 = defaults.bool(forKey: "regents.venice.useX402")
@@ -647,6 +701,18 @@ final class AppModel {
             for await nextSnap in stream {
                 if Task.isCancelled { break }
                 self.engineSnapshot = nextSnap
+                if let tps = nextSnap.lastTokensPerSecond, tps > 0.05 {
+                    self.telemetryHistory.append(
+                        RuntimeTelemetryPoint(
+                            timestamp: Date(),
+                            tokensPerSecond: tps,
+                            footprintGB: nextSnap.footprintCurrentGB
+                        )
+                    )
+                    if self.telemetryHistory.count > 24 {
+                        self.telemetryHistory.removeFirst(self.telemetryHistory.count - 24)
+                    }
+                }
             }
         }
     }
@@ -2152,13 +2218,28 @@ extension AppModel {
         case .wallet, .agents, .requests:
             selectedTab = AppTab(rawValue: mode.rawValue) ?? .wallet
             prepareAccountPreview()
+        case .requestDetail:
+            selectedTab = .requests
+            prepareAccountPreview()
+            deepLinkedPaymentRequestID = paymentRequests.first?.id
         case .writingTraining, .writingTrainingOutsideUS:
             selectedTab = .agents
             prepareAccountPreview()
         case .settings:
             localMemory = .init(userProfile: "Use Swift for code examples.", memoryNotes: "Prefer short explanations.")
             pendingPreviewSheet = mode
-        case .controlDeck, .inspector, .modelPicker, .signin:
+        case .controlDeck:
+            let sampleRates: [Double] = [18.4, 21.2, 22.8, 24.1, 25.4, 23.9, 26.2, 27.1, 25.8, 24.9, 26.7, 28.0, 27.3, 25.6, 24.8, 24.6]
+            let now = Date()
+            telemetryHistory = sampleRates.enumerated().map { idx, rate in
+                RuntimeTelemetryPoint(
+                    timestamp: now.addingTimeInterval(Double(idx - sampleRates.count) * 1.5),
+                    tokensPerSecond: rate,
+                    footprintGB: 3.1 + Double(idx % 4) * 0.08
+                )
+            }
+            pendingPreviewSheet = mode
+        case .inspector, .modelPicker, .signin:
             pendingPreviewSheet = mode
         case .chatEmpty, .chatPopulated:
             break
@@ -2174,7 +2255,7 @@ extension AppModel {
         case .modelPicker: showingModelPicker = true
         case .settings: showingSettingsSheet = true
         case .signin: showingSignInSheet = true
-        case .chatEmpty, .chatPopulated, .wallet, .agents, .requests, .writingTraining, .writingTrainingOutsideUS: break
+        case .chatEmpty, .chatPopulated, .wallet, .agents, .requests, .requestDetail, .writingTraining, .writingTrainingOutsideUS: break
         }
     }
 

@@ -10,6 +10,7 @@ enum UIPreviewMode: String {
     case chatEmpty = "chat-empty"
     case chatPopulated = "chat-populated"
     case wallet, agents, requests, inspector, settings, signin
+    case requestDetail = "request-detail"
     case controlDeck = "control-deck"
     case modelPicker = "model-picker"
     case writingTraining = "writing-training"
@@ -77,6 +78,7 @@ struct RegentsMobileApp: App {
                     // Wait for the first rendered frame commit before booting Privy/CDP SDKs.
                     await FirstFrameCommitGate.waitForNextFrame()
                     appDelegate.attach(model: model)
+                    RegentsAppRouteRelay.shared.attach(model: model)
                     await model.bootstrap()
                 }
                 .onOpenURL { url in
@@ -127,9 +129,14 @@ struct RootTabView: View {
                     #if DEBUG
                     .background {
                         if model.previewMode != nil {
-                            PreviewPresentationHost(onAppear: model.presentInitialPreviewSheet)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
+                            PreviewPresentationHost {
+                                Task { @MainActor in
+                                    await FirstFrameCommitGate.waitForNextFrame()
+                                    model.presentInitialPreviewSheet()
+                                }
+                            }
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                         }
                     }
                     #endif
@@ -238,7 +245,7 @@ private struct StatusToast: View {
 }
 
 @MainActor
-private enum FirstFrameCommitGate {
+enum FirstFrameCommitGate {
     private final class Tick: NSObject {
         var remaining: Int
         var link: CADisplayLink?

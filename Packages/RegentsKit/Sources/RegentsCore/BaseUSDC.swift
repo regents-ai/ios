@@ -158,4 +158,19 @@ public struct BaseUSDC: Hashable, Comparable, Codable, Sendable, CustomStringCon
     public static func < (lhs: BaseUSDC, rhs: BaseUSDC) -> Bool {
         lhs.microUnits < rhs.microUnits
     }
+
+    /// Sums multiple Base USDC amounts in exact micro-units, saturating cleanly on UInt64 overflow.
+    public static func sum<S: Sequence>(_ amounts: S) -> BaseUSDC where S.Element == BaseUSDC {
+        var total: UInt64 = 0
+        for item in amounts {
+            let (next, overflow) = total.addingReportingOverflow(item.microUnits)
+            total = overflow ? UInt64.max : next
+        }
+        return BaseUSDC(microUnits: total)
+    }
+
+    /// Returns `self - other` clamped at zero (never underflows).
+    public func subtractingClamped(_ other: BaseUSDC) -> BaseUSDC {
+        microUnits > other.microUnits ? BaseUSDC(microUnits: microUnits - other.microUnits) : .zero
+    }
 }

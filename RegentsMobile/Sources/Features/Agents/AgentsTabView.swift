@@ -5,8 +5,10 @@ import UIKit
 
 struct AgentsTabView: View {
     @Bindable var model: AppModel
+    @Namespace private var agentsZoom
     @State private var showingPairSheet = false
     @State private var showingAddAddressSheet = false
+    @State private var showingScreenshotSearch = false
     @State private var agentToFund: MobileAgent?
     @State private var agentToRename: MobileAgent?
     @State private var renameDraft = ""
@@ -18,9 +20,11 @@ struct AgentsTabView: View {
                     RegentSection("Techtree") {
                         NavigationLink {
                             writingTrainingDestination
+                                .navigationTransition(.zoom(sourceID: "tweet-writer", in: agentsZoom))
                         } label: {
                             Label("Tweet Writer", systemImage: "pencil.and.list.clipboard")
                         }
+                        .matchedTransitionSource(id: "tweet-writer", in: agentsZoom)
                         .accessibilityIdentifier("writing-training-open")
                     }
                     .unboxed()
@@ -29,9 +33,11 @@ struct AgentsTabView: View {
                 RegentSection("On your Mac") {
                     NavigationLink {
                         ScreenshotSearchView(model: model)
+                            .navigationTransition(.zoom(sourceID: "screenshot-search", in: agentsZoom))
                     } label: {
                         Label("Find screenshots", systemImage: "photo.on.rectangle.angled")
                     }
+                    .matchedTransitionSource(id: "screenshot-search", in: agentsZoom)
                     .accessibilityIdentifier("screenshot-search-open")
                 }
                 .unboxed()
@@ -59,6 +65,7 @@ struct AgentsTabView: View {
                             AgentRowView(
                                 agent: agent,
                                 rank: index + 1,
+                                hideBalances: model.hideBalances,
                                 onSendUSDC: { agentToFund = agent },
                                 onRename: {
                                     renameDraft = agent.name
@@ -70,7 +77,6 @@ struct AgentsTabView: View {
                                 }
                             )
                             .listRowInsets(RegentListInsets.trailingAction)
-                            .staggeredEntrance(index)
                         }
                     }
                     .unboxed()
@@ -113,6 +119,14 @@ struct AgentsTabView: View {
             }
             .sheet(item: $agentToFund) { agent in
                 SendUSDCSheet(model: model, initialRecipient: agent)
+            }
+            .navigationDestination(isPresented: $showingScreenshotSearch) {
+                ScreenshotSearchView(model: model)
+            }
+            .onChange(of: model.shouldOpenScreenshotSearch, initial: true) { _, shouldOpen in
+                guard shouldOpen else { return }
+                model.shouldOpenScreenshotSearch = false
+                showingScreenshotSearch = true
             }
             .alert("Rename Agent", isPresented: Binding(
                 get: { agentToRename != nil },
@@ -211,6 +225,7 @@ private struct LiveWritingModelTrainingView: View {
 private struct AgentRowView: View {
     let agent: MobileAgent
     let rank: Int
+    let hideBalances: Bool
     let onSendUSDC: () -> Void
     let onRename: () -> Void
     let allowsChanges: Bool
@@ -275,7 +290,7 @@ private struct AgentRowView: View {
 
     private func balance(alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 0) {
-            Text(agent.usdcBalance.map { "$\($0)" } ?? "—")
+            Text(hideBalances ? "••••" : (agent.usdcBalance.map { "$\($0)" } ?? "—"))
                 .font(.regentNumeral(17, relativeTo: .headline))
                 .foregroundStyle(.regentText)
                 .monospacedDigit()
@@ -286,7 +301,11 @@ private struct AgentRowView: View {
                 .foregroundStyle(Color.regentTextMuted)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(agent.usdcBalance.map { "\($0) USDC" } ?? "Balance unavailable")
+        .accessibilityLabel(
+            hideBalances
+                ? "Balance hidden"
+                : (agent.usdcBalance.map { "\($0) USDC" } ?? "Balance unavailable")
+        )
     }
 
     private var statusColor: Color { agent.trust == .paired ? .regentSuccess : .regentTextMuted }

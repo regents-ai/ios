@@ -204,8 +204,23 @@ private struct ScreenshotPreview: View {
     let searchID: UUID
     let result: CloakScreenshotResult
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: UIImage?
     @State private var error: String?
+    @State private var committedScale: CGFloat = 1.0
+    @State private var pinchScale: CGFloat = 1.0
+    @State private var dismissDragY: CGFloat = 0
+
+    private var activeScale: CGFloat {
+        let raw = committedScale * pinchScale
+        if raw < 1.0 { return 1.0 - (1.0 - raw) * 0.25 }
+        if raw > 4.0 { return 4.0 + (raw - 4.0) * 0.2 }
+        return raw
+    }
+
+    private var dismissProgress: Double {
+        min(max(Double(abs(dismissDragY)) / 240.0, 0), 1)
+    }
 
     var body: some View {
         NavigationStack {
@@ -214,7 +229,51 @@ private struct ScreenshotPreview: View {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFit()
+                        .scaleEffect(activeScale)
+                        .offset(y: committedScale <= 1.01 ? dismissDragY : 0)
+                        .opacity(1.0 - dismissProgress * RegentOpacity.disabledControl)
+                        .gesture(
+                            MagnifyGesture()
+                                .onChanged { value in
+                                    pinchScale = value.magnification
+                                }
+                                .onEnded { value in
+                                    let clamped = min(max(committedScale * value.magnification, 1.0), 4.0)
+                                    withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) {
+                                        committedScale = clamped
+                                        pinchScale = 1.0
+                                    }
+                                }
+                        )
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 12)
+                                .onChanged { value in
+                                    guard committedScale <= 1.01, abs(value.translation.height) > abs(value.translation.width) else { return }
+                                    dismissDragY = value.translation.height
+                                }
+                                .onEnded { value in
+                                    guard committedScale <= 1.01 else { return }
+                                    let shouldDismiss = abs(dismissDragY) > 110 || abs(value.predictedEndTranslation.height) > 260
+                                    if shouldDismiss {
+                                        RegentHapticEngine.shared.playPrivacyToggle()
+                                        dismiss()
+                                    } else {
+                                        withAnimation(RegentMotion.animation(RegentMotion.momentum, reduceMotion: reduceMotion)) {
+                                            dismissDragY = 0
+                                        }
+                                    }
+                                }
+                        )
+                        .onTapGesture(count: 2) {
+                            RegentHapticEngine.shared.playPrivacyToggle()
+                            withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) {
+                                committedScale = committedScale > 1.05 ? 1.0 : 2.5
+                                pinchScale = 1.0
+                                dismissDragY = 0
+                            }
+                        }
                         .accessibilityLabel(Text(verbatim: result.name))
+                        .accessibilityHint("Double-tap or pinch to zoom. Swipe down to close.")
                         .accessibilityIdentifier("screenshot-search-image")
                 } else if let error {
                     Text(error).padding()

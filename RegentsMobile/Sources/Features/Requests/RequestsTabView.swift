@@ -103,8 +103,9 @@ struct RequestsTabView: View {
             }
             .sensoryFeedback(.success, trigger: paidCount)
             .sensoryFeedback(.selection, trigger: declinedCount)
-            .onChange(of: model.deepLinkedPaymentRequestID) { _, newID in
-                guard let newID else { return }
+            .task(id: model.deepLinkedPaymentRequestID) {
+                guard let newID = model.deepLinkedPaymentRequestID else { return }
+                await FirstFrameCommitGate.waitForNextFrame()
                 if let found = model.paymentRequests.first(where: { $0.id == newID }) {
                     selectedRequest = found
                     model.deepLinkedPaymentRequestID = nil
@@ -194,6 +195,7 @@ private struct PaymentRequestDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var isWorking = false
+    @State private var signPhase: RegentSlideToSignControl.Phase = .ready
     @State private var localError: String?
 
     var body: some View {
@@ -245,23 +247,20 @@ private struct PaymentRequestDetailSheet: View {
 
                     if request.status == .waiting {
                         VStack(spacing: RegentSpacing.sm) {
-                            Button {
+                            RegentSlideToSignControl(
+                                label: "Slide to Pay $\(request.amount) USDC",
+                                biometricEnabled: model.requireBiometricForSigning,
+                                isDisabled: isWorking || !model.allowsLiveActions,
+                                phase: signPhase
+                            ) {
                                 Task { await approveAndPay() }
-                            } label: {
-                                if isWorking {
-                                    ProgressView().tint(Color.regentOnChrome)
-                                } else {
-                                    Text("Sign & Pay $\(request.amount) USDC")
-                                }
                             }
-                            .buttonStyle(RegentPrimaryButtonStyle())
-                            .disabled(isWorking || !model.allowsLiveActions)
 
                             Button("Decline Request") {
                                 Task { await decline() }
                             }
                             .buttonStyle(RegentSecondaryButtonStyle())
-                            .disabled(isWorking || !model.allowsLiveActions)
+                            .disabled(isWorking || signPhase != .ready || !model.allowsLiveActions)
                         }
                     }
                 }
@@ -282,12 +281,20 @@ private struct PaymentRequestDetailSheet: View {
     private func approveAndPay() async {
         localError = nil
         isWorking = true
-        defer { isWorking = false }
+        signPhase = .signing
         do {
+            try await RegentBiometricGate.authorize(
+                reason: "Sign and pay $\(request.amount) USDC to \(request.agentName)",
+                required: model.requireBiometricForSigning
+            )
             _ = try await model.payPaymentRequest(request)
+            signPhase = .confirmed
             onPaid()
+            try? await Task.sleep(for: .milliseconds(550))
             dismiss()
         } catch {
+            signPhase = .ready
+            isWorking = false
             localError = error.localizedDescription
         }
     }

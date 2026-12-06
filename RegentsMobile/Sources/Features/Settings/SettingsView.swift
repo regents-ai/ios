@@ -27,6 +27,27 @@ struct SettingsView: View {
                     }
                 }
 
+                // MARK: - Wallet Security & iOS Shortcuts
+                RegentSection {
+                    Toggle(isOn: $model.requireBiometricForSigning) {
+                        Label("Require \(RegentBiometricGate.hardwareLabel) to sign", systemImage: RegentBiometricGate.hardwareSymbol)
+                    }
+                    .regentAccentTint()
+                    .sensoryFeedback(.selection, trigger: model.requireBiometricForSigning)
+
+                    Toggle(isOn: $model.hideBalances) {
+                        Label("Hide wallet balances", systemImage: model.hideBalances ? "eye.slash" : "eye")
+                    }
+                    .regentAccentTint()
+                    .onChange(of: model.hideBalances) { _, _ in
+                        RegentHapticEngine.shared.playPrivacyToggle()
+                    }
+                } header: {
+                    Label("Security & Privacy", systemImage: "faceid")
+                } footer: {
+                    Text("Bind “Ask Regents” to the iPhone Action Button or say “Check my Regents balance” with Siri.")
+                }
+
                 // MARK: - Cloak Security Profile & Privacy Shield
                 RegentSection {
                     Picker("Allowed connections", selection: $model.allowedConnections) {

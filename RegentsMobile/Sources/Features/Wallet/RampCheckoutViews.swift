@@ -274,6 +274,8 @@ struct RampAmountSheet: View {
 
 struct RampActivitySection: View {
     @Bindable var model: AppModel
+    var zoomNamespace: Namespace.ID
+
     var body: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.sm) {
             Text("Wallet Activity").regentEyebrowStyle(14).accessibilityAddTraits(.isHeader)
@@ -300,7 +302,7 @@ struct RampActivitySection: View {
                                     .foregroundStyle(Color.regentTextMuted)
                             }
                             Spacer(minLength: RegentSpacing.sm)
-                            Text(transaction.displayAmount)
+                            Text(model.hideBalances ? "••••" : transaction.displayAmount)
                                 .font(.regentNumeral(17, relativeTo: .headline))
                                 .foregroundStyle(.regentText)
                                 .monospacedDigit()
@@ -313,6 +315,7 @@ struct RampActivitySection: View {
                         .padding(.vertical, RegentSpacing.cardInset)
                         .frame(minHeight: 44)
                     }
+                    .matchedTransitionSource(id: transaction.id, in: zoomNamespace)
                     .accessibilityElement(children: .combine)
                 }
             }

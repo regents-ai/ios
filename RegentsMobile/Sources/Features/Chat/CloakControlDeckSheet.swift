@@ -58,6 +58,10 @@ struct CloakControlDeckSheet: View {
                         }
                         .frame(maxWidth: .infinity)
 
+                        if model.telemetryHistory.count >= 2 {
+                            RuntimeTelemetrySparkline(points: model.telemetryHistory)
+                        }
+
                         // Warm Up / Eject / Clear KV buttons
                         let controls = typeSize.isAccessibilitySize
                             ? AnyLayout(VStackLayout(spacing: RegentSpacing.compact))
@@ -198,10 +202,12 @@ struct CloakControlDeckSheet: View {
                 RegentSection("Balances") {
                     LabeledContent(
                         "Base Wallet USDC",
-                        value: model.primaryHoldings.map { "$\($0.usdcBalance)" } ?? (model.isSignedIn ? "$0.00" : "Not signed in")
+                        value: model.hideBalances
+                            ? "••••"
+                            : (model.primaryHoldings.map { "$\($0.usdcBalance)" } ?? (model.isSignedIn ? "$0.00" : "Not signed in"))
                     )
                     if let veniceUSD = model.veniceCreditUSD {
-                        LabeledContent("Venice Cloud", value: veniceUSD.formatted(.currency(code: "USD")))
+                        LabeledContent("Venice Cloud", value: model.hideBalances ? "••••" : veniceUSD.formatted(.currency(code: "USD")))
                     }
                 }
             }
@@ -387,5 +393,113 @@ struct CloakControlDeckSheet: View {
                 .disabled(!model.hardwareStatus.canRunOnDevice)
             }
         }
+    }
+}
+
+// MARK: - 120Hz Pure-Canvas GPU Decode Throughput Sparkline
+
+private struct RuntimeTelemetrySparkline: View {
+    let points: [AppModel.RuntimeTelemetryPoint]
+    @Environment(\.regentChapter) private var chapter
+
+    private var latestRate: Double { points.last?.tokensPerSecond ?? 0 }
+    private var peakRate: Double { points.map(\.tokensPerSecond).max() ?? 0 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Throughput")
+                    .font(.regentMono(10, relativeTo: .caption2))
+                    .foregroundStyle(Color.regentTextMuted)
+                Spacer()
+                Text(String(format: "%.1f tok/s · peak %.1f", latestRate, peakRate))
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(.regentAccent)
+                    .monospacedDigit()
+            }
+
+            Canvas { context, size in
+                guard points.count >= 2, size.width > 4, size.height > 4 else { return }
+                let rates = points.map(\.tokensPerSecond)
+                let minVal = max(0, (rates.min() ?? 0) * 0.82)
+                let maxVal = max(minVal + 2.0, (rates.max() ?? 10) * 1.12)
+                let range = maxVal - minVal
+                let insetX: CGFloat = 4
+                let usableWidth = max(1, size.width - insetX * 2)
+                let insetTop: CGFloat = 5
+                let insetBottom: CGFloat = 4
+                let usableHeight = max(1, size.height - insetTop - insetBottom)
+
+                // Subtle horizontal reference hairlines
+                for frac in [0.25, 0.5, 0.75] {
+                    let y = insetTop + usableHeight * CGFloat(frac)
+                    var grid = Path()
+                    grid.move(to: CGPoint(x: insetX, y: y))
+                    grid.addLine(to: CGPoint(x: size.width - insetX, y: y))
+                    context.stroke(
+                        grid,
+                        with: .color(Color.regentChrome.opacity(RegentOpacity.subtleGrid)),
+                        lineWidth: RegentSpacing.hairline
+                    )
+                }
+
+                let coords: [CGPoint] = rates.enumerated().map { idx, val in
+                    let x = insetX + usableWidth * CGFloat(idx) / CGFloat(rates.count - 1)
+                    let norm = (val - minVal) / range
+                    let y = insetTop + usableHeight * CGFloat(1.0 - norm)
+                    return CGPoint(x: x, y: y)
+                }
+
+                // Smooth quadratic spline curve
+                var linePath = Path()
+                linePath.move(to: coords[0])
+                for i in 1..<coords.count {
+                    let prev = coords[i - 1]
+                    let curr = coords[i]
+                    let mid = CGPoint(x: (prev.x + curr.x) * 0.5, y: (prev.y + curr.y) * 0.5)
+                    linePath.addQuadCurve(to: mid, control: prev)
+                }
+                if let last = coords.last {
+                    linePath.addLine(to: last)
+                }
+
+                // Gradient area fill beneath curve
+                var areaPath = linePath
+                if let last = coords.last, let first = coords.first {
+                    areaPath.addLine(to: CGPoint(x: last.x, y: size.height))
+                    areaPath.addLine(to: CGPoint(x: first.x, y: size.height))
+                    areaPath.closeSubpath()
+                }
+                context.fill(
+                    areaPath,
+                    with: .linearGradient(
+                        Gradient(colors: [
+                            chapter.key.opacity(RegentOpacity.sparklineArea),
+                            chapter.key.opacity(0),
+                        ]),
+                        startPoint: CGPoint(x: 0, y: insetTop),
+                        endPoint: CGPoint(x: 0, y: size.height)
+                    )
+                )
+
+                // Primary telemetry stroke
+                context.stroke(
+                    linePath,
+                    with: .color(chapter.key),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                )
+
+                // Live terminal point
+                if let last = coords.last {
+                    let dotRect = CGRect(x: last.x - 3.5, y: last.y - 3.5, width: 7, height: 7)
+                    context.fill(Path(ellipseIn: dotRect), with: .color(chapter.key))
+                }
+            }
+            .frame(height: 52)
+            .accessibilityHidden(true)
+        }
+        .padding(.vertical, RegentSpacing.xs)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(String(format: "Decode throughput %.1f tokens per second, peak %.1f", latestRate, peakRate))
     }
 }

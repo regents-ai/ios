@@ -13,6 +13,7 @@ struct WalletTabView: View {
     @State private var showingReceiveSheet = false
     @State private var showingVeniceTopUpSheet = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var walletZoom
     @State private var copiedAddress = false
     @State private var addressCopies = 0
 
@@ -26,7 +27,7 @@ struct WalletTabView: View {
                         balanceHero
                         actionButtonsRow
                         walletFacts
-                        RampActivitySection(model: model)
+                        RampActivitySection(model: model, zoomNamespace: walletZoom)
                         veniceCredit
                     }
                 }
@@ -48,6 +49,21 @@ struct WalletTabView: View {
                 if model.isSignedIn { await model.refreshRampActivity() }
             }
             .toolbar {
+                if model.isSignedIn {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) {
+                                model.hideBalances.toggle()
+                            }
+                            RegentHapticEngine.shared.playPrivacyToggle()
+                        } label: {
+                            Image(systemName: model.hideBalances ? "eye.slash" : "eye")
+                                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        }
+                        .accessibilityLabel(model.hideBalances ? "Show balances" : "Hide balances")
+                        .accessibilityHint("Masks USDC, ETH, and credit totals across Wallet and Agents.")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         model.showingSettingsSheet = true
@@ -58,7 +74,12 @@ struct WalletTabView: View {
                 }
             }
             .navigationDestination(for: UUID.self) { id in
-                if model.isSignedIn { RampReceiptView(model: model, id: id) } else { signedOutCard.padding() }
+                if model.isSignedIn {
+                    RampReceiptView(model: model, id: id)
+                        .navigationTransition(.zoom(sourceID: id, in: walletZoom))
+                } else {
+                    signedOutCard.padding()
+                }
             }
             .sheet(item: $rampDirection) { direction in
                 RampAmountSheet(model: model, draft: direction == .buy ? $buyDraft : $sellDraft) { receipt in
@@ -106,7 +127,14 @@ struct WalletTabView: View {
             Text("Smart Account")
                 .regentEyebrowStyle(14)
             HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
-                if let raw = model.primaryHoldings?.usdcBalance {
+                if model.hideBalances {
+                    Text("••••")
+                        .font(.regentNumeral(72, relativeTo: .largeTitle))
+                        .lineLimit(1)
+                    Text("USDC")
+                        .font(.regentNumeral(20, relativeTo: .title3))
+                        .fixedSize()
+                } else if let raw = model.primaryHoldings?.usdcBalance {
                     Group {
                         if let usdc = BaseUSDC.parse(raw, allowZero: true) {
                             BalanceCountUp(
@@ -131,7 +159,11 @@ struct WalletTabView: View {
             }
             .foregroundStyle(.regentAccent)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(model.primaryHoldings.map { "\($0.usdcBalance) USDC" } ?? "Balance unavailable")
+            .accessibilityLabel(
+                model.hideBalances
+                    ? "Balance hidden"
+                    : (model.primaryHoldings.map { "\($0.usdcBalance) USDC" } ?? "Balance unavailable")
+            )
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, RegentSpacing.sm)
@@ -229,7 +261,16 @@ struct WalletTabView: View {
                 }
             }
             if let eth = model.primaryHoldings?.ethBalance {
-                RegentFactRow("ETH", value: eth, mono: true)
+                RegentFactRow("ETH", value: model.hideBalances ? "••••" : eth, mono: true)
+            }
+            if let total = model.totalEcosystemUSDC,
+               let primary = model.primaryHoldings.flatMap({ BaseUSDC.parse($0.usdcBalance, allowZero: true) }),
+               total != primary {
+                RegentFactRow(
+                    "Total (with Agents)",
+                    value: model.hideBalances ? "••••" : "\(total.decimalValue.formatted(.currency(code: "USD"))) USDC",
+                    mono: true
+                )
             }
         }
         .staggeredEntrance(2)
@@ -241,13 +282,17 @@ struct WalletTabView: View {
                 .regentEyebrowStyle(14)
                 .accessibilityAddTraits(.isHeader)
             if let usd = model.veniceCreditUSD {
-                Text(usd.formatted(.currency(code: "USD")))
+                Text(model.hideBalances ? "••••" : usd.formatted(.currency(code: "USD")))
                     .font(.regentNumeral(36, relativeTo: .title))
                     .foregroundStyle(.regentAccent)
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : RegentMotion.snappy, value: usd)
-                    .accessibilityLabel("Available credit, \(usd.formatted(.currency(code: "USD")))")
+                    .accessibilityLabel(
+                        model.hideBalances
+                            ? "Available credit hidden"
+                            : "Available credit, \(usd.formatted(.currency(code: "USD")))"
+                    )
             }
             Text("Pay for private cloud inference with Base USDC using x402.")
                 .font(.regentBody(14, relativeTo: .subheadline))
@@ -304,8 +349,14 @@ struct SendUSDCSheet: View {
     @Environment(\.locale) private var locale
     private var enteredAmount: BaseUSDC? { BaseUSDC.parseUserAmount(amountText, locale: locale) }
     @State private var amountText = ""
-    @State private var isSending = false
+    @State private var slidePhase: RegentSlideToSignControl.Phase = .ready
     @State private var localError: String?
+
+    private var availableMaxText: String? {
+        guard let raw = model.primaryHoldings?.usdcBalance,
+              let parsed = BaseUSDC.parse(raw, allowZero: false) else { return nil }
+        return parsed.decimalString.replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
+    }
 
     init(model: AppModel, initialRecipient: MobileAgent?) {
         self.model = model
@@ -362,6 +413,11 @@ struct SendUSDCSheet: View {
                     TextField("Amount (USDC)", text: $amountText)
                         .keyboardType(.decimalPad)
                         .font(.regentMono(16))
+                    RegentQuickAmountBar(
+                        presets: ["5", "10", "25", "50"],
+                        maxAmountText: availableMaxText,
+                        amountText: $amountText
+                    )
                     if !amountText.isEmpty && enteredAmount == nil {
                         Text("Enter a positive amount with up to six decimal places. Use \(locale.decimalSeparator ?? ".") for decimals and omit thousands separators.")
                             .font(.regentBody(12))
@@ -378,17 +434,16 @@ struct SendUSDCSheet: View {
                 }
 
                 RegentSection {
-                    Button {
+                    RegentSlideToSignControl(
+                        label: enteredAmount.map { "Slide to send \($0.formattedUSD)" } ?? "Slide to send USDC",
+                        biometricEnabled: model.requireBiometricForSigning,
+                        isDisabled: !model.allowsLiveActions || EVMAddress(recipientAddress) == nil || enteredAmount == nil,
+                        phase: slidePhase
+                    ) {
                         Task { await submitTransfer() }
-                    } label: {
-                        if isSending {
-                            ProgressView()
-                        } else {
-                            Text(enteredAmount.map { "Sign & Send \($0.description)" } ?? "Sign & Send Base USDC")
-                                .frame(maxWidth: .infinity)
-                        }
                     }
-                    .disabled(!model.allowsLiveActions || isSending || EVMAddress(recipientAddress) == nil || enteredAmount == nil)
+                    .listRowInsets(RegentListInsets.buttonRow)
+                    .listRowBackground(Color.clear)
                 }
             }
             .regentGroupedList(.plain)
@@ -397,9 +452,11 @@ struct SendUSDCSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                        .disabled(slidePhase == .signing)
                 }
             }
         }
+        .interactiveDismissDisabled(slidePhase == .signing)
         .regentSheet()
     }
 
@@ -408,16 +465,23 @@ struct SendUSDCSheet: View {
               let amount = enteredAmount
         else {
             localError = "Enter a valid Base 0x address and positive USDC amount (up to 6 decimals)."
+            slidePhase = .ready
             return
         }
         localError = nil
-        isSending = true
-        defer { isSending = false }
+        slidePhase = .signing
         do {
+            try await RegentBiometricGate.authorize(
+                reason: "Sign \(amount.description) transfer on Base Mainnet",
+                required: model.requireBiometricForSigning
+            )
             _ = try await model.sendBaseUSDC(to: to, amount: amount)
+            slidePhase = .confirmed
+            try? await Task.sleep(for: .milliseconds(650))
             dismiss()
         } catch {
             localError = error.localizedDescription
+            slidePhase = .ready
         }
     }
 }
@@ -491,11 +555,16 @@ private struct VeniceX402TopUpSheet: View {
     @Environment(\.locale) private var locale
     private var enteredAmount: BaseUSDC? { BaseUSDC.parseUserAmount(amountText, locale: locale) }
     @State private var amountText = "5"
-    @State private var isSubmitting = false
+    @State private var slidePhase: RegentSlideToSignControl.Phase = .ready
     @State private var isFundingSigner = false
     @State private var copiedSigner = false
     @State private var signerCopies = 0
     @State private var localError: String?
+
+    private var availableSignerMaxText: String? {
+        guard ownerUSDC > .zero else { return nil }
+        return ownerUSDC.decimalString.replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
+    }
 
     private var ownerEOA: EVMAddress? { model.session?.ownerEOAAddress }
     private var smartAccount: EVMAddress? { model.session?.smartAccountAddress }
@@ -530,6 +599,11 @@ private struct VeniceX402TopUpSheet: View {
                     TextField("Amount (USDC)", text: $amountText)
                         .keyboardType(.decimalPad)
                         .font(.regentMono(16))
+                    RegentQuickAmountBar(
+                        presets: ["5", "10", "25", "50"],
+                        maxAmountText: availableSignerMaxText,
+                        amountText: $amountText
+                    )
                     if !amountText.isEmpty && enteredAmount == nil {
                         Text("Enter a positive amount with up to six decimal places. Use \(locale.decimalSeparator ?? ".") for decimals and omit thousands separators.")
                             .font(.regentBody(12))
@@ -590,7 +664,7 @@ private struct VeniceX402TopUpSheet: View {
                                             .frame(maxWidth: .infinity)
                                     }
                                 }
-                                .disabled(!model.allowsLiveActions || isFundingSigner || isSubmitting)
+                                .disabled(!model.allowsLiveActions || isFundingSigner || slidePhase == .signing)
                             } else {
                                 Text("Venice top-ups debit your Venice signing wallet (\(ownerEOA.shortDisplay)), which is separate from Add money. Move USDC here or add funds first.")
                                     .font(.regentBody(12))
@@ -609,17 +683,16 @@ private struct VeniceX402TopUpSheet: View {
                 }
 
                 RegentSection {
-                    Button {
+                    RegentSlideToSignControl(
+                        label: enteredAmount.map { "Slide to sign \($0.formattedUSD)" } ?? "Slide to sign top-up",
+                        biometricEnabled: model.requireBiometricForSigning,
+                        isDisabled: !model.allowsLiveActions || isFundingSigner || enteredAmount == nil,
+                        phase: slidePhase
+                    ) {
                         Task { await topUp() }
-                    } label: {
-                        if isSubmitting {
-                            ProgressView()
-                        } else {
-                            Text(enteredAmount.map { "Sign \($0.description) Top-Up" } ?? "Sign USDC Top-Up")
-                                .frame(maxWidth: .infinity)
-                        }
                     }
-                    .disabled(!model.allowsLiveActions || isSubmitting || isFundingSigner || enteredAmount == nil)
+                    .listRowInsets(RegentListInsets.buttonRow)
+                    .listRowBackground(Color.clear)
                 }
             }
             .regentGroupedList(.plain)
@@ -628,9 +701,11 @@ private struct VeniceX402TopUpSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                        .disabled(slidePhase == .signing)
                 }
             }
         }
+        .interactiveDismissDisabled(slidePhase == .signing)
         .regentSheet(detents: [.medium, .large])
     }
 
@@ -639,6 +714,10 @@ private struct VeniceX402TopUpSheet: View {
         isFundingSigner = true
         defer { isFundingSigner = false }
         do {
+            try await RegentBiometricGate.authorize(
+                reason: "Move \(amount.description) to your Venice signing wallet",
+                required: model.requireBiometricForSigning
+            )
             _ = try await model.sendBaseUSDC(to: signer, amount: amount)
         } catch {
             localError = error.localizedDescription
@@ -646,15 +725,24 @@ private struct VeniceX402TopUpSheet: View {
     }
 
     private func topUp() async {
-        guard let amount = enteredAmount else { return }
+        guard let amount = enteredAmount else {
+            slidePhase = .ready
+            return
+        }
         localError = nil
-        isSubmitting = true
-        defer { isSubmitting = false }
+        slidePhase = .signing
         do {
+            try await RegentBiometricGate.authorize(
+                reason: "Sign \(amount.description) Venice x402 top-up",
+                required: model.requireBiometricForSigning
+            )
             _ = try await model.topUpVeniceWithBaseUSDC(amount: amount)
+            slidePhase = .confirmed
+            try? await Task.sleep(for: .milliseconds(650))
             dismiss()
         } catch {
             localError = error.localizedDescription
+            slidePhase = .ready
         }
     }
 }

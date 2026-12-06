@@ -297,4 +297,16 @@ struct RegentsCoreTests {
         let unknown = try JSONDecoder().decode(WritingModelOrder.self, from: Data(unknownStageJSON.utf8))
         #expect(unknown.stage == .unavailable)
     }
+
+    @Test("BaseUSDC.sum and subtractingClamped aggregate exact micro-units without overflow or drift")
+    func baseUSDCAggregationMath() {
+        let a = BaseUSDC.parse("1248.50")!
+        let b = BaseUSDC.parse("420.00")!
+        let c = BaseUSDC.parse("85.500001")!
+        let total = BaseUSDC.sum([a, b, c])
+        #expect(total.decimalString == "1754.000001")
+        #expect(a.subtractingClamped(b).decimalString == "828.50")
+        #expect(b.subtractingClamped(a) == .zero)
+        #expect(BaseUSDC.sum([BaseUSDC(microUnits: UInt64.max), .oneDollar]).microUnits == UInt64.max)
+    }
 }

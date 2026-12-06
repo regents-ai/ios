@@ -126,6 +126,11 @@ enum RegentOpacity {
     static let balanceGlowPeak: Double = 0.30
     static let balanceGlowRest: Double = 0.80
     static let edgeFlare: Double = 0.85
+    static let slideTrackFill: Double = 0.24
+    static let sparklineArea: Double = 0.22
+    static let subtleGrid: Double = 0.14
+    static let disabledControl: Double = 0.45
+    static let fadedLabel: Double = 0.15
 }
 
 extension Color {
@@ -230,6 +235,15 @@ extension View {
     func regentEyebrowStyle(_ size: CGFloat = 16) -> some View {
         modifier(RegentEyebrowStyle(size: size))
     }
+
+    /// Standard recessed pill track with hairline border (used by physical sliders and telemetry frames).
+    func regentTrackCapsule() -> some View {
+        background(Color.regentTrack, in: Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.regentBorder, lineWidth: RegentSpacing.hairline)
+            }
+    }
 }
 
 private struct RegentAccentTintModifier: ViewModifier {
@@ -264,6 +278,8 @@ enum RegentSpacing {
     static let stack: CGFloat = 20
     static let lg: CGFloat = 24
     static let bottomClearance: CGFloat = 28
+    static let slideThumb: CGFloat = 48
+    static let slideTrackHeight: CGFloat = 56
 }
 
 enum RegentListInsets {
