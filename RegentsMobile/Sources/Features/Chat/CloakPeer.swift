@@ -232,12 +232,23 @@ extension CloakPeer {
             let results: [CloakScreenshotResult]
             let error: String?
         }
-        _ = try await screenshotRequest(on: device, path: "screenshots/search",
-                                        body: JSONEncoder().encode(search),
+        try Task.checkCancellation()
+        let path = "screenshots/search/" + search.id.uuidString
+        let body = try JSONEncoder().encode(search)
+        // Let submission finish before sending a cancellation, so it can't arrive before the search.
+        let submission = Task {
+            try await screenshotRequest(on: device, path: "screenshots/search", body: body,
                                         missing: "This folder is no longer available. Refresh the approved folders.")
+        }
+        defer {
+            if Task.isCancelled, let peer = connection, peer.id == device, peer.confirmed {
+                Task { _ = try? await request(peer, "DELETE", path) }
+            }
+        }
+        _ = try await submission.value
         while true {
             try Task.checkCancellation()
-            let data = try await screenshotRequest(on: device, path: "screenshots/search/" + search.id.uuidString,
+            let data = try await screenshotRequest(on: device, path: path,
                                                    missing: "This search has expired. Search again.")
             let response = try JSONDecoder().decode(Response.self, from: data)
             switch response.state {

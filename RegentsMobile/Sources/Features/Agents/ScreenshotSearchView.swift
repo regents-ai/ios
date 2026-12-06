@@ -110,7 +110,7 @@ private struct PairedScreenshotSearch: View {
                             ProgressView()
                             Text("Searching on your Mac…")
                         }
-                        Button("Stop waiting") { phase = .idle }
+                        Button("Stop search") { phase = .idle }
                             .accessibilityIdentifier("screenshot-search-cancel")
                     }
                 }
