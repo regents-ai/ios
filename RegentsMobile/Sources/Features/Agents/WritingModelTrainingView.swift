@@ -122,7 +122,7 @@ struct WritingModelTrainingView: View {
                         let sharedProduct = order.product == WritingModelOrder.tweetWriterProduct
                         if sharedProduct {
                             Text("Open this order on your Mac to download the model for Cloak.")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.regentTextMuted)
                         }
                         Button(sharedProduct ? "View order" : "View results") { openOrder(order) }
                             .accessibilityHint("Opens your private Techtree order in your browser.")
@@ -142,13 +142,8 @@ struct WritingModelTrainingView: View {
     @ViewBuilder
     private func checkout(for order: WritingModelOrder, quote: WritingModelOrder.Quote, now: Date) -> some View {
         if now >= quote.expiresAt {
-<<<<<<< HEAD
-            Text("This price expired. Review the price again.")
-                .foregroundStyle(Color.regentTextMuted)
-=======
             Text("This price expired. Refresh to review a new price.")
-                .foregroundStyle(.secondary)
->>>>>>> 2da2a50 (Allow a new quote after checkout cancellation)
+                .foregroundStyle(Color.regentTextMuted)
         } else {
             let amount = (Decimal(quote.totalMinor) / 100).formatted(.currency(code: quote.currency))
             LabeledContent("Total", value: amount)

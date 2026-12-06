@@ -492,7 +492,36 @@ private struct VeniceX402TopUpSheet: View {
     private var enteredAmount: BaseUSDC? { BaseUSDC.parseUserAmount(amountText, locale: locale) }
     @State private var amountText = "5"
     @State private var isSubmitting = false
+    @State private var isFundingSigner = false
+    @State private var copiedSigner = false
+    @State private var signerCopies = 0
     @State private var localError: String?
+
+    private var ownerEOA: EVMAddress? { model.session?.ownerEOAAddress }
+    private var smartAccount: EVMAddress? { model.session?.smartAccountAddress }
+
+    private var ownerUSDC: BaseUSDC {
+        BaseUSDC.parse(model.ownerEOAHoldings?.usdcBalance ?? "0", allowZero: true) ?? .zero
+    }
+
+    private var smartUSDC: BaseUSDC {
+        BaseUSDC.parse(model.primaryHoldings?.usdcBalance ?? "0", allowZero: true) ?? .zero
+    }
+
+    private var separateSigner: Bool {
+        guard let owner = ownerEOA, let smart = smartAccount else { return false }
+        return owner.lowercased != smart.lowercased
+    }
+
+    private var shortfall: BaseUSDC? {
+        guard let target = enteredAmount, target.microUnits > ownerUSDC.microUnits else { return nil }
+        return BaseUSDC(microUnits: target.microUnits - ownerUSDC.microUnits)
+    }
+
+    private var canTransferFromSmartAccount: Bool {
+        guard separateSigner, ownerEOA != nil, let needed = shortfall else { return false }
+        return smartUSDC.microUnits >= needed.microUnits
+    }
 
     var body: some View {
         NavigationStack {
@@ -507,9 +536,68 @@ private struct VeniceX402TopUpSheet: View {
                             .foregroundStyle(Color.regentTextMuted)
                     }
 
-                    Text("Signs an EIP-3009 USDC authorization on Base mainnet (chain 8453) with your CDP wallet so Venice credits your accountless balance immediately.")
+                    Text("Signs an EIP-3009 USDC authorization on Base mainnet (chain 8453) from your Venice signing wallet so credit appears immediately.")
                         .font(.regentBody(12))
                         .foregroundStyle(Color.regentTextMuted)
+                }
+
+                if let ownerEOA {
+                    RegentSection("Funding wallets") {
+                        LabeledContent("Venice signer") {
+                            Text("\(ownerUSDC.formattedUSD) USDC")
+                                .font(.regentMono(13, relativeTo: .footnote))
+                                .monospacedDigit()
+                                .foregroundStyle(shortfall == nil ? Color.regentSuccess : Color.regentWarning)
+                        }
+                        if separateSigner {
+                            LabeledContent("Smart Account") {
+                                Text("\(smartUSDC.formattedUSD) USDC")
+                                    .font(.regentMono(13, relativeTo: .footnote))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.regentChrome)
+                            }
+                        }
+                        Button {
+                            UIPasteboard.general.string = ownerEOA.rawValue
+                            copiedSigner = true
+                            signerCopies += 1
+                        } label: {
+                            HStack(spacing: RegentSpacing.xs) {
+                                Text(copiedSigner ? "Copied Venice signer address" : "Copy signer \(ownerEOA.shortDisplay)")
+                                    .font(.regentMono(13, relativeTo: .footnote))
+                                Spacer()
+                                Image(systemName: copiedSigner ? "checkmark" : "doc.on.doc")
+                                    .font(.regentIconSmallMedium)
+                            }
+                            .foregroundStyle(copiedSigner ? Color.regentSuccess : Color.regentChrome)
+                        }
+                        .sensoryFeedback(.success, trigger: signerCopies)
+                        .task(id: signerCopies) {
+                            guard copiedSigner else { return }
+                            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+                            copiedSigner = false
+                        }
+
+                        if let needed = shortfall {
+                            if canTransferFromSmartAccount {
+                                Button {
+                                    Task { await moveFromSmartAccount(amount: needed, to: ownerEOA) }
+                                } label: {
+                                    if isFundingSigner {
+                                        ProgressView()
+                                    } else {
+                                        Text("Move \(needed.formattedUSD) USDC from Smart Account")
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                }
+                                .disabled(!model.allowsLiveActions || isFundingSigner || isSubmitting)
+                            } else {
+                                Text("Venice top-ups debit your Venice signing wallet (\(ownerEOA.shortDisplay)), which is separate from Add money. Move USDC here or add funds first.")
+                                    .font(.regentBody(12))
+                                    .foregroundStyle(Color.regentTextMuted)
+                            }
+                        }
+                    }
                 }
 
                 if let localError {
@@ -531,7 +619,7 @@ private struct VeniceX402TopUpSheet: View {
                                 .frame(maxWidth: .infinity)
                         }
                     }
-                    .disabled(!model.allowsLiveActions || isSubmitting || enteredAmount == nil)
+                    .disabled(!model.allowsLiveActions || isSubmitting || isFundingSigner || enteredAmount == nil)
                 }
             }
             .regentGroupedList(.plain)
@@ -544,6 +632,17 @@ private struct VeniceX402TopUpSheet: View {
             }
         }
         .regentSheet(detents: [.medium, .large])
+    }
+
+    private func moveFromSmartAccount(amount: BaseUSDC, to signer: EVMAddress) async {
+        localError = nil
+        isFundingSigner = true
+        defer { isFundingSigner = false }
+        do {
+            _ = try await model.sendBaseUSDC(to: signer, amount: amount)
+        } catch {
+            localError = error.localizedDescription
+        }
     }
 
     private func topUp() async {

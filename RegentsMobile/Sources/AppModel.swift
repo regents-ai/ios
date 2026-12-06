@@ -104,6 +104,11 @@ final class AppModel {
         return portfolio?.wallets.first { $0.walletAddress.lowercased() == addr } ?? portfolio?.wallets.first
     }
 
+    var ownerEOAHoldings: BaseWalletHoldings? {
+        guard let addr = session?.ownerEOAAddress?.lowercased else { return nil }
+        return portfolio?.wallets.first { $0.walletAddress.lowercased() == addr }
+    }
+
     var isSignedIn: Bool { session != nil }
 
     var writingModelOrders: WritingModelOrders {
@@ -1194,13 +1199,31 @@ final class AppModel {
 
     func handleDeepLink(_ url: URL) {
         let host: String
-        if url.scheme?.lowercased() == "https", url.host?.lowercased() == "regents-mobile-server.fly.dev",
-           url.path == "/onramp-return", url.user == nil, url.password == nil, url.port == nil || url.port == 443 {
+        let parts: [String]
+        let scheme = url.scheme?.lowercased()
+        let urlHost = url.host?.lowercased()
+        let isCleanHTTPS = scheme == "https" && url.user == nil && url.password == nil && (url.port == nil || url.port == 443)
+        let rawParts = url.pathComponents.filter { $0 != "/" }
+
+        if isCleanHTTPS, urlHost == "regents-mobile-server.fly.dev", url.path == "/onramp-return" {
             host = "onramp-return"
-        } else if url.scheme?.lowercased() == "regentsmobile" {
-            host = url.host?.lowercased() ?? ""
+            parts = []
+        } else if isCleanHTTPS, urlHost == "regents.sh" {
+            if rawParts.first == "techtree" {
+                host = "agents"
+                parts = Array(rawParts.dropFirst())
+            } else if rawParts.first == "mobile", let route = rawParts.dropFirst().first {
+                host = route.lowercased()
+                parts = Array(rawParts.dropFirst(2))
+            } else if let route = rawParts.first?.lowercased(),
+                      route == "onramp-return" || route == "offramp-return" {
+                host = route
+                parts = Array(rawParts.dropFirst())
+            } else { return }
+        } else if scheme == "regentsmobile" {
+            host = urlHost ?? ""
+            parts = rawParts
         } else { return }
-        let parts = url.pathComponents.filter { $0 != "/" }
 
         switch host {
         case "requests":

@@ -132,13 +132,18 @@ public struct Inkling2Config: Decodable {
 // MARK: - Math Primitives
 
 enum InklingOps {
-    private static let onesCache = OSAllocatedUnfairLock(initialState: [Int: MLXArray]())
+    private struct CachedMLXArray: @unchecked Sendable {
+        let value: MLXArray
+    }
+
+    private static let onesCache = OSAllocatedUnfairLock(initialState: [Int: CachedMLXArray]())
 
     static func ones(_ dim: Int) -> MLXArray {
-        if let hit = onesCache.withLock({ $0[dim] }) { return hit }
+        if let hit = onesCache.withLock({ $0[dim] })?.value { return hit }
         let arr = MLXArray.ones([dim], dtype: .float32)
         eval(arr)
-        onesCache.withLock { $0[dim] = arr }
+        let box = CachedMLXArray(value: arr)
+        onesCache.withLock { $0[dim] = box }
         return arr
     }
 

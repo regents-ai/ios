@@ -271,4 +271,30 @@ struct RegentsCoreTests {
             #expect(decoded.status == expected)
         }
     }
+
+    @Test("WritingModelOrder decodes shared tweet-writer-v5 stages and desktop download orders")
+    func sharedTweetWriterOrderDecoding() throws {
+        let json = """
+        {
+          "id": "11111111-2222-3333-4444-555555555555",
+          "product": "tweet-writer-v5",
+          "stage": "choosePayment",
+          "websiteURL": "https://regents.sh/techtree/account/orders/11111111-2222-3333-4444-555555555555"
+        }
+        """
+        let order = try JSONDecoder().decode(WritingModelOrder.self, from: Data(json.utf8))
+        #expect(order.product == WritingModelOrder.tweetWriterProduct)
+        #expect(order.handle == nil)
+        #expect(order.stage == .choosePayment)
+
+        let unknownStageJSON = """
+        {
+          "id": "11111111-2222-3333-4444-555555555555",
+          "product": "tweet-writer-v5",
+          "stage": "futureStage"
+        }
+        """
+        let unknown = try JSONDecoder().decode(WritingModelOrder.self, from: Data(unknownStageJSON.utf8))
+        #expect(unknown.stage == .unavailable)
+    }
 }

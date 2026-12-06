@@ -34,16 +34,21 @@ enum InklingKernels {
         let tBlk: Int
     }
 
+    private struct CachedMLXArray: @unchecked Sendable {
+        let value: MLXArray
+    }
+
     private static let factorCache = OSAllocatedUnfairLock(initialState: [Int: HadamardFactors]())
     private static let trellisCache = OSAllocatedUnfairLock(initialState: [TrellisKey: MLXFast.MLXFastKernel]())
     private static let lmCache = OSAllocatedUnfairLock(initialState: [LMKey: MLXFast.MLXFastKernel]())
-    private static let metaCache = OSAllocatedUnfairLock(initialState: [[UInt32]: MLXArray]())
+    private static let metaCache = OSAllocatedUnfairLock(initialState: [[UInt32]: CachedMLXArray]())
 
     static func metaU32(_ vals: [UInt32]) -> MLXArray {
-        if let hit = metaCache.withLock({ $0[vals] }) { return hit }
+        if let hit = metaCache.withLock({ $0[vals] })?.value { return hit }
         let arr = MLXArray(vals)
         eval(arr)
-        metaCache.withLock { $0[vals] = arr }
+        let box = CachedMLXArray(value: arr)
+        metaCache.withLock { $0[vals] = box }
         return arr
     }
 
