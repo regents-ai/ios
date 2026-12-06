@@ -36,6 +36,7 @@ final class AppModel {
     #if DEBUG
     let previewMode = UIPreviewMode.current
     private var pendingPreviewSheet: UIPreviewMode?
+    var showingExtensionsShowcase = false
     #endif
 
     var allowsLiveActions: Bool {
@@ -1275,64 +1276,32 @@ final class AppModel {
     }
 
     func handleDeepLink(_ url: URL) {
-        let host: String
-        let parts: [String]
-        let scheme = url.scheme?.lowercased()
-        let urlHost = url.host?.lowercased()
-        let isCleanHTTPS = scheme == "https" && url.user == nil && url.password == nil && (url.port == nil || url.port == 443)
-        let rawParts = url.pathComponents.filter { $0 != "/" }
-
-        if isCleanHTTPS, urlHost == "regents-mobile-server.fly.dev", url.path == "/onramp-return" {
-            host = "onramp-return"
-            parts = []
-        } else if isCleanHTTPS, urlHost == "regents.sh" {
-            if rawParts.first == "techtree" {
-                host = "agents"
-                parts = Array(rawParts.dropFirst())
-            } else if rawParts.first == "mobile", let route = rawParts.dropFirst().first {
-                host = route.lowercased()
-                parts = Array(rawParts.dropFirst(2))
-            } else if let route = rawParts.first?.lowercased(),
-                      route == "onramp-return" || route == "offramp-return" {
-                host = route
-                parts = Array(rawParts.dropFirst())
-            } else { return }
-        } else if scheme == "regentsmobile" {
-            host = urlHost ?? ""
-            parts = rawParts
-        } else { return }
-
-        switch host {
-        case "requests":
+        guard let route = RegentsDeepLinkRoute.parse(url) else { return }
+        switch route {
+        case .requests(let reqID):
             selectedTab = .requests
-            if let reqID = parts.first {
+            if let reqID {
                 deepLinkedPaymentRequestID = reqID
                 Task { await refreshPaymentRequests() }
             }
-        case "agents":
+        case .agents:
             selectedTab = .agents
-        case "wallet", "onramp-return", "offramp-return":
+        case .wallet(let rampID):
             selectedTab = .wallet
-            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            if let raw = components?.queryItems?.first(where: { $0.name == "rampId" })?.value,
-               let id = UUID(uuidString: raw) { openRampReceipt(id: id) }
+            if let rampID { openRampReceipt(id: rampID) }
             Task { await refreshRampActivity() }
-        case "cloak-pair":
+        case .cloakPair(let pairURL):
             selectedTab = .chat
-            do { try cloakPeer.review(url) } catch { cloakPeer.notice = error.localizedDescription }
+            do { try cloakPeer.review(pairURL) } catch { cloakPeer.notice = error.localizedDescription }
             showingCloakHandoff = true
-        case "chat":
+        case .chat(let newThread):
             selectedTab = .chat
-            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            if components?.queryItems?.first(where: { $0.name == "new" })?.value == "1" {
+            if newThread {
                 _ = createNewThread(route: .onDeviceInkling(effort: .medium))
             }
-        case "share-inbox":
+        case .shareInbox(let itemID):
             selectedTab = .chat
-            let targetID = parts.first.flatMap(UUID.init(uuidString:))
-            Task { await ingestSharedInbox(specificID: targetID) }
-        default:
-            break
+            Task { await ingestSharedInbox(specificID: itemID) }
         }
     }
 
@@ -2323,7 +2292,7 @@ extension AppModel {
                 )
             }
             pendingPreviewSheet = mode
-        case .inspector, .modelPicker, .signin:
+        case .inspector, .modelPicker, .signin, .extensionsShowcase:
             pendingPreviewSheet = mode
         case .chatEmpty, .chatPopulated:
             break
@@ -2339,6 +2308,7 @@ extension AppModel {
         case .modelPicker: showingModelPicker = true
         case .settings: showingSettingsSheet = true
         case .signin: showingSignInSheet = true
+        case .extensionsShowcase: showingExtensionsShowcase = true
         case .chatEmpty, .chatPopulated, .wallet, .agents, .requests, .requestDetail, .writingTraining, .writingTrainingOutsideUS: break
         }
     }

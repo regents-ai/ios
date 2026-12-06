@@ -1,5 +1,6 @@
 import ActivityKit
 import AppIntents
+import RegentsCore
 import SwiftUI
 import WidgetKit
 
@@ -59,6 +60,7 @@ struct RegentsWalletWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: RegentsWalletProvider()) { entry in
             RegentsWalletWidgetView(entry: entry)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .containerBackground(RegentsExtPalette.bg, for: .widget)
         }
         .configurationDisplayName("Base Wallet & Agents")
@@ -80,9 +82,7 @@ private struct RegentsWalletWidgetView: View {
     private var snap: RegentsWidgetSnapshot { entry.snapshot }
 
     private var displayBalance: String {
-        guard snap.isSignedIn else { return "Sign in" }
-        if snap.hideBalances { return "••••" }
-        return snap.smartAccountUSDC.map { "$\($0)" } ?? "$0.00"
+        snap.displayBalanceText
     }
 
     var body: some View {
@@ -144,6 +144,8 @@ private struct RegentsWalletWidgetView: View {
                         .font(.caption2)
                     Text("\(snap.waitingPaymentRequestCount) pending")
                         .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 .foregroundStyle(RegentsExtPalette.coral)
                 .padding(.horizontal, 8)
@@ -162,7 +164,7 @@ private struct RegentsWalletWidgetView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .widgetURL(URL(string: snap.waitingPaymentRequestCount > 0 ? "regentsmobile://requests" : "regentsmobile://wallet"))
+        .widgetURL(snap.primaryDeepLinkURL)
     }
 
     private var mediumView: some View {
@@ -184,8 +186,8 @@ private struct RegentsWalletWidgetView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
 
-                if let total = snap.totalEcosystemUSDC, snap.isSignedIn {
-                    Text(snap.hideBalances ? "Total (with Agents): ••••" : "Total (with Agents): \(total)")
+                if let totalLine = snap.displayTotalLine {
+                    Text(totalLine)
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(RegentsExtPalette.muted)
                         .lineLimit(1)
@@ -215,6 +217,8 @@ private struct RegentsWalletWidgetView: View {
                             Text("Requests")
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(Color.white.opacity(0.9))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
                         if snap.waitingPaymentRequestCount > 0 {
                             Text(snap.latestRequestSummary ?? "\(snap.waitingPaymentRequestCount) awaiting signature")
@@ -238,6 +242,8 @@ private struct RegentsWalletWidgetView: View {
                             .font(.caption2.weight(.bold))
                         Text("Ask Inkling")
                             .font(.caption2.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(RegentsExtPalette.bg)
                     .frame(maxWidth: .infinity)

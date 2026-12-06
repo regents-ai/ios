@@ -12,6 +12,7 @@ enum UIPreviewMode: String {
     case wallet, agents, requests, inspector, settings, signin
     case requestDetail = "request-detail"
     case controlDeck = "control-deck"
+    case extensionsShowcase = "extensions-showcase"
     case modelPicker = "model-picker"
     case writingTraining = "writing-training"
     case writingTrainingOutsideUS = "writing-training-outside-us"
@@ -170,6 +171,12 @@ struct RootTabView: View {
             SettingsView(model: model)
                 .environment(\.regentChapter, activeChapter)
         }
+        #if DEBUG
+        .sheet(isPresented: $model.showingExtensionsShowcase) {
+            ExtensionsShowcaseSheet()
+                .environment(\.regentChapter, .lilac)
+        }
+        #endif
         .alert("Notice", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
