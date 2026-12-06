@@ -324,20 +324,133 @@ public struct RegentsAPIClient: Sendable {
         return response.request
     }
 
+    // MARK: - Unified Regents Account, Spend Policies, Activity & QR Auth
+
+    public func fetchAccountSummary(
+        walletAddress: EVMAddress? = nil,
+        privyIDToken: String? = nil
+    ) async throws(RegentsAPIError) -> RegentsAccountSummary {
+        var query: [URLQueryItem] = []
+        if let walletAddress {
+            query.append(URLQueryItem(name: "walletAddress", value: walletAddress.rawValue))
+        }
+        var extraHeaders: [String: String] = [:]
+        if let privyIDToken, !privyIDToken.isEmpty {
+            extraHeaders["Privy-Id-Token"] = privyIDToken
+        }
+        let response: RegentsAccountResponse = try await send(
+            method: "GET",
+            path: "/mobile/account",
+            query: query,
+            extraHeaders: extraHeaders
+        )
+        return response.account
+    }
+
+    public func listSpendPolicies() async throws(RegentsAPIError) -> [RegentSpendPolicy] {
+        let response: SpendPoliciesListResponse = try await send(
+            method: "GET",
+            path: "/mobile/spend-policies"
+        )
+        return response.policies
+    }
+
+    public func upsertSpendPolicy(_ policy: RegentSpendPolicy) async throws(RegentsAPIError) -> RegentSpendPolicy {
+        let response: SpendPolicySingleResponse = try await send(
+            method: "PUT",
+            path: "/mobile/spend-policies",
+            body: UpdateSpendPolicyRequest(from: policy)
+        )
+        return response.policy
+    }
+
+    public func fetchUnifiedActivity(
+        cursor: String? = nil,
+        limit: Int = 50
+    ) async throws(RegentsAPIError) -> UnifiedActivityPage {
+        let clampedLimit = min(max(limit, 1), 100)
+        var query = [
+            URLQueryItem(name: "limit", value: String(clampedLimit)),
+            URLQueryItem(name: "format", value: "json"),
+        ]
+        if let cursor, !cursor.isEmpty {
+            query.append(URLQueryItem(name: "cursor", value: cursor))
+        }
+        return try await send(
+            method: "GET",
+            path: "/mobile/activity",
+            query: query
+        )
+    }
+
+    public func fetchUnifiedActivityCSV(
+        cursor: String? = nil,
+        limit: Int = 100
+    ) async throws(RegentsAPIError) -> String {
+        let clampedLimit = min(max(limit, 1), 100)
+        var query = [
+            URLQueryItem(name: "limit", value: String(clampedLimit)),
+            URLQueryItem(name: "format", value: "csv"),
+        ]
+        if let cursor, !cursor.isEmpty {
+            query.append(URLQueryItem(name: "cursor", value: cursor))
+        }
+        let data = try await sendRawData(
+            method: "GET",
+            path: "/mobile/activity",
+            query: query,
+            accept: "text/csv",
+            extraHeaders: [:],
+            bodyData: nil
+        )
+        guard let csv = String(data: data, encoding: .utf8) else {
+            throw .decoding("invalid UTF-8 CSV payload")
+        }
+        return csv
+    }
+
+    public func fetchQRAuthChallenge(challengeID: String) async throws(RegentsAPIError) -> RegentQRSignInChallenge {
+        let response: QRAuthChallengeResponse = try await send(
+            method: "GET",
+            path: "/mobile/qr-auth/\(encodedPathComponent(challengeID))"
+        )
+        return response.challenge
+    }
+
+    public func submitQRAuthDecision(
+        challengeID: String,
+        decision: RegentQRSignInChallenge.Decision,
+        deviceName: String? = nil,
+        biometricVerified: Bool
+    ) async throws(RegentsAPIError) -> QRAuthApproveResponse {
+        try await send(
+            method: "POST",
+            path: "/mobile/qr-auth/approve",
+            body: QRAuthApproveRequest(
+                challengeId: challengeID,
+                decision: decision,
+                deviceName: deviceName,
+                biometricVerified: biometricVerified
+            )
+        )
+    }
+
     // MARK: - Internal Request Pipeline
 
     private func send<Response: Decodable>(
         method: String,
         path: String,
-        query: [URLQueryItem] = []
+        query: [URLQueryItem] = [],
+        extraHeaders: [String: String] = [:]
     ) async throws(RegentsAPIError) -> Response {
-        try await sendRaw(method: method, path: path, query: query, bodyData: nil)
+        try await sendRaw(method: method, path: path, query: query, extraHeaders: extraHeaders, bodyData: nil)
     }
 
     private func send<Body: Encodable, Response: Decodable>(
         method: String,
         path: String,
         query: [URLQueryItem] = [],
+        extraHeaders: [String: String] = [:],
         body: Body
     ) async throws(RegentsAPIError) -> Response {
         let encoded: Data
@@ -346,15 +459,39 @@ public struct RegentsAPIClient: Sendable {
         } catch {
             throw .decoding("failed to encode request body")
         }
-        return try await sendRaw(method: method, path: path, query: query, bodyData: encoded)
+        return try await sendRaw(method: method, path: path, query: query, extraHeaders: extraHeaders, bodyData: encoded)
     }
 
     private func sendRaw<Response: Decodable>(
         method: String,
         path: String,
         query: [URLQueryItem],
+        extraHeaders: [String: String],
         bodyData: Data?
     ) async throws(RegentsAPIError) -> Response {
+        let data = try await sendRawData(
+            method: method,
+            path: path,
+            query: query,
+            accept: "application/json",
+            extraHeaders: extraHeaders,
+            bodyData: bodyData
+        )
+        do {
+            return try JSONDecoder().decode(Response.self, from: data)
+        } catch {
+            throw .decoding(error.localizedDescription)
+        }
+    }
+
+    private func sendRawData(
+        method: String,
+        path: String,
+        query: [URLQueryItem],
+        accept: String,
+        extraHeaders: [String: String],
+        bodyData: Data?
+    ) async throws(RegentsAPIError) -> Data {
         let token: String?
         do {
             token = try await tokenProvider()
@@ -381,7 +518,10 @@ public struct RegentsAPIClient: Sendable {
         request.httpMethod = method
         request.timeoutInterval = 30
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        for (header, value) in extraHeaders {
+            request.setValue(value, forHTTPHeaderField: header)
+        }
         if let bodyData {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = bodyData
@@ -410,11 +550,7 @@ public struct RegentsAPIClient: Sendable {
             )
         }
 
-        do {
-            return try JSONDecoder().decode(Response.self, from: data)
-        } catch {
-            throw .decoding(error.localizedDescription)
-        }
+        return data
     }
 
     private func encodedPathComponent(_ value: String) -> String {
