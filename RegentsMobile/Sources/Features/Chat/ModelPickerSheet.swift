@@ -66,6 +66,67 @@ struct ModelPickerSheet: View {
                 }
                 .unboxed()
 
+                // MARK: - Section 1.5: Cloak on Mac (LAN Bonjour + Tailscale)
+                RegentSection {
+                    if model.cloakCompanion.isPairedAndConfirmed {
+                        let macLabel = model.cloakCompanion.pairedDeviceName
+                        Button {
+                            pickedRoute += 1
+                            model.requestRouteChange(.cloakMac(modelName: macLabel), for: threadID)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: RegentSpacing.sm) {
+                                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                    HStack(spacing: RegentSpacing.xs) {
+                                        Text(macLabel)
+                                            .font(.regentDisplay(17, relativeTo: .headline))
+                                            .lineLimit(1)
+                                            .foregroundStyle(.regentText)
+                                        Text(model.cloakCompanion.activeRoute.shortLabel)
+                                            .font(.regentMono(10, relativeTo: .caption2))
+                                            .foregroundStyle(Color.regentSuccess)
+                                            .padding(.horizontal, RegentSpacing.xs)
+                                            .padding(.vertical, RegentSpacing.xxxs)
+                                            .background(Color.regentTintFill(Color.regentSuccess), in: Capsule())
+                                    }
+                                    Text("Runs local models on your Mac via Cloak · respects approved folders & security profile")
+                                        .font(.regentMono(11, relativeTo: .caption2))
+                                        .foregroundStyle(Color.regentTextMuted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: RegentSpacing.xs)
+                                if case .cloakMac = currentRoute {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(.regentAccent)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        HStack(spacing: RegentSpacing.sm) {
+                            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                Text("Cloak on Mac")
+                                    .font(.regentDisplay(17, relativeTo: .headline))
+                                    .foregroundStyle(.regentText)
+                                Text("Pair your Mac to run larger local models over LAN Wi-Fi or Tailscale.")
+                                    .font(.regentBody(13, relativeTo: .footnote))
+                                    .foregroundStyle(Color.regentTextMuted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: RegentSpacing.xs)
+                            Button("Pair") {
+                                dismiss()
+                                model.showingCloakHandoff = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                } header: {
+                    Text("Cloak on Mac")
+                }
+                .unboxed()
+
                 // MARK: - Section 2: Venice Private & TEE
                 RegentSection {
                     if !model.allowedConnections.allowsRemoteAI {

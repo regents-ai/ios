@@ -47,6 +47,7 @@ public enum CloudPrivacyTier: String, Codable, Sendable, Equatable, CaseIterable
 
 public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
     case onDeviceInkling(effort: ReasoningEffort)
+    case cloakMac(modelName: String)
     case venice(modelID: String, modelName: String, tier: CloudPrivacyTier)
     case boundless(modelID: String, modelName: String)
 
@@ -54,6 +55,8 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
         switch self {
         case .onDeviceInkling(let effort):
             "Inkling 2 Mini · \(effort.label)"
+        case .cloakMac(let modelName):
+            modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Cloak on Mac" : modelName
         case .venice(_, let name, _):
             name
         case .boundless(_, let name):
@@ -64,9 +67,16 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
     public var shortProviderName: String {
         switch self {
         case .onDeviceInkling: "On-Device"
+        case .cloakMac: "Cloak on Mac"
         case .venice: "Venice"
         case .boundless: "Boundless"
         }
+    }
+
+    /// True when inference executes on a paired Cloak Mac companion rather than on this iPhone or a third-party cloud.
+    public var isPairedMac: Bool {
+        if case .cloakMac = self { return true }
+        return false
     }
 
     public var privacyBoundary: PrivacyBoundary {
@@ -75,6 +85,12 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
             PrivacyBoundary(
                 badge: "On this iPhone · 0 bytes sent",
                 detail: "Inkling 2 Mini runs locally via Apple Silicon Metal (MLX). Nothing leaves your device.",
+                leavesDevice: false
+            )
+        case .cloakMac(let modelName):
+            PrivacyBoundary(
+                badge: "Paired Mac · LAN / Tailscale",
+                detail: "Runs \(modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "locally" : modelName) through Cloak on your paired Mac over LAN Bonjour or private Tailscale. Prompts stay on your own hardware.",
                 leavesDevice: false
             )
         case .venice(_, _, .tee):

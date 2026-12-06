@@ -739,9 +739,14 @@ struct PrivacyBoundaryPill: View {
     private var compactLabel: String {
         switch route {
         case .onDeviceInkling: "On-Device"
+        case .cloakMac: "Cloak on Mac"
         case .venice(_, _, let tier): "Venice \(tier.label)"
         case .boundless: "Boundless MPP"
         }
+    }
+    private var pillSymbol: String {
+        if case .cloakMac = route { return "laptopcomputer.and.iphone" }
+        return boundary.leavesDevice ? "network.badge.shield.half.filled" : "lock.shield.fill"
     }
     private var tone: Color { boundary.leavesDevice ? chapter.key : Color.regentSuccess }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -752,7 +757,7 @@ struct PrivacyBoundaryPill: View {
             showExplanation = true
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: boundary.leavesDevice ? "network.badge.shield.half.filled" : "lock.shield.fill")
+                Image(systemName: pillSymbol)
                     .font(.caption.weight(.semibold))
                     .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 Text(compactLabel)
@@ -774,7 +779,7 @@ struct PrivacyBoundaryPill: View {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        Label(boundary.badge, systemImage: boundary.leavesDevice ? "network.badge.shield.half.filled" : "lock.shield.fill")
+                        Label(boundary.badge, systemImage: pillSymbol)
                             .font(.regentDisplay(17, relativeTo: .headline))
                             .foregroundStyle(tone)
                         Text(boundary.detail)

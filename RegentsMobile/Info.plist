@@ -44,10 +44,16 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_cloak-handoff._tcp</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan QR codes to sign in to regents.sh, pair Cloak on Mac, connect agents, or send Base USDC.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Confirm Base USDC transfers and agent payment approvals with Face ID.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Discover and connect directly to Cloak on your Mac over local Wi-Fi.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

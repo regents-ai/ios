@@ -44,6 +44,11 @@
 		B996A30F87425EF55D5DFD04 /* CloakControlDeckSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */; };
 		D01100000000000000000BA1 /* CloakPeer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01100000000000000000FA1 /* CloakPeer.swift */; };
 		D01100000000000000000BA2 /* CloakHandoffSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01100000000000000000FA2 /* CloakHandoffSheet.swift */; };
+		D02C00000000000000000BA1 /* CloakCompanionTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA1 /* CloakCompanionTransport.swift */; };
+		D02C00000000000000000BA2 /* CloakVaultGuardianView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA2 /* CloakVaultGuardianView.swift */; };
+		D02C00000000000000000BA3 /* CloakRemoteApprovalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA3 /* CloakRemoteApprovalSheet.swift */; };
+		D02C00000000000000000BA4 /* CloakChatContinuityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA4 /* CloakChatContinuityView.swift */; };
+		D02C00000000000000000BA5 /* ConnectedVaultsDrawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA5 /* ConnectedVaultsDrawer.swift */; };
 		5BA28FF95C552E5048F01762 /* CloudInspectorSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */; };
 		33EFEC4DA69DC6C38C9C476D /* InferenceInspectorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC2A1ED4C1F89A404139F489 /* InferenceInspectorSheet.swift */; };
 		CEDB99D104ECF6302572B6A4 /* LocalDocumentExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C21E8841694CA45CFA17D15 /* LocalDocumentExtractor.swift */; };
@@ -144,6 +149,11 @@
 		6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloakControlDeckSheet.swift"; sourceTree = "<group>"; };
 		D01100000000000000000FA1 /* CloakPeer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloakPeer.swift"; sourceTree = "<group>"; };
 		D01100000000000000000FA2 /* CloakHandoffSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloakHandoffSheet.swift"; sourceTree = "<group>"; };
+		D02C00000000000000000FA1 /* CloakCompanionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakCompanionTransport.swift"; sourceTree = "<group>"; };
+		D02C00000000000000000FA2 /* CloakVaultGuardianView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakVaultGuardianView.swift"; sourceTree = "<group>"; };
+		D02C00000000000000000FA3 /* CloakRemoteApprovalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakRemoteApprovalSheet.swift"; sourceTree = "<group>"; };
+		D02C00000000000000000FA4 /* CloakChatContinuityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakChatContinuityView.swift"; sourceTree = "<group>"; };
+		D02C00000000000000000FA5 /* ConnectedVaultsDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/ConnectedVaultsDrawer.swift"; sourceTree = "<group>"; };
 		585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloudInspectorSheets.swift"; sourceTree = "<group>"; };
 		FC2A1ED4C1F89A404139F489 /* InferenceInspectorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/InferenceInspectorSheet.swift"; sourceTree = "<group>"; };
 		6C21E8841694CA45CFA17D15 /* LocalDocumentExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/LocalDocumentExtractor.swift"; sourceTree = "<group>"; };
@@ -264,6 +274,11 @@
 				6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */,
 				D01100000000000000000FA1 /* CloakPeer.swift */,
 				D01100000000000000000FA2 /* CloakHandoffSheet.swift */,
+				D02C00000000000000000FA1 /* CloakCompanionTransport.swift */,
+				D02C00000000000000000FA2 /* CloakVaultGuardianView.swift */,
+				D02C00000000000000000FA3 /* CloakRemoteApprovalSheet.swift */,
+				D02C00000000000000000FA4 /* CloakChatContinuityView.swift */,
+				D02C00000000000000000FA5 /* ConnectedVaultsDrawer.swift */,
 				585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */,
 				FC2A1ED4C1F89A404139F489 /* InferenceInspectorSheet.swift */,
 				6C21E8841694CA45CFA17D15 /* LocalDocumentExtractor.swift */,
@@ -505,6 +520,11 @@
 				B996A30F87425EF55D5DFD04 /* CloakControlDeckSheet.swift in Sources */,
 				D01100000000000000000BA1 /* CloakPeer.swift in Sources */,
 				D01100000000000000000BA2 /* CloakHandoffSheet.swift in Sources */,
+				D02C00000000000000000BA1 /* CloakCompanionTransport.swift in Sources */,
+				D02C00000000000000000BA2 /* CloakVaultGuardianView.swift in Sources */,
+				D02C00000000000000000BA3 /* CloakRemoteApprovalSheet.swift in Sources */,
+				D02C00000000000000000BA4 /* CloakChatContinuityView.swift in Sources */,
+				D02C00000000000000000BA5 /* ConnectedVaultsDrawer.swift in Sources */,
 				5BA28FF95C552E5048F01762 /* CloudInspectorSheets.swift in Sources */,
 				33EFEC4DA69DC6C38C9C476D /* InferenceInspectorSheet.swift in Sources */,
 				CEDB99D104ECF6302572B6A4 /* LocalDocumentExtractor.swift in Sources */,

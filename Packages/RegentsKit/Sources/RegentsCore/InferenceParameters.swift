@@ -215,6 +215,15 @@ public struct ActiveGuarantee: Identifiable, Sendable, Equatable {
                     isStrong: true
                 ))
             }
+        case .cloakMac(let modelName):
+            let resolvedModel = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+            items.append(ActiveGuarantee(
+                id: "cloak-mac-exec",
+                title: resolvedModel.isEmpty ? "Cloak on Mac · Local Model" : "Cloak on Mac · \(resolvedModel)",
+                detail: "Routed directly to your paired Mac over LAN Bonjour or private Tailscale, honoring Cloak’s security profile and approved folders.",
+                symbol: "laptopcomputer.and.iphone",
+                isStrong: true
+            ))
         case .venice(_, _, let tier):
             items.append(ActiveGuarantee(
                 id: "venice-tier",
