@@ -148,8 +148,11 @@ final class AppModel {
         didSet {
             guard allowsLiveActions else { return }
             UserDefaults.standard.set(hideBalances, forKey: "regents.privacy.hideBalances")
+            liveActivityCoordinator.syncWidgetSnapshot(from: self)
         }
     }
+
+    let liveActivityCoordinator = RegentsLiveActivityCoordinator()
 
     /// Require Face ID / Touch ID / device passcode confirmation before signing irreversible Base USDC transfers.
     var requireBiometricForSigning: Bool {
@@ -689,6 +692,8 @@ final class AppModel {
             for await nextState in stream {
                 if Task.isCancelled { break }
                 self.modelInstallState = nextState
+                self.liveActivityCoordinator.syncModelDownloadActivity(state: nextState)
+                self.liveActivityCoordinator.syncWidgetSnapshot(from: self)
             }
         }
     }
@@ -722,6 +727,7 @@ final class AppModel {
         if hasUnsavedHistoryChanges { persistThreads() }
         await persistenceActor.flush()
         speechPlayer.stop()
+        liveActivityCoordinator.syncWidgetSnapshot(from: self)
         await inklingEngine.unload()
     }
 
@@ -872,6 +878,7 @@ final class AppModel {
         latestRequestsRefresh = nil
         veniceBalance = nil
         statusMessage = "Signed out."
+        liveActivityCoordinator.syncWidgetSnapshot(from: self)
     }
 
     // MARK: - Regents Backend Sync
@@ -899,6 +906,7 @@ final class AppModel {
                 wallets.append(eoa)
             }
             portfolio = try await api.fetchPortfolio(wallets: wallets)
+            liveActivityCoordinator.syncWidgetSnapshot(from: self)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -912,6 +920,7 @@ final class AppModel {
             let response = try await api.listAgents()
             agents = response.agents
             agentBalancesAvailable = response.balancesAvailable
+            liveActivityCoordinator.syncWidgetSnapshot(from: self)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -927,6 +936,7 @@ final class AppModel {
             guard session?.privyUserID == userID, latestRequestsRefresh == refreshID else { return }
             paymentRequests = result
             requestsLoadState = .loaded
+            liveActivityCoordinator.syncWidgetSnapshot(from: self)
         } catch {
             guard session?.privyUserID == userID, latestRequestsRefresh == refreshID else { return }
             requestsLoadState = .failed(error.localizedDescription)
@@ -972,6 +982,7 @@ final class AppModel {
         rampActivity.removeAll { $0.id == receipt.id }
         rampActivity.append(receipt)
         rampActivity.sort { $0.createdAt > $1.createdAt }
+        liveActivityCoordinator.syncRampSettlementActivity(transactions: rampActivity)
     }
 
     func refreshRampActivity() async {
@@ -1312,9 +1323,82 @@ final class AppModel {
             showingCloakHandoff = true
         case "chat":
             selectedTab = .chat
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            if components?.queryItems?.first(where: { $0.name == "new" })?.value == "1" {
+                _ = createNewThread(route: .onDeviceInkling(effort: .medium))
+            }
+        case "share-inbox":
+            selectedTab = .chat
+            let targetID = parts.first.flatMap(UUID.init(uuidString:))
+            Task { await ingestSharedInbox(specificID: targetID) }
         default:
             break
         }
+    }
+
+    /// Consumes items handed off by the iOS Share Extension (`RegentsShare`) into a private on-device Inkling thread.
+    func ingestSharedInbox(specificID: UUID? = nil) async {
+        guard allowsLiveActions else { return }
+        let items: [RegentsSharedInboxItem] = await Task.detached(priority: .userInitiated) {
+            if let specificID {
+                return RegentsSharedInboxItem.load(id: specificID).map { [$0] } ?? []
+            }
+            return RegentsSharedInboxItem.pendingIDs()
+                .compactMap { RegentsSharedInboxItem.load(id: $0) }
+                .sorted { $0.createdAt < $1.createdAt }
+        }.value
+
+        guard let item = items.last else { return }
+
+        let localRoute: InferenceRoute = .onDeviceInkling(effort: .medium)
+        let targetThread: ChatThread
+        if let active = activeThread, active.messages.isEmpty, !active.route.privacyBoundary.leavesDevice {
+            targetThread = active
+        } else {
+            targetThread = createNewThread(route: localRoute)
+        }
+        selectedTab = .chat
+        selectedThreadID = targetThread.id
+
+        var textParts: [String] = []
+        if !item.promptText.isEmpty { textParts.append(item.promptText) }
+        if let sharedURL = item.sharedURL, !sharedURL.isEmpty { textParts.append(sharedURL) }
+        if let sharedText = item.sharedText, !sharedText.isEmpty { textParts.append(sharedText) }
+
+        let targetDraft = draft(for: targetThread.id)
+        if !textParts.isEmpty {
+            let combined = textParts.joined(separator: "\n\n")
+            targetDraft.text = targetDraft.text.isEmpty ? combined : "\(targetDraft.text)\n\n\(combined)"
+        }
+
+        if let filename = item.attachmentFilename,
+           let fileURL = RegentsSharedInboxItem.attachmentURL(filename: filename)
+        {
+            targetDraft.isImporting = true
+            defer { targetDraft.isImporting = false }
+            do {
+                let extracted: LocalAttachment
+                if item.attachmentKind == .image {
+                    let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: fileURL) }.value
+                    extracted = try await LocalDocumentExtractor.extractFromImageData(
+                        data,
+                        suggestedName: item.attachmentDisplayName ?? "Shared Photo"
+                    )
+                } else {
+                    extracted = try await LocalDocumentExtractor.extractFromFile(at: fileURL)
+                }
+                targetDraft.attachments.append(extracted)
+            } catch {
+                errorMessage = "Shared attachment could not be extracted: \(error.localizedDescription)"
+            }
+        }
+
+        for processed in items {
+            Task.detached(priority: .utility) {
+                RegentsSharedInboxItem.remove(item: processed)
+            }
+        }
+        statusMessage = "Loaded shared item into private on-device chat."
     }
 
     func handleNotificationRoute(requestID: String, declineImmediately: Bool) async {

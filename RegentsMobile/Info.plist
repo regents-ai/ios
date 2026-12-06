@@ -46,6 +46,10 @@
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Confirm Base USDC transfers and agent payment approvals with Face ID.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
 	<key>RegentsAPIBaseURL</key>
 	<string>$(REGENTS_API_BASE_URL)</string>
 	<key>RegentsCDPProjectID</key>

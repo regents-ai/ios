@@ -80,6 +80,8 @@ struct RegentsMobileApp: App {
                     appDelegate.attach(model: model)
                     RegentsAppRouteRelay.shared.attach(model: model)
                     await model.bootstrap()
+                    await model.ingestSharedInbox()
+                    model.liveActivityCoordinator.syncWidgetSnapshot(from: model)
                 }
                 .onOpenURL { url in
                     guard model.allowsLiveActions else { return }
@@ -95,6 +97,7 @@ struct RegentsMobileApp: App {
                         Task { await model.handleBackgroundTransition() }
                     case .active:
                         Task { await model.syncCloak() }
+                        Task { await model.ingestSharedInbox() }
                         Task {
                             _ = await model.modelManager.refreshLocalState()
                             if model.isSignedIn {

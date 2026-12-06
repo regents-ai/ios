@@ -14,6 +14,14 @@
 		B4CD0002000000000000BA02 /* RegentBackdrop.metal in Sources */ = {isa = PBXBuildFile; fileRef = B4CD0002000000000000FA02 /* RegentBackdrop.metal */; };
 		F15A0001000000000000BA01 /* RegentTactileEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A0001000000000000FA01 /* RegentTactileEngine.swift */; };
 		F15A0002000000000000BA02 /* RegentsAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15A0002000000000000FA02 /* RegentsAppIntents.swift */; };
+		E1600001000000000000BA01 /* RegentsExtensionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1600001000000000000FA01 /* RegentsExtensionBridge.swift */; };
+		E1600002000000000000BA02 /* RegentsLiveActivityCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1600002000000000000FA02 /* RegentsLiveActivityCoordinator.swift */; };
+		E1600003000000000000BA03 /* RegentsExtensionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1600001000000000000FA01 /* RegentsExtensionBridge.swift */; };
+		E1600004000000000000BA04 /* RegentsWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1600004000000000000FA04 /* RegentsWidgetsBundle.swift */; };
+		E1600005000000000000BA05 /* RegentsExtensionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1600001000000000000FA01 /* RegentsExtensionBridge.swift */; };
+		E1600006000000000000BA06 /* RegentsShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1600006000000000000FA06 /* RegentsShareViewController.swift */; };
+		E1600007000000000000BA07 /* RegentsWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E1600010000000000000FA10 /* RegentsWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E1600008000000000000BA08 /* RegentsShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E1600020000000000000FA20 /* RegentsShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		DECC00010000000000500BA1 /* GuestApplePayCheckout.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECC00010000000000500FA1 /* GuestApplePayCheckout.swift */; };
 		DECC00020000000000500BA2 /* CoinbaseAppCheckout.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECC00020000000000500FA2 /* CoinbaseAppCheckout.swift */; };
 		6BC26F68EA3B1DD0D5DDDD99 /* AgentsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */; };
@@ -53,6 +61,38 @@
 		96A572775A56C6D68715C534 /* RegentsInkling in Frameworks */ = {isa = PBXBuildFile; productRef = E04276366D4FCA355DF4B07C /* RegentsInkling */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		E1600011000000000000CA11 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = BC239E3BFDFC1F85571D92C0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E1600010000000000000TA10;
+			remoteInfo = RegentsWidgets;
+		};
+		E1600021000000000000CA21 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = BC239E3BFDFC1F85571D92C0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E1600020000000000000TA20;
+			remoteInfo = RegentsShare;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E1600090000000000000CF90 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E1600007000000000000BA07 /* RegentsWidgets.appex in Embed Foundation Extensions */,
+				E1600008000000000000BA08 /* RegentsShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		0D5C4AD671A649548C622802 /* pair-agent.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Resources/pair-agent.txt"; sourceTree = "<group>"; };
 		03B9AF5F3303904BF092A7DF /* RegentsMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RegentsMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -65,6 +105,16 @@
 		B4CD0002000000000000FA02 /* RegentBackdrop.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = "Sources/RegentBackdrop.metal"; sourceTree = "<group>"; };
 		F15A0001000000000000FA01 /* RegentTactileEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentTactileEngine.swift"; sourceTree = "<group>"; };
 		F15A0002000000000000FA02 /* RegentsAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentsAppIntents.swift"; sourceTree = "<group>"; };
+		E1600001000000000000FA01 /* RegentsExtensionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentsExtensionBridge.swift"; sourceTree = "<group>"; };
+		E1600002000000000000FA02 /* RegentsLiveActivityCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentsLiveActivityCoordinator.swift"; sourceTree = "<group>"; };
+		E1600004000000000000FA04 /* RegentsWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Extensions/RegentsWidgets/RegentsWidgetsBundle.swift"; sourceTree = "<group>"; };
+		E1600005000000000000FA05 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Extensions/RegentsWidgets/Info.plist"; sourceTree = "<group>"; };
+		E1600006000000000000FA06 /* RegentsShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Extensions/RegentsShare/RegentsShareViewController.swift"; sourceTree = "<group>"; };
+		E1600007000000000000FA07 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Extensions/RegentsShare/Info.plist"; sourceTree = "<group>"; };
+		E1600008000000000000FA08 /* RegentsWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Extensions/RegentsWidgets/RegentsWidgets.entitlements"; sourceTree = "<group>"; };
+		E1600009000000000000FA09 /* RegentsShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Extensions/RegentsShare/RegentsShare.entitlements"; sourceTree = "<group>"; };
+		E1600010000000000000FA10 /* RegentsWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RegentsWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		E1600020000000000000FA20 /* RegentsShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RegentsShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		DECC00010000000000500FA1 /* GuestApplePayCheckout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/GuestApplePayCheckout.swift"; sourceTree = "<group>"; };
 		DECC00020000000000500FA2 /* CoinbaseAppCheckout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/CoinbaseAppCheckout.swift"; sourceTree = "<group>"; };
 		FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Agents/AgentsTabView.swift"; sourceTree = "<group>"; };
@@ -112,6 +162,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E1600012000000000000FB12 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E1600022000000000000FB22 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -119,6 +183,7 @@
 			isa = PBXGroup;
 			children = (
 				A9012353AFD6A66EB75D4BE2 /* Sources */,
+				E1600080000000000000GA80 /* Extensions */,
 				A024F06580C79B7582C3806A /* Resources */,
 				5619E268CFFE28118C19FC6A /* Config */,
 				3FB6BD64A997C517BC11CC6E /* Info.plist */,
@@ -127,10 +192,25 @@
 			);
 			sourceTree = "<group>";
 		};
+		E1600080000000000000GA80 /* Extensions */ = {
+			isa = PBXGroup;
+			children = (
+				E1600004000000000000FA04 /* RegentsWidgetsBundle.swift */,
+				E1600005000000000000FA05 /* Info.plist */,
+				E1600008000000000000FA08 /* RegentsWidgets.entitlements */,
+				E1600006000000000000FA06 /* RegentsShareViewController.swift */,
+				E1600007000000000000FA07 /* Info.plist */,
+				E1600009000000000000FA09 /* RegentsShare.entitlements */,
+			);
+			name = Extensions;
+			sourceTree = "<group>";
+		};
 		5151B46607EBC8890D8DFCC2 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				03B9AF5F3303904BF092A7DF /* RegentsMobile.app */,
+				E1600010000000000000FA10 /* RegentsWidgets.appex */,
+				E1600020000000000000FA20 /* RegentsShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -144,6 +224,8 @@
 				B4CD0002000000000000FA02 /* RegentBackdrop.metal */,
 				F15A0001000000000000FA01 /* RegentTactileEngine.swift */,
 				F15A0002000000000000FA02 /* RegentsAppIntents.swift */,
+				E1600001000000000000FA01 /* RegentsExtensionBridge.swift */,
+				E1600002000000000000FA02 /* RegentsLiveActivityCoordinator.swift */,
 				DECC00010000000000500FA1 /* GuestApplePayCheckout.swift */,
 				DECC00020000000000500FA2 /* CoinbaseAppCheckout.swift */,
 				FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */,
@@ -207,11 +289,14 @@
 				1CDF2F71A52B082132B04DFF /* Sources */,
 				CF5BDB0BEAFE176F9629192A /* Frameworks */,
 				C02F1309AF4906C92F1EAD44 /* Resources */,
+				E1600090000000000000CF90 /* Embed Foundation Extensions */,
 				AEDB7629CD00000000000001 /* Archive Coinbase crash symbols */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E1600014000000000000TD14 /* PBXTargetDependency */,
+				E1600024000000000000TD24 /* PBXTargetDependency */,
 			);
 			name = RegentsMobile;
 			packageProductDependencies = (
@@ -224,6 +309,38 @@
 			productReference = 03B9AF5F3303904BF092A7DF /* RegentsMobile.app */;
 			productType = "com.apple.product-type.application";
 		};
+		E1600010000000000000TA10 /* RegentsWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E1600015000000000000CL15 /* Build configuration list for PBXNativeTarget "RegentsWidgets" */;
+			buildPhases = (
+				E1600013000000000000SB13 /* Sources */,
+				E1600012000000000000FB12 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = RegentsWidgets;
+			productName = RegentsWidgets;
+			productReference = E1600010000000000000FA10 /* RegentsWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		E1600020000000000000TA20 /* RegentsShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E1600025000000000000CL25 /* Build configuration list for PBXNativeTarget "RegentsShare" */;
+			buildPhases = (
+				E1600023000000000000SB23 /* Sources */,
+				E1600022000000000000FB22 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = RegentsShare;
+			productName = RegentsShare;
+			productReference = E1600020000000000000FA20 /* RegentsShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -235,6 +352,12 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					B96F73E8DAA46CC989FF8233 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					E1600010000000000000TA10 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					E1600020000000000000TA20 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -256,6 +379,8 @@
 			projectRoot = "";
 			targets = (
 				B96F73E8DAA46CC989FF8233 /* RegentsMobile */,
+				E1600010000000000000TA10 /* RegentsWidgets */,
+				E1600020000000000000TA20 /* RegentsShare */,
 			);
 		};
 /* End PBXProject section */
@@ -311,6 +436,8 @@
 				B4CD0002000000000000BA02 /* RegentBackdrop.metal in Sources */,
 				F15A0001000000000000BA01 /* RegentTactileEngine.swift in Sources */,
 				F15A0002000000000000BA02 /* RegentsAppIntents.swift in Sources */,
+				E1600001000000000000BA01 /* RegentsExtensionBridge.swift in Sources */,
+				E1600002000000000000BA02 /* RegentsLiveActivityCoordinator.swift in Sources */,
 				DECC00010000000000500BA1 /* GuestApplePayCheckout.swift in Sources */,
 				DECC00020000000000500BA2 /* CoinbaseAppCheckout.swift in Sources */,
 				6BC26F68EA3B1DD0D5DDDD99 /* AgentsTabView.swift in Sources */,
@@ -338,7 +465,38 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E1600013000000000000SB13 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E1600003000000000000BA03 /* RegentsExtensionBridge.swift in Sources */,
+				E1600004000000000000BA04 /* RegentsWidgetsBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E1600023000000000000SB23 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E1600005000000000000BA05 /* RegentsExtensionBridge.swift in Sources */,
+				E1600006000000000000BA06 /* RegentsShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		E1600014000000000000TD14 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E1600010000000000000TA10 /* RegentsWidgets */;
+			targetProxy = E1600011000000000000CA11 /* PBXContainerItemProxy */;
+		};
+		E1600024000000000000TD24 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E1600020000000000000TA20 /* RegentsShare */;
+			targetProxy = E1600021000000000000CA21 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		855D4B0C75ECD556474FD8F5 /* Debug */ = {
@@ -390,7 +548,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = RegentsMobile.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				ENABLE_PREVIEWS = YES;
@@ -420,7 +578,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = RegentsMobile.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -433,6 +591,122 @@
 				MARKETING_VERSION = 2.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.regentslabs.mobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		E1600016000000000000BC16 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsWidgets/RegentsWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 16;
+				DEVELOPMENT_TEAM = 367G3Z7G3J;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Extensions/RegentsWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.regentslabs.mobile.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E1600017000000000000BC17 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsWidgets/RegentsWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 16;
+				DEVELOPMENT_TEAM = 367G3Z7G3J;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Extensions/RegentsWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.regentslabs.mobile.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		E1600026000000000000BC26 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsShare/RegentsShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 16;
+				DEVELOPMENT_TEAM = 367G3Z7G3J;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Extensions/RegentsShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.regentslabs.mobile.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E1600027000000000000BC27 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsShare/RegentsShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 16;
+				DEVELOPMENT_TEAM = 367G3Z7G3J;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Extensions/RegentsShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.regentslabs.mobile.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -459,6 +733,24 @@
 			buildConfigurations = (
 				112DB64EE5DD2663C7F9CA6C /* Debug */,
 				1DD7FB0A527F4C0E67C68D57 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E1600015000000000000CL15 /* Build configuration list for PBXNativeTarget "RegentsWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E1600016000000000000BC16 /* Debug */,
+				E1600017000000000000BC17 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E1600025000000000000CL25 /* Build configuration list for PBXNativeTarget "RegentsShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E1600026000000000000BC26 /* Debug */,
+				E1600027000000000000BC27 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
