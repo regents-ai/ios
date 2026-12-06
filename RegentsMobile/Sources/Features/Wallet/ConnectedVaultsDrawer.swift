@@ -120,7 +120,8 @@ struct ConnectedVaultsDrawer: View {
                     Text(summarySubtitle)
                         .font(.regentMono(12, relativeTo: .caption))
                         .foregroundStyle(Color.regentTextMuted)
-                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer(minLength: RegentSpacing.xs)

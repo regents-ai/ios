@@ -26,61 +26,18 @@ struct CloakChatContinuityBar: View {
     var body: some View {
         if model.cloakPeer.connection?.confirmed == true || transport.isPairedAndConfirmed {
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                HStack(spacing: RegentSpacing.compact) {
-                    HStack(spacing: RegentSpacing.xs) {
-                        Image(systemName: transport.activeRoute.systemSymbol)
-                            .font(.regentIconSmallBold)
-                            .foregroundStyle(transport.activeRoute == .lan ? Color.regentSuccess : chapter.key)
-                        Text(transport.pairedDeviceName)
-                            .font(.regentMono(11, relativeTo: .caption2))
-                            .foregroundStyle(Color.regentChrome)
-                            .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: RegentSpacing.compact) {
+                        deviceLabel
+                        Spacer(minLength: RegentSpacing.xs)
+                        continuityButtons
                     }
-
-                    Spacer(minLength: RegentSpacing.xs)
-
-                    if let incoming = incomingTransfer {
-                        Button {
-                            Task { await pullFromMac(incoming) }
-                        } label: {
-                            Label("Pull from Mac", systemImage: "arrow.down.circle.fill")
-                                .font(.regentSemiBold(12, relativeTo: .caption))
-                                .foregroundStyle(Color.regentOnChrome)
-                                .padding(.horizontal, RegentSpacing.sm)
-                                .frame(minHeight: 34)
-                                .background(Color.regentChrome, in: Capsule())
+                    VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                        deviceLabel
+                        HStack(spacing: RegentSpacing.compact) {
+                            continuityButtons
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(RegentPressScaleButtonStyle())
-                        .disabled(isBusy)
-                    } else {
-                        Button {
-                            Task { await refreshOrPullFromMac() }
-                        } label: {
-                            Label("Pull", systemImage: "arrow.down.circle")
-                                .font(.regentSemiBold(12, relativeTo: .caption))
-                                .foregroundStyle(Color.regentChrome)
-                                .padding(.horizontal, RegentSpacing.sm)
-                                .frame(minHeight: 34)
-                                .background(Color.regentTrack, in: Capsule())
-                        }
-                        .buttonStyle(RegentPressScaleButtonStyle())
-                        .disabled(isBusy)
-                        .accessibilityLabel("Pull latest chat from Mac")
-                    }
-
-                    if canPushActiveThread {
-                        Button {
-                            Task { await continueOnMac() }
-                        } label: {
-                            Label("Continue on Mac", systemImage: "laptopcomputer")
-                                .font(.regentSemiBold(12, relativeTo: .caption))
-                                .foregroundStyle(.regentAccent)
-                                .padding(.horizontal, RegentSpacing.sm)
-                                .frame(minHeight: 34)
-                                .background(Color.regentTintFill(chapter.key), in: Capsule())
-                        }
-                        .buttonStyle(RegentPressScaleButtonStyle())
-                        .disabled(isBusy)
                     }
                 }
 
@@ -95,6 +52,71 @@ struct CloakChatContinuityBar: View {
             .padding(.horizontal, RegentSpacing.cardInset)
             .padding(.vertical, RegentSpacing.compact)
             .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
+        }
+    }
+
+    private var deviceLabel: some View {
+        HStack(spacing: RegentSpacing.xs) {
+            Image(systemName: transport.activeRoute.systemSymbol)
+                .font(.regentIconSmallBold)
+                .foregroundStyle(transport.activeRoute == .lan ? Color.regentSuccess : chapter.key)
+            Text(transport.pairedDeviceName)
+                .font(.regentMono(11, relativeTo: .caption2))
+                .foregroundStyle(Color.regentChrome)
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var continuityButtons: some View {
+        if let incoming = incomingTransfer {
+            Button {
+                Task { await pullFromMac(incoming) }
+            } label: {
+                Label("Pull from Mac", systemImage: "arrow.down.circle.fill")
+                    .font(.regentSemiBold(12, relativeTo: .caption))
+                    .foregroundStyle(Color.regentOnChrome)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, RegentSpacing.sm)
+                    .frame(minHeight: 34)
+                    .background(Color.regentChrome, in: Capsule())
+            }
+            .buttonStyle(RegentPressScaleButtonStyle())
+            .disabled(isBusy)
+        } else {
+            Button {
+                Task { await refreshOrPullFromMac() }
+            } label: {
+                Label("Pull", systemImage: "arrow.down.circle")
+                    .font(.regentSemiBold(12, relativeTo: .caption))
+                    .foregroundStyle(Color.regentChrome)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, RegentSpacing.sm)
+                    .frame(minHeight: 34)
+                    .background(Color.regentTrack, in: Capsule())
+            }
+            .buttonStyle(RegentPressScaleButtonStyle())
+            .disabled(isBusy)
+            .accessibilityLabel("Pull latest chat from Mac")
+        }
+
+        if canPushActiveThread {
+            Button {
+                Task { await continueOnMac() }
+            } label: {
+                Label("Continue on Mac", systemImage: "laptopcomputer")
+                    .font(.regentSemiBold(12, relativeTo: .caption))
+                    .foregroundStyle(.regentAccent)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, RegentSpacing.sm)
+                    .frame(minHeight: 34)
+                    .background(Color.regentTintFill(chapter.key), in: Capsule())
+            }
+            .buttonStyle(RegentPressScaleButtonStyle())
+            .disabled(isBusy)
         }
     }
 

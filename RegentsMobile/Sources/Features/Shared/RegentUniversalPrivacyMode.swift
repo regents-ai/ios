@@ -66,7 +66,7 @@ final class RegentUniversalPrivacyController {
 
         onStateApplied = { [weak model] next in
             guard let model else { return }
-            if model.hideBalances != (next.hideBalances || next.maskWidgets) {
+            if model.hideBalances != next.hideBalances {
                 model.hideBalances = next.hideBalances
             }
             if model.requireBiometricAppLock != next.appSwitcherCurtain {

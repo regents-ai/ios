@@ -55,10 +55,17 @@ struct ChatTabView: View {
         NavigationStack {
             Group {
                 if let thread = model.activeThread {
-                    ChatDetailView(model: model, thread: thread, modelTitle: modelTitle, openControlDeck: {
-                        model.showingControlDeckSheet = true
-                    }, draft: model.draft(for: thread.id))
-                    .id(thread.id)
+                    VStack(spacing: 0) {
+                        if model.cloakPeer.connection?.confirmed == true || model.cloakCompanion.isPairedAndConfirmed {
+                            CloakChatContinuityBar(model: model, transport: model.cloakCompanion)
+                                .padding(.horizontal, RegentSpacing.md)
+                                .padding(.top, RegentSpacing.xs)
+                        }
+                        ChatDetailView(model: model, thread: thread, modelTitle: modelTitle, openControlDeck: {
+                            model.showingControlDeckSheet = true
+                        }, draft: model.draft(for: thread.id))
+                        .id(thread.id)
+                    }
                 } else if model.isHydratingHistory {
                     Color.clear
                 } else {

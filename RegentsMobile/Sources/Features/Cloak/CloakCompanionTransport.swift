@@ -756,4 +756,29 @@ final class CloakCompanionTransport {
             }
         }
     }
+
+    #if DEBUG
+    func seedPreviewCompanion(
+        deviceName: String = "Sean’s Mac Studio",
+        summary: CloakLocalWalletsSummary,
+        approvals: [CloakRemoteApprovalRequest] = []
+    ) {
+        hasHydrated = true
+        pairedMac = CloakPairedMacEndpoint(
+            id: UUID(uuidString: "C10AC000-0000-0000-0000-000000000001") ?? UUID(),
+            deviceName: deviceName,
+            fingerprint: "a1b2c3d4e5f60718",
+            bonjourServiceName: "SeanMacStudio._cloak-handoff._tcp",
+            lanOrigin: URL(string: "http://192.168.1.42:17654"),
+            tailscaleOrigin: URL(string: "https://sean-mac-studio.tail1234.ts.net:8443"),
+            token: "preview-device-token",
+            invitation: nil,
+            confirmed: true,
+            lastResolvedRoute: .lan
+        )
+        activeRoute = .lan
+        walletsSummary = summary
+        pendingApprovals = approvals
+    }
+    #endif
 }

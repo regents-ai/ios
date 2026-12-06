@@ -1,3 +1,4 @@
+import PassKit
 import RegentsCore
 import RegentsPrivateCloud
 import SwiftUI
@@ -26,8 +27,18 @@ struct WalletTabView: View {
                     } else {
                         balanceHero
                         actionButtonsRow
+                        ConnectedVaultsDrawer(
+                            model: model,
+                            transport: model.cloakCompanion,
+                            onOpenVeniceTopUp: { showingVeniceTopUpSheet = true },
+                            onOpenCloakHandoff: {
+                                model.selectedTab = .chat
+                                model.showingCloakHandoff = true
+                            }
+                        )
                         walletFacts
                         RampActivitySection(model: model, zoomNamespace: walletZoom)
+                        unifiedActivityLink
                         veniceCredit
                     }
                 }
@@ -41,7 +52,11 @@ struct WalletTabView: View {
                 guard model.allowsLiveActions else { return }
                 await model.refreshPortfolio()
                 await model.refreshRampActivity()
+                await model.refreshUnifiedActivity(reset: true)
                 await model.refreshVeniceBalance()
+                if model.cloakCompanion.isPairedAndConfirmed {
+                    await model.cloakCompanion.refreshCompanionState()
+                }
             }
             .navigationTitle("Base Wallet")
             .navigationBarTitleDisplayMode(.inline)
@@ -49,13 +64,21 @@ struct WalletTabView: View {
                 if model.isSignedIn { await model.refreshRampActivity() }
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        model.showingUniversalQRScanner = true
+                    } label: {
+                        Image(systemName: "qrcode.viewfinder")
+                    }
+                    .accessibilityLabel("Scan QR Code")
+                    .accessibilityHint("Sign in to regents.sh, pair Cloak on Mac, connect an agent, or send Base USDC.")
+                }
                 if model.isSignedIn {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) {
-                                model.hideBalances.toggle()
+                                model.universalPrivacy.setSubsystem(.balanceShield, enabled: !model.hideBalances)
                             }
-                            RegentHapticEngine.shared.playPrivacyToggle()
                         } label: {
                             Image(systemName: model.hideBalances ? "eye.slash" : "eye")
                                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
@@ -100,8 +123,14 @@ struct WalletTabView: View {
                     showingVeniceTopUpSheet = false
                 }
             }
-            .sheet(isPresented: $showingSendSheet) {
-                SendUSDCSheet(model: model, initialRecipient: nil)
+            .sheet(isPresented: $showingSendSheet, onDismiss: {
+                model.pendingScannedPaymentQR = nil
+            }) {
+                SendUSDCSheet(
+                    model: model,
+                    initialRecipient: nil,
+                    initialPaymentQR: model.pendingScannedPaymentQR
+                )
             }
             .onChange(of: model.shouldOpenSendSheet, initial: true) { _, shouldOpen in
                 guard shouldOpen else { return }
@@ -285,6 +314,43 @@ struct WalletTabView: View {
         .staggeredEntrance(2)
     }
 
+    private var unifiedActivityLink: some View {
+        NavigationLink {
+            UnifiedActivityView(
+                items: model.unifiedActivity.isEmpty
+                    ? UnifiedActivityItem.mergeLocal(ramps: model.rampActivity, requests: model.paymentRequests)
+                    : model.unifiedActivity,
+                isLoading: model.isLoadingUnifiedActivity,
+                hideBalances: model.hideBalances,
+                hasMore: model.unifiedActivityNextCursor != nil,
+                onRefresh: { await model.refreshUnifiedActivity(reset: true) },
+                onLoadMore: { await model.refreshUnifiedActivity(reset: false) }
+            )
+        } label: {
+            HStack(spacing: RegentSpacing.sm) {
+                Image(systemName: "list.bullet.rectangle")
+                    .font(.regentIconMedium)
+                    .foregroundStyle(.regentAccent)
+                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                    Text("Unified Activity & Exports")
+                        .font(.regentSemiBold(15, relativeTo: .callout))
+                        .foregroundStyle(Color.regentChrome)
+                    Text("Coinbase deposits, agent approvals & refills · CSV / JSON")
+                        .font(.regentBody(12, relativeTo: .caption))
+                        .foregroundStyle(Color.regentTextMuted)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: RegentSpacing.xs)
+                Image(systemName: "chevron.right")
+                    .font(.regentIconSmallBold)
+                    .foregroundStyle(Color.regentTextMuted)
+            }
+            .frame(minHeight: 44)
+            .regentCard(padding: RegentSpacing.cardInset)
+        }
+        .buttonStyle(RegentPressScaleButtonStyle())
+    }
+
     private var veniceCredit: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.sm) {
             Text("Venice credit")
@@ -352,14 +418,33 @@ private struct CountingText: View, Animatable {
 struct SendUSDCSheet: View {
     @Bindable var model: AppModel
     let initialRecipient: MobileAgent?
+    let initialPaymentQR: BasePaymentQR?
 
     @Environment(\.dismiss) private var dismiss
     @State private var recipientAddress: String
     @Environment(\.locale) private var locale
     private var enteredAmount: BaseUSDC? { BaseUSDC.parseUserAmount(amountText, locale: locale) }
-    @State private var amountText = ""
+    @State private var amountText: String
     @State private var slidePhase: RegentSlideToSignControl.Phase = .ready
     @State private var localError: String?
+    @State private var shortfallContext: RegentFundingShortfallContext?
+
+    private var smartUSDC: BaseUSDC {
+        BaseUSDC.parse(model.primaryHoldings?.usdcBalance ?? "0", allowZero: true) ?? .zero
+    }
+
+    private var shortfallPlan: RegentFundingPlan? {
+        guard let target = enteredAmount, target.microUnits > smartUSDC.microUnits else { return nil }
+        let context = RegentFundingShortfallContext.smartAccountAction(
+            title: "Send Base USDC",
+            requiredAmount: target,
+            smartAccountBalance: smartUSDC
+        )
+        return context.plan(
+            coinbaseAppInstalled: CoinbaseAppCheckout.Installation.detect() == .current,
+            applePayAvailable: PKPaymentAuthorizationController.canMakePayments()
+        )
+    }
 
     private var availableMaxText: String? {
         guard let raw = model.primaryHoldings?.usdcBalance,
@@ -367,10 +452,12 @@ struct SendUSDCSheet: View {
         return parsed.decimalString.replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
     }
 
-    init(model: AppModel, initialRecipient: MobileAgent?) {
+    init(model: AppModel, initialRecipient: MobileAgent?, initialPaymentQR: BasePaymentQR? = nil) {
         self.model = model
         self.initialRecipient = initialRecipient
-        _recipientAddress = State(initialValue: initialRecipient?.walletAddress ?? "")
+        self.initialPaymentQR = initialPaymentQR
+        _recipientAddress = State(initialValue: initialPaymentQR?.recipient.rawValue ?? initialRecipient?.walletAddress ?? "")
+        _amountText = State(initialValue: initialPaymentQR?.amountUSDC?.decimalString ?? "")
     }
 
     var body: some View {
@@ -434,6 +521,20 @@ struct SendUSDCSheet: View {
                     }
                 }
 
+                if let plan = shortfallPlan, let target = enteredAmount {
+                    RegentSection {
+                        RegentFundingShortfallBanner(plan: plan) {
+                            shortfallContext = RegentFundingShortfallContext.smartAccountAction(
+                                title: "Send Base USDC",
+                                requiredAmount: target,
+                                smartAccountBalance: smartUSDC
+                            )
+                        }
+                        .listRowInsets(RegentListInsets.buttonRow)
+                        .listRowBackground(Color.clear)
+                    }
+                }
+
                 if let localError {
                     RegentSection {
                         Text(localError)
@@ -466,6 +567,11 @@ struct SendUSDCSheet: View {
             }
         }
         .interactiveDismissDisabled(slidePhase == .signing)
+        .sheet(item: $shortfallContext) { context in
+            RegentFundingShortfallSheet(model: model, context: context) {
+                Task { await model.refreshPortfolio() }
+            }
+        }
         .overlay { RegentSettlementBurstView(active: slidePhase == .confirmed) }
         .regentSheet()
     }
@@ -576,6 +682,7 @@ private struct VeniceX402TopUpSheet: View {
     @State private var copiedSigner = false
     @State private var signerCopies = 0
     @State private var localError: String?
+    @State private var shortfallContext: RegentFundingShortfallContext?
 
     private var availableSignerMaxText: String? {
         guard ownerUSDC > .zero else { return nil }
@@ -668,7 +775,23 @@ private struct VeniceX402TopUpSheet: View {
                             copiedSigner = false
                         }
 
-                        if let needed = shortfall {
+                        if let needed = shortfall, let target = enteredAmount {
+                            let context = RegentFundingShortfallContext.veniceTopUp(
+                                requiredAmount: target,
+                                signerBalance: ownerUSDC,
+                                smartAccountBalance: smartUSDC,
+                                signerAddress: ownerEOA,
+                                smartAccountAddress: smartAccount
+                            )
+                            let plan = context.plan(
+                                coinbaseAppInstalled: CoinbaseAppCheckout.Installation.detect() == .current,
+                                applePayAvailable: PKPaymentAuthorizationController.canMakePayments()
+                            )
+                            RegentFundingShortfallBanner(plan: plan) {
+                                shortfallContext = context
+                            }
+                            .listRowInsets(RegentListInsets.buttonRow)
+                            .listRowBackground(Color.clear)
                             if canTransferFromSmartAccount {
                                 Button {
                                     Task { await moveFromSmartAccount(amount: needed, to: ownerEOA) }
@@ -681,10 +804,6 @@ private struct VeniceX402TopUpSheet: View {
                                     }
                                 }
                                 .disabled(!model.allowsLiveActions || isFundingSigner || slidePhase == .signing)
-                            } else {
-                                Text("Venice top-ups debit your Venice signing wallet (\(ownerEOA.shortDisplay)), which is separate from Add money. Move USDC here or add funds first.")
-                                    .font(.regentBody(12))
-                                    .foregroundStyle(Color.regentTextMuted)
                             }
                         }
                     }
@@ -722,6 +841,11 @@ private struct VeniceX402TopUpSheet: View {
             }
         }
         .interactiveDismissDisabled(slidePhase == .signing)
+        .sheet(item: $shortfallContext) { context in
+            RegentFundingShortfallSheet(model: model, context: context) {
+                Task { await model.refreshPortfolio() }
+            }
+        }
         .overlay { RegentSettlementBurstView(active: slidePhase == .confirmed) }
         .regentSheet(detents: [.medium, .large])
     }

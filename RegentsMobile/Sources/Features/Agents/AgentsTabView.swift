@@ -10,6 +10,7 @@ struct AgentsTabView: View {
     @State private var showingAddAddressSheet = false
     @State private var showingScreenshotSearch = false
     @State private var agentToFund: MobileAgent?
+    @State private var agentForSpendPolicy: MobileAgent?
     @State private var agentToRename: MobileAgent?
     @State private var renameDraft = ""
 
@@ -66,7 +67,9 @@ struct AgentsTabView: View {
                                 agent: agent,
                                 rank: index + 1,
                                 hideBalances: model.hideBalances,
+                                spendPolicy: model.spendPolicies.first(where: { $0.subjectId == agent.id }),
                                 onSendUSDC: { agentToFund = agent },
+                                onSpendGuardrails: { agentForSpendPolicy = agent },
                                 onRename: {
                                     renameDraft = agent.name
                                     agentToRename = agent
@@ -87,6 +90,7 @@ struct AgentsTabView: View {
             .refreshable {
                 guard model.isSignedIn, model.allowsLiveActions else { return }
                 await model.refreshAgents()
+                await model.refreshSpendPolicies()
             }
             .navigationTitle("Agents")
             .navigationBarTitleDisplayMode(.inline)
@@ -119,6 +123,14 @@ struct AgentsTabView: View {
             }
             .sheet(item: $agentToFund) { agent in
                 SendUSDCSheet(model: model, initialRecipient: agent)
+            }
+            .sheet(item: $agentForSpendPolicy) { agent in
+                AgentSpendPolicySheet(
+                    policy: model.spendPolicy(for: agent),
+                    hideBalances: model.hideBalances
+                ) { updated in
+                    try await model.saveSpendPolicy(updated)
+                }
             }
             .navigationDestination(isPresented: $showingScreenshotSearch) {
                 ScreenshotSearchView(model: model)
@@ -226,7 +238,9 @@ private struct AgentRowView: View {
     let agent: MobileAgent
     let rank: Int
     let hideBalances: Bool
+    let spendPolicy: RegentSpendPolicy?
     let onSendUSDC: () -> Void
+    let onSpendGuardrails: () -> Void
     let onRename: () -> Void
     let allowsChanges: Bool
     let onRemove: () -> Void
@@ -254,6 +268,12 @@ private struct AgentRowView: View {
                         Text(EVMAddress(agent.walletAddress)?.shortDisplay ?? agent.walletAddress)
                             .font(.regentMono(12, relativeTo: .caption))
                             .foregroundStyle(Color.regentTextMuted)
+                            .lineLimit(1)
+                    }
+                    if let policy = spendPolicy {
+                        Text(policy.isPaused ? "Guardrail · Paused" : "Guardrail · \(policy.dailyAutoApproveLimitUSDC.formattedUSD)/day")
+                            .font(.regentMono(11, relativeTo: .caption2))
+                            .foregroundStyle(policy.isPaused ? Color.regentWarning : Color.regentTextMuted)
                     }
                     if stacked { balance(alignment: .leading) }
                 }
@@ -312,6 +332,7 @@ private struct AgentRowView: View {
 
     @ViewBuilder private var actions: some View {
         Button("Send Base USDC", systemImage: "arrow.up.right", action: onSendUSDC)
+        Button("Spend Guardrails", systemImage: "gauge.with.dots.needle.67percent", action: onSpendGuardrails)
         Button("Copy Base Address", systemImage: "doc.on.doc") {
             UIPasteboard.general.string = agent.walletAddress
             copies += 1

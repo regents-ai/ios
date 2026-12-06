@@ -15,6 +15,53 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                // MARK: - Unified Regents Account Card
+                RegentSection {
+                    RegentsAccountCard(
+                        summary: model.accountSummary,
+                        isLoading: model.isRefreshingAccount,
+                        onScanQR: {
+                            dismiss()
+                            model.showingUniversalQRScanner = true
+                        }
+                    )
+                    .listRowInsets(RegentListInsets.buttonRow)
+                    .listRowBackground(Color.clear)
+                }
+
+                // MARK: - Universal Privacy Mode & Biometric Signing
+                RegentSection {
+                    RegentUniversalPrivacyToggleCard(controller: model.universalPrivacy)
+                        .listRowInsets(RegentListInsets.buttonRow)
+                        .listRowBackground(Color.clear)
+
+                    Toggle(isOn: $model.requireBiometricForSigning) {
+                        Label("Require \(RegentBiometricGate.hardwareLabel) to sign", systemImage: RegentBiometricGate.hardwareSymbol)
+                    }
+                    .regentAccentTint()
+                    .sensoryFeedback(.selection, trigger: model.requireBiometricForSigning)
+                } header: {
+                    Label("Security & Privacy", systemImage: "faceid")
+                } footer: {
+                    Text("Privacy Mode links Balance Shield, App Switcher Curtain, Widget masking, and Cloak Local-Only routing in one switch. Individual overrides stay preserved.")
+                }
+
+                // MARK: - Cloak on Mac & Vault Guardian
+                RegentSection("Cloak on Mac") {
+                    Button {
+                        dismiss()
+                        model.showingVaultGuardianSheet = true
+                    } label: {
+                        HStack {
+                            Label("Vault Guardian (.cloakvault)", systemImage: "lock.shield")
+                            Spacer()
+                            Text(model.cloakCompanion.isPairedAndConfirmed ? model.cloakCompanion.activeRoute.label : "Not Paired")
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(model.cloakCompanion.isPairedAndConfirmed ? Color.regentSuccess : Color.regentTextMuted)
+                        }
+                    }
+                }
+
                 RegentSection("Diagnostics") {
                     if #available(iOS 27, *) {
                         NavigationLink {
@@ -26,33 +73,6 @@ struct SettingsView: View {
                         Text("Memory-limit reports require iOS 27 or later.")
                             .foregroundStyle(Color.regentTextMuted)
                     }
-                }
-
-                // MARK: - Wallet Security & iOS Shortcuts
-                RegentSection {
-                    Toggle(isOn: $model.requireBiometricForSigning) {
-                        Label("Require \(RegentBiometricGate.hardwareLabel) to sign", systemImage: RegentBiometricGate.hardwareSymbol)
-                    }
-                    .regentAccentTint()
-                    .sensoryFeedback(.selection, trigger: model.requireBiometricForSigning)
-
-                    Toggle(isOn: $model.requireBiometricAppLock) {
-                        Label("Lock Regents with \(RegentBiometricGate.hardwareLabel)", systemImage: "lock.app.dashed")
-                    }
-                    .regentAccentTint()
-                    .sensoryFeedback(.selection, trigger: model.requireBiometricAppLock)
-
-                    Toggle(isOn: $model.hideBalances) {
-                        Label("Hide wallet balances", systemImage: model.hideBalances ? "eye.slash" : "eye")
-                    }
-                    .regentAccentTint()
-                    .onChange(of: model.hideBalances) { _, _ in
-                        RegentHapticEngine.shared.playPrivacyToggle()
-                    }
-                } header: {
-                    Label("Security & Privacy", systemImage: "faceid")
-                } footer: {
-                    Text("App Lock waits 30 seconds in the background before locking and shields balances in the App Switcher. Bind “Ask Regents” to the Action Button or press ⌘K for Quick Actions.")
                 }
 
                 // MARK: - Cloak Security Profile & Privacy Shield

@@ -47,7 +47,7 @@ final class RegentsLiveActivityCoordinator {
         let snapshot = RegentsWidgetSnapshot(
             updatedAt: Date(),
             isSignedIn: model.isSignedIn,
-            hideBalances: model.hideBalances,
+            hideBalances: model.hideBalances || model.universalPrivacy.maskWidgets,
             smartAccountUSDC: smartUSDC,
             totalEcosystemUSDC: totalUSDC,
             waitingPaymentRequestCount: model.waitingPaymentRequestCount,

@@ -143,7 +143,7 @@ struct CloakRemoteApprovalSheet: View {
             }
 
             RegentSlideToSignControl(
-                label: "Slide with \(RegentBiometricGate.hardwareLabel) to approve",
+                label: "Slide to approve",
                 biometricEnabled: true,
                 isDisabled: isExpired || isRejecting || !transport.isPairedAndConfirmed,
                 phase: slidePhase

@@ -61,18 +61,37 @@ final class AppModel {
     var shouldOpenSendSheet = false
     var showingUniversalQRScanner = false
     var showingExpressFundingSheet = false
+    var showingUnifiedActivitySheet = false
+    var showingVaultGuardianSheet = false
     var pendingScannedQR: RegentUniversalQR?
     var pendingScannedPaymentQR: BasePaymentQR?
+    var pendingQRSignInChallenge: RegentQRSignInChallenge?
+    var pendingCloakApproval: CloakRemoteApprovalRequest?
+    var pendingAgentPairingCodeFromQR: String?
+    #if DEBUG
+    var previewShortfallContext: RegentFundingShortfallContext?
+    var previewSpendPolicy: RegentSpendPolicy?
+    #endif
     var showingModelPicker = false
     var showingInspector = false
     let cloakPeer = CloakPeer()
     let cloakCompanion = CloakCompanionTransport()
+    let universalPrivacy = RegentUniversalPrivacyController()
     var showingCloakHandoff = false
     private(set) var lastCloakDelivery: String?
     private(set) var exchangingCloak = false
     var showingControlDeckSheet = false
     var errorMessage: String?
     var statusMessage: String?
+
+    // MARK: - Unified Regents Account, Spend Policies & Unified Activity
+
+    private(set) var accountSummary: RegentsAccountSummary?
+    private(set) var isRefreshingAccount = false
+    private(set) var spendPolicies: [RegentSpendPolicy] = []
+    private(set) var unifiedActivity: [UnifiedActivityItem] = []
+    private(set) var unifiedActivityNextCursor: String?
+    private(set) var isLoadingUnifiedActivity = false
 
     // MARK: - Auth & Base Smart Account Wallet
 
@@ -409,6 +428,7 @@ final class AppModel {
             useVeniceWalletX402 = true
             boundlessGatewayURL = ""
             boundlessGatewayKey = ""
+            universalPrivacy.attach(to: self)
             preparePreview(previewMode)
             return
         }
@@ -474,6 +494,7 @@ final class AppModel {
         self.useVeniceWalletX402 = defaults.bool(forKey: "regents.venice.useX402")
         self.boundlessGatewayURL = ""
         self.boundlessGatewayKey = ""
+        self.universalPrivacy.attach(to: self)
 
         let savedHistoryID = defaults.string(forKey: Self.historySelectionKey)
         if let saved = savedHistoryID, let id = UUID(uuidString: saved) {
@@ -556,6 +577,7 @@ final class AppModel {
         async let cloakLoad: Void = cloakPeer.hydrateFromKeychain()
         let result = await Self.loadLocalStateOffMain(historyURL: historyURL, firstOpen: firstOpen, memoryStore: memoryStore)
         _ = await cloakLoad
+        await cloakCompanion.hydrate(legacyPeer: cloakPeer.connection)
 
         isHydratingKeychain = true
         if localMemory.isEmpty { localMemory = result.localMemory }
@@ -706,7 +728,11 @@ final class AppModel {
 
     func bootstrap() async {
         await hydrationTask?.value
+        cloakCompanion.startLANDiscovery()
         await restoreSessionIfConfigured()
+        if cloakCompanion.isPairedAndConfirmed {
+            await cloakCompanion.refreshCompanionState()
+        }
         if allowedConnections.allowsRemoteAI {
             await refreshPrivateCloudCatalogs()
         }
@@ -752,6 +778,7 @@ final class AppModel {
 
     func handleBackgroundTransition() async {
         backgroundedAt = Date()
+        cloakCompanion.stopLANDiscovery()
         stopStreaming(interruption: .background)
         if hasUnsavedHistoryChanges { persistThreads() }
         await persistenceActor.flush()
@@ -962,22 +989,186 @@ final class AppModel {
         pendingScannedQR = qr
         switch qr {
         case .regentsAuth(let auth):
-            statusMessage = "Scanned \(auth.originHost) sign-in challenge."
+            guard isSignedIn else {
+                showingSignInSheet = true
+                statusMessage = "Sign in on iPhone first to approve \(auth.originHost)."
+                return
+            }
+            Task { await loadAndPresentQRAuthChallenge(auth) }
         case .cloakPairing(let cloak):
             selectedTab = .chat
-            if let legacy = cloak.legacyCloakPairURL {
+            if let invite = try? CloakPairingInvite(
+                version: cloak.version,
+                invite: cloak.invite,
+                lanOrigin: cloak.lanURL,
+                tailscaleOrigin: cloak.tailscaleURL,
+                bonjourServiceName: cloak.bonjourServiceName,
+                deviceName: cloak.deviceName ?? cloak.preferredURL?.host ?? "Cloak Mac",
+                fingerprint: cloak.fingerprint
+            ) {
+                Task { await pairCloakCompanion(invite: invite, fallbackLegacyURL: cloak.legacyCloakPairURL) }
+            } else if let legacy = cloak.legacyCloakPairURL {
                 do { try cloakPeer.review(legacy) } catch { cloakPeer.notice = error.localizedDescription }
-            } else if let preferred = cloak.preferredURL {
-                cloakPeer.notice = "Scanned Cloak pairing invite for \(cloak.deviceName ?? preferred.host ?? "Mac")."
+                showingCloakHandoff = true
+            } else {
+                showingCloakHandoff = true
             }
-            showingCloakHandoff = true
         case .agentPairing(let agent):
             selectedTab = .agents
+            pendingAgentPairingCodeFromQR = agent.code
             statusMessage = "Agent pairing code ready: \(agent.code)"
         case .basePayment(let payment):
             pendingScannedPaymentQR = payment
             selectedTab = .wallet
             shouldOpenSendSheet = true
+        }
+    }
+
+    private func loadAndPresentQRAuthChallenge(_ auth: RegentsAuthQR) async {
+        let fallbackTarget: RegentQRSignInChallenge.Target = auth.target == .cloakMac ? .cloakMac : .regentsWeb
+        let fallbackExpiry = RegentsTimestamp.format(auth.expiresAt ?? Date().addingTimeInterval(300))
+        if allowsLiveActions, let api = apiClient {
+            do {
+                pendingQRSignInChallenge = try await api.fetchQRAuthChallenge(challengeID: auth.challengeID)
+                return
+            } catch {
+                Self.logger.error("Failed to fetch QR auth challenge: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        pendingQRSignInChallenge = RegentQRSignInChallenge(
+            challengeId: auth.challengeID,
+            target: fallbackTarget,
+            origin: auth.originHost,
+            deviceName: auth.deviceName,
+            locationHint: auth.locationHint,
+            expiresAt: fallbackExpiry,
+            status: .pending
+        )
+    }
+
+    private func pairCloakCompanion(invite: CloakPairingInvite, fallbackLegacyURL: URL?) async {
+        do {
+            try await cloakCompanion.pair(with: invite)
+            await cloakCompanion.refreshCompanionState()
+            statusMessage = "Paired \(cloakCompanion.pairedDeviceName) over \(cloakCompanion.activeRoute.label)."
+        } catch {
+            if let fallbackLegacyURL {
+                do { try cloakPeer.review(fallbackLegacyURL) } catch { cloakPeer.notice = error.localizedDescription }
+            } else {
+                cloakPeer.notice = error.localizedDescription
+            }
+            showingCloakHandoff = true
+        }
+    }
+
+    func approveQRSignIn(challenge: RegentQRSignInChallenge, biometricVerified: Bool) async throws -> QRAuthApproveResponse? {
+        guard allowsLiveActions else { return nil }
+        guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        let response = try await api.submitQRAuthDecision(
+            challengeID: challenge.challengeId,
+            decision: .approve,
+            deviceName: UIDevice.current.name,
+            biometricVerified: biometricVerified
+        )
+        await refreshAccountSummary()
+        statusMessage = "Approved sign-in for \(challenge.origin)."
+        return response
+    }
+
+    func denyQRSignIn(challenge: RegentQRSignInChallenge) async throws {
+        guard allowsLiveActions else { return }
+        guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        _ = try await api.submitQRAuthDecision(
+            challengeID: challenge.challengeId,
+            decision: .deny,
+            deviceName: UIDevice.current.name,
+            biometricVerified: false
+        )
+        statusMessage = "Denied sign-in for \(challenge.origin)."
+    }
+
+    func spendPolicy(for agent: MobileAgent) -> RegentSpendPolicy {
+        if let existing = spendPolicies.first(where: { $0.subjectId == agent.id }) {
+            return existing
+        }
+        return RegentSpendPolicy(
+            subjectId: agent.id,
+            subjectName: agent.name,
+            subjectKind: .agent,
+            dailyAutoApproveLimitUSDC: .zero,
+            faceIDThresholdUSDC: .zero,
+            spentTodayUSDC: .zero,
+            isPaused: false
+        )
+    }
+
+    func saveSpendPolicy(_ policy: RegentSpendPolicy) async throws -> RegentSpendPolicy {
+        if !allowsLiveActions {
+            upsertLocalSpendPolicy(policy)
+            return policy
+        }
+        guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        let saved = try await api.upsertSpendPolicy(policy)
+        upsertLocalSpendPolicy(saved)
+        statusMessage = saved.isPaused
+            ? "Paused spending for \(saved.subjectName)."
+            : "Updated spend guardrails for \(saved.subjectName)."
+        return saved
+    }
+
+    private func upsertLocalSpendPolicy(_ policy: RegentSpendPolicy) {
+        if let idx = spendPolicies.firstIndex(where: { $0.subjectId == policy.subjectId }) {
+            spendPolicies[idx] = policy
+        } else {
+            spendPolicies.append(policy)
+        }
+    }
+
+    func refreshAccountSummary() async {
+        guard allowsLiveActions, let api = apiClient else { return }
+        isRefreshingAccount = true
+        defer { isRefreshingAccount = false }
+        do {
+            accountSummary = try await api.fetchAccountSummary(walletAddress: session?.smartAccountAddress)
+        } catch {
+            Self.logger.debug("Account summary unavailable: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func refreshSpendPolicies() async {
+        guard allowsLiveActions, let api = apiClient else { return }
+        do {
+            spendPolicies = try await api.listSpendPolicies()
+        } catch {
+            Self.logger.debug("Spend policies unavailable: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func refreshUnifiedActivity(reset: Bool = true) async {
+        guard allowsLiveActions else { return }
+        guard let api = apiClient else {
+            unifiedActivity = UnifiedActivityItem.mergeLocal(ramps: rampActivity, requests: paymentRequests)
+            unifiedActivityNextCursor = nil
+            return
+        }
+        let cursor = reset ? nil : unifiedActivityNextCursor
+        if !reset && cursor == nil { return }
+        isLoadingUnifiedActivity = true
+        defer { isLoadingUnifiedActivity = false }
+        do {
+            let page = try await api.fetchUnifiedActivity(cursor: cursor, limit: 50)
+            if reset {
+                unifiedActivity = page.items
+            } else {
+                let existingIDs = Set(unifiedActivity.map(\.id))
+                unifiedActivity.append(contentsOf: page.items.filter { !existingIDs.contains($0.id) })
+            }
+            unifiedActivityNextCursor = page.nextCursor
+        } catch {
+            if reset && unifiedActivity.isEmpty {
+                unifiedActivity = UnifiedActivityItem.mergeLocal(ramps: rampActivity, requests: paymentRequests)
+            }
+            Self.logger.debug("Unified activity unavailable: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -996,6 +1187,14 @@ final class AppModel {
         activeRampBrowser?.cancel()
         agents = []
         paymentRequests = []
+        accountSummary = nil
+        spendPolicies = []
+        unifiedActivity = []
+        unifiedActivityNextCursor = nil
+        pendingQRSignInChallenge = nil
+        pendingScannedQR = nil
+        pendingScannedPaymentQR = nil
+        pendingAgentPairingCodeFromQR = nil
         requestsLoadState = .idle
         latestRequestsRefresh = nil
         veniceBalance = nil
@@ -1015,7 +1214,10 @@ final class AppModel {
         async let a: Void = refreshAgents()
         async let r: Void = refreshPaymentRequests()
         async let ramps: Void = refreshRampActivity()
-        _ = await (w, a, r, ramps)
+        async let acct: Void = refreshAccountSummary()
+        async let policies: Void = refreshSpendPolicies()
+        async let activity: Void = refreshUnifiedActivity(reset: true)
+        _ = await (w, a, r, ramps, acct, policies, activity)
     }
 
     func refreshPortfolio() async {
@@ -2453,6 +2655,7 @@ extension AppModel {
             selectedTab = .agents
             prepareAccountPreview()
         case .settings:
+            prepareAccountPreview()
             localMemory = .init(userProfile: "Use Swift for code examples.", memoryNotes: "Prefer short explanations.")
             pendingPreviewSheet = mode
         case .controlDeck:
@@ -2466,7 +2669,9 @@ extension AppModel {
                 )
             }
             pendingPreviewSheet = mode
-        case .inspector, .modelPicker, .signin, .extensionsShowcase, .commandPalette:
+        case .inspector, .modelPicker, .signin, .extensionsShowcase, .commandPalette,
+             .v3UniversalQR, .v3ExpressFunding, .v3Shortfall, .v3SpendPolicy,
+             .v3UnifiedActivity, .v3QRSignIn, .v3CloakApproval, .v3VaultGuardian:
             prepareAccountPreview()
             pendingPreviewSheet = mode
         case .appLock:
@@ -2474,6 +2679,7 @@ extension AppModel {
             requireBiometricAppLock = true
             isAppLocked = true
         case .chatEmpty, .chatPopulated:
+            preparePreviewCloakCompanion()
             break
         }
     }
@@ -2489,19 +2695,135 @@ extension AppModel {
         case .signin: showingSignInSheet = true
         case .extensionsShowcase: showingExtensionsShowcase = true
         case .commandPalette: showingCommandPalette = true
+        case .v3UniversalQR: showingUniversalQRScanner = true
+        case .v3ExpressFunding: showingExpressFundingSheet = true
+        case .v3Shortfall:
+            previewShortfallContext = RegentFundingShortfallContext.veniceTopUp(
+                requiredAmount: BaseUSDC(microUnits: 25_000_000),
+                signerBalance: BaseUSDC(microUnits: 4_500_000),
+                smartAccountBalance: BaseUSDC(microUnits: 1_248_500_000),
+                signerAddress: session?.ownerEOAAddress,
+                smartAccountAddress: session?.smartAccountAddress
+            )
+        case .v3SpendPolicy:
+            previewSpendPolicy = spendPolicies.first
+        case .v3UnifiedActivity: showingUnifiedActivitySheet = true
+        case .v3QRSignIn:
+            pendingQRSignInChallenge = RegentQRSignInChallenge(
+                challengeId: "qr_regents_9f8e7d6c5b4a",
+                target: .regentsWeb,
+                origin: "regents.sh",
+                deviceName: "Safari on Mac Studio",
+                locationHint: "San Francisco, CA",
+                expiresAt: RegentsTimestamp.format(Date().addingTimeInterval(240)),
+                status: .pending
+            )
+        case .v3CloakApproval:
+            pendingCloakApproval = cloakCompanion.pendingApprovals.first
+        case .v3VaultGuardian: showingVaultGuardianSheet = true
         case .chatEmpty, .chatPopulated, .wallet, .agents, .requests, .requestDetail, .writingTraining, .writingTrainingOutsideUS, .appLock: break
         }
     }
 
+    private func preparePreviewCloakCompanion() {
+        let now = Date()
+        let summary = CloakLocalWalletsSummary(
+            generatedAt: RegentsTimestamp.format(now),
+            deviceName: "Sean’s Mac Studio",
+            securityProfile: .privateCloud,
+            totalSpendableMicroUSD: 68_400_000,
+            formattedTotalUSD: "$68.40",
+            isLowBalance: false,
+            boundless: CloakBoundlessWalletSummary(
+                status: .ready,
+                depositAddress: "0xB001000000000000000000000000000000001234",
+                walletBalanceMicroUSD: 14_200_000,
+                activeDepositMicroUSD: 5_000_000,
+                totalMicroUSD: 19_200_000,
+                canRefill: true
+            ),
+            surplus: CloakSurplusWalletSummary(
+                status: .ready,
+                depositAddress: "0x5002000000000000000000000000000000005678",
+                walletBalanceMicroUSD: 28_500_000,
+                apiCreditMicroUSD: 0,
+                totalMicroUSD: 28_500_000,
+                canRefill: true
+            ),
+            venice: CloakVeniceWalletSummary(
+                status: .ready,
+                depositAddress: "0x7003000000000000000000000000000000009ABC",
+                walletBalanceMicroUSD: 8_200_000,
+                usdCreditMicroUSD: 12_500_000,
+                diemCreditMicroUSD: 0,
+                totalMicroUSD: 20_700_000,
+                canRefill: true
+            ),
+            arc: CloakArcWalletSummary(
+                status: .idle,
+                depositAddress: "0xA00400000000000000000000000000000000DEF0",
+                erc20BalanceMicroUSD: 0,
+                gatewayBalanceMicroUSD: 0,
+                totalMicroUSD: 0,
+                pendingCCTPBurns: 0,
+                bridgeAvailable: true,
+                canRefill: true
+            ),
+            shielded: CloakShieldedWalletSummary(
+                status: .ready,
+                torPosture: .connected,
+                noteCount: 3,
+                shieldedBalanceText: "0.42 ETH",
+                isAvailable: true
+            )
+        )
+        let approval = CloakRemoteApprovalRequest(
+            id: UUID(uuidString: "A1100000-0000-0000-0000-000000000001") ?? UUID(),
+            kind: .arcBridge,
+            title: "Arc Bridge to Base",
+            summary: "Bridge 150.00 USDC from Cloak Mac’s Arc Gateway wallet to your Base Smart Account.",
+            amountMicroUSD: 150_000_000,
+            formattedAmount: "$150.00 USDC",
+            sourceRail: "arc",
+            destinationRail: "base",
+            destinationAddress: "0x71C9000000000000000000000000000000004F2A",
+            reason: "Exceeds $50 Mac auto-approve limit",
+            deviceName: "Sean’s Mac Studio",
+            status: .pending,
+            createdAt: RegentsTimestamp.format(now.addingTimeInterval(-30)),
+            expiresAt: RegentsTimestamp.format(now.addingTimeInterval(270)),
+            challengeNonce: "preview-nonce-9f8e7d6c5b4a"
+        )
+        cloakCompanion.seedPreviewCompanion(summary: summary, approvals: [approval])
+    }
+
     private func prepareAccountPreview() {
         let address = "0x71C9000000000000000000000000000000004F2A"
-        session = SignedInWalletSession(privyUserID: "showcase", linkedEmail: nil, linkedPhone: nil,
+        session = SignedInWalletSession(privyUserID: "showcase", linkedEmail: "sean@regents.sh", linkedPhone: nil,
                                         smartAccountAddress: EVMAddress(address),
                                         ownerEOAAddress: EVMAddress("0xB453000000000000000000000000000000001Ac0"))
         portfolio = BasePortfolio(chainId: 8453, blockNumber: 40_000_000, wallets: [
-            BaseWalletHoldings(walletAddress: address, ethBalance: "0.0420", usdcBalance: "1248.50")
+            BaseWalletHoldings(walletAddress: address, ethBalance: "0.0420", usdcBalance: "1248.50"),
+            BaseWalletHoldings(walletAddress: "0xB453000000000000000000000000000000001Ac0", ethBalance: "0.0080", usdcBalance: "4.50")
         ])
         let now = Date()
+        accountSummary = RegentsAccountSummary(
+            handle: "sean",
+            displayName: "Sean",
+            privyUserId: "did:privy:showcase",
+            keyfleetKey: KeyfleetKeyBadge(id: "kf_01", label: "Keyfleet #042", verified: true, fingerprint: "0x9a8b7c6d5e4f3a2b"),
+            primarySmartAccount: address,
+            linkedWallets: [
+                RegentsLinkedWallet(address: address, label: "Base Smart Account", kind: .smartAccount, chainId: 8453, isPrimary: true),
+                RegentsLinkedWallet(address: "0xB453000000000000000000000000000000001Ac0", label: "Venice Signer", kind: .embedded, chainId: 8453),
+                RegentsLinkedWallet(address: "0x5002000000000000000000000000000000005678", label: "Cloak Mac Surplus", kind: .hardware, chainId: 8453)
+            ],
+            pairedDevices: [
+                RegentsPairedDevice(id: "dev_mac", name: "Sean’s Mac Studio", kind: .cloakMac, lastSeenAt: RegentsTimestamp.format(now.addingTimeInterval(-120)), pairedAt: RegentsTimestamp.format(now.addingTimeInterval(-86_400 * 7))),
+                RegentsPairedDevice(id: "dev_web", name: "regents.sh · Safari", kind: .web, lastSeenAt: RegentsTimestamp.format(now.addingTimeInterval(-900)), pairedAt: RegentsTimestamp.format(now.addingTimeInterval(-86_400 * 2)))
+            ],
+            source: .regentsBridge
+        )
         func agent(_ id: String, _ name: String, _ kind: AgentKind, _ balance: String) -> MobileAgent {
             MobileAgent(id: id, name: name, kind: kind, walletAddress: "0x" + String(repeating: id, count: 40),
                         trust: .paired, addedAt: now.addingTimeInterval(-86_400).ISO8601Format(), usdcBalance: balance)
@@ -2510,6 +2832,83 @@ extension AppModel {
         let research = agent("2", "Research Scout", .muse, "85.50")
         let keeper = agent("3", "Onchain Keeper", .other, "150.00")
         agents = [treasury, research, keeper]
+        spendPolicies = [
+            RegentSpendPolicy(
+                subjectId: treasury.id,
+                subjectName: treasury.name,
+                subjectKind: .agent,
+                dailyAutoApproveLimitUSDC: BaseUSDC(microUnits: 25_000_000),
+                faceIDThresholdUSDC: BaseUSDC(microUnits: 10_000_000),
+                spentTodayUSDC: BaseUSDC(microUnits: 7_500_000),
+                isPaused: false
+            ),
+            RegentSpendPolicy(
+                subjectId: research.id,
+                subjectName: research.name,
+                subjectKind: .agent,
+                dailyAutoApproveLimitUSDC: BaseUSDC(microUnits: 5_000_000),
+                faceIDThresholdUSDC: BaseUSDC(microUnits: 5_000_000),
+                spentTodayUSDC: BaseUSDC(microUnits: 1_250_000),
+                isPaused: false
+            )
+        ]
+        unifiedActivity = [
+            UnifiedActivityItem(
+                id: "act_1",
+                kind: .onramp,
+                title: "Coinbase Deposit",
+                subtitle: "Apple Pay Guest Checkout",
+                status: .complete,
+                direction: .in,
+                amountUSDC: "250.00",
+                amountMicroUSDC: 250_000_000,
+                counterparty: "Coinbase",
+                txHash: "0x1111111111111111111111111111111111111111111111111111111111111111",
+                baseScanUrl: "https://basescan.org/tx/0x1111111111111111111111111111111111111111111111111111111111111111",
+                timestamp: RegentsTimestamp.format(now.addingTimeInterval(-1_800))
+            ),
+            UnifiedActivityItem(
+                id: "act_2",
+                kind: .paymentRequest,
+                title: "Treasury Sentinel",
+                subtitle: "Compute refill — Venice TEE batch",
+                status: .complete,
+                direction: .out,
+                amountUSDC: "45.00",
+                amountMicroUSDC: 45_000_000,
+                counterparty: "0x1111…1111",
+                txHash: "0x2222222222222222222222222222222222222222222222222222222222222222",
+                baseScanUrl: "https://basescan.org/tx/0x2222222222222222222222222222222222222222222222222222222222222222",
+                timestamp: RegentsTimestamp.format(now.addingTimeInterval(-7_200))
+            ),
+            UnifiedActivityItem(
+                id: "act_3",
+                kind: .refill,
+                title: "Cloak Surplus Refill",
+                subtitle: "Sean’s Mac Studio · Base USDC",
+                status: .complete,
+                direction: .out,
+                amountUSDC: "25.00",
+                amountMicroUSDC: 25_000_000,
+                counterparty: "0x5002…5678",
+                txHash: "0x3333333333333333333333333333333333333333333333333333333333333333",
+                baseScanUrl: "https://basescan.org/tx/0x3333333333333333333333333333333333333333333333333333333333333333",
+                timestamp: RegentsTimestamp.format(now.addingTimeInterval(-28_800))
+            ),
+            UnifiedActivityItem(
+                id: "act_4",
+                kind: .refill,
+                title: "Venice x402 Credit",
+                subtitle: "Private TEE inference balance",
+                status: .pending,
+                direction: .out,
+                amountUSDC: "10.00",
+                amountMicroUSDC: 10_000_000,
+                counterparty: "Venice AI",
+                timestamp: RegentsTimestamp.format(now.addingTimeInterval(-86_400))
+            )
+        ]
+        preparePreviewCloakCompanion()
         func request(_ sender: MobileAgent, dollars: Int, note: String, status: PaymentRequestStatus, age: TimeInterval) -> MobilePaymentRequest {
             MobilePaymentRequest(id: sender.id, agentId: sender.id, agentName: sender.name,
                                  agentWallet: sender.walletAddress, to: sender.walletAddress, amount: "\(dollars).00",

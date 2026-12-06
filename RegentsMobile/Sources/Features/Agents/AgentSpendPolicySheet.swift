@@ -121,24 +121,33 @@ struct AgentSpendPolicySheet: View {
             Color.regentSuccess
         }
 
-        return VStack(alignment: .leading, spacing: RegentSpacing.sm) {
-            HStack(spacing: RegentSpacing.sm) {
-                Image(systemName: draft.subjectKind.systemSymbol)
-                    .font(.regentIconMedium)
-                    .foregroundStyle(statusTone)
-                    .frame(width: 36, height: 36)
-                    .background(Color.regentTintFill(statusTone), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+        let stacked = typeSize.isAccessibilitySize
+        let headerLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: RegentSpacing.compact))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: RegentSpacing.sm))
 
-                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                    Text(draft.subjectName)
-                        .font(.regentDisplay(18, relativeTo: .headline))
-                        .foregroundStyle(Color.regentChrome)
-                        .lineLimit(2)
-                    Text(draft.subjectKind.displayLabel)
-                        .font(.regentBody(12, relativeTo: .caption))
-                        .foregroundStyle(Color.regentTextMuted)
+        return VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+            headerLayout {
+                HStack(spacing: RegentSpacing.sm) {
+                    Image(systemName: draft.subjectKind.systemSymbol)
+                        .font(.regentIconMedium)
+                        .foregroundStyle(statusTone)
+                        .frame(width: 36, height: 36)
+                        .background(Color.regentTintFill(statusTone), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                        Text(draft.subjectName)
+                            .font(.regentDisplay(18, relativeTo: .headline))
+                            .foregroundStyle(Color.regentChrome)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(draft.subjectKind.displayLabel)
+                            .font(.regentBody(12, relativeTo: .caption))
+                            .foregroundStyle(Color.regentTextMuted)
+                    }
                 }
-                Spacer(minLength: RegentSpacing.xs)
+                if !stacked {
+                    Spacer(minLength: RegentSpacing.xs)
+                }
                 HStack(spacing: RegentSpacing.xxs) {
                     Circle()
                         .fill(statusTone)
@@ -146,6 +155,8 @@ struct AgentSpendPolicySheet: View {
                     Text(draft.isPaused ? "Paused" : "Active")
                         .font(.regentMono(11, relativeTo: .caption2))
                         .foregroundStyle(statusTone)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.horizontal, RegentSpacing.sm)
                 .padding(.vertical, RegentSpacing.xxs)
@@ -206,11 +217,18 @@ struct AgentSpendPolicySheet: View {
             .accessibilityLabel("Daily auto-approve utilization")
             .accessibilityValue("\(Int((fraction * 100).rounded())) percent used")
 
-            HStack {
+            let footerLayout = stacked
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: RegentSpacing.xxs))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: RegentSpacing.xs))
+
+            footerLayout {
                 Text(remainingSummaryText)
                     .font(.regentBody(12, relativeTo: .caption))
                     .foregroundStyle(Color.regentTextMuted)
-                Spacer(minLength: RegentSpacing.xs)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !stacked {
+                    Spacer(minLength: RegentSpacing.xs)
+                }
                 Text("Resets 00:00 UTC")
                     .font(.regentMono(11, relativeTo: .caption2))
                     .foregroundStyle(Color.regentTextMuted)

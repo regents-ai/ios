@@ -18,6 +18,14 @@ enum UIPreviewMode: String {
     case modelPicker = "model-picker"
     case writingTraining = "writing-training"
     case writingTrainingOutsideUS = "writing-training-outside-us"
+    case v3UniversalQR = "v3-universal-qr"
+    case v3ExpressFunding = "v3-express-funding"
+    case v3Shortfall = "v3-shortfall"
+    case v3SpendPolicy = "v3-spend-policy"
+    case v3UnifiedActivity = "v3-unified-activity"
+    case v3QRSignIn = "v3-qr-signin"
+    case v3CloakApproval = "v3-cloak-approval"
+    case v3VaultGuardian = "v3-vault-guardian"
 
     static let current: Self? = {
         let arguments = ProcessInfo.processInfo.arguments
@@ -102,7 +110,13 @@ struct RegentsMobileApp: App {
                         Task { await model.handleBackgroundTransition() }
                     case .active:
                         model.evaluateAppLockOnForeground()
+                        model.cloakCompanion.startLANDiscovery()
                         Task { await model.syncCloak() }
+                        Task {
+                            if model.cloakCompanion.isPairedAndConfirmed {
+                                await model.cloakCompanion.refreshCompanionState()
+                            }
+                        }
                         Task { await model.ingestSharedInbox() }
                         Task {
                             _ = await model.modelManager.refreshLocalState()
@@ -116,7 +130,7 @@ struct RegentsMobileApp: App {
                 }
                 .overlay {
                     let showCurtain = model.isAppLocked
-                        || (model.allowsLiveActions && scenePhase != .active && (model.hideBalances || model.requireBiometricAppLock))
+                        || (model.allowsLiveActions && scenePhase != .active && (model.hideBalances || model.requireBiometricAppLock || model.universalPrivacy.appSwitcherCurtain))
                     if showCurtain {
                         RegentPrivacyCurtainView(
                             isLocked: model.isAppLocked,
@@ -150,9 +164,8 @@ struct RegentsMobileApp: App {
                 Button("Agents") { model.selectedTab = .agents }.keyboardShortcut("3", modifiers: .command)
                 Button("Requests") { model.selectedTab = .requests }.keyboardShortcut("4", modifiers: .command)
                 Divider()
-                Button(model.hideBalances ? "Show Balances" : "Hide Balances") {
-                    model.hideBalances.toggle()
-                    RegentHapticEngine.shared.playPrivacyToggle()
+                Button(model.universalPrivacy.isPrivacyModeEnabled ? "Disable Privacy Mode" : "Enable Privacy Mode") {
+                    model.universalPrivacy.isPrivacyModeEnabled.toggle()
                 }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
                 Button("Settings") {
@@ -174,6 +187,81 @@ struct RootTabView: View {
         case .wallet: .lime
         case .agents: .coral
         }
+    }
+
+    private enum RootModalSheet: Identifiable {
+        case signIn
+        case settings
+        case commandPalette
+        case universalQR
+        case expressFunding
+        case qrSignIn(RegentQRSignInChallenge)
+        case cloakApproval(CloakRemoteApprovalRequest)
+        case unifiedActivity
+        case vaultGuardian
+        #if DEBUG
+        case previewShortfall(RegentFundingShortfallContext)
+        case previewSpendPolicy(RegentSpendPolicy)
+        case extensionsShowcase
+        #endif
+
+        var id: String {
+            switch self {
+            case .signIn: "signIn"
+            case .settings: "settings"
+            case .commandPalette: "commandPalette"
+            case .universalQR: "universalQR"
+            case .expressFunding: "expressFunding"
+            case .qrSignIn(let c): "qrSignIn-\(c.id)"
+            case .cloakApproval(let r): "cloakApproval-\(r.id.uuidString)"
+            case .unifiedActivity: "unifiedActivity"
+            case .vaultGuardian: "vaultGuardian"
+            #if DEBUG
+            case .previewShortfall(let ctx): "previewShortfall-\(ctx.id.uuidString)"
+            case .previewSpendPolicy(let p): "previewSpendPolicy-\(p.id)"
+            case .extensionsShowcase: "extensionsShowcase"
+            #endif
+            }
+        }
+    }
+
+    private var activeRootSheet: Binding<RootModalSheet?> {
+        Binding(
+            get: {
+                if let challenge = model.pendingQRSignInChallenge { return .qrSignIn(challenge) }
+                if let approval = model.pendingCloakApproval { return .cloakApproval(approval) }
+                if model.showingUniversalQRScanner { return .universalQR }
+                if model.showingExpressFundingSheet { return .expressFunding }
+                if model.showingUnifiedActivitySheet { return .unifiedActivity }
+                if model.showingVaultGuardianSheet { return .vaultGuardian }
+                if model.showingSignInSheet { return .signIn }
+                if model.showingSettingsSheet { return .settings }
+                if model.showingCommandPalette { return .commandPalette }
+                #if DEBUG
+                if let ctx = model.previewShortfallContext { return .previewShortfall(ctx) }
+                if let policy = model.previewSpendPolicy { return .previewSpendPolicy(policy) }
+                if model.showingExtensionsShowcase { return .extensionsShowcase }
+                #endif
+                return nil
+            },
+            set: { next in
+                guard next == nil else { return }
+                model.pendingQRSignInChallenge = nil
+                model.pendingCloakApproval = nil
+                model.showingUniversalQRScanner = false
+                model.showingExpressFundingSheet = false
+                model.showingUnifiedActivitySheet = false
+                model.showingVaultGuardianSheet = false
+                model.showingSignInSheet = false
+                model.showingSettingsSheet = false
+                model.showingCommandPalette = false
+                #if DEBUG
+                model.previewShortfallContext = nil
+                model.previewSpendPolicy = nil
+                model.showingExtensionsShowcase = false
+                #endif
+            }
+        )
     }
 
     var body: some View {
@@ -214,24 +302,86 @@ struct RootTabView: View {
             .badge(model.waitingPaymentRequestCount)
         }
         .overlay { RegentEdgeGlow(chapter: activeChapter) }
-        .sheet(isPresented: $model.showingSignInSheet) {
-            SignInView(model: model)
+        .sheet(item: activeRootSheet) { sheet in
+            switch sheet {
+            case .signIn:
+                SignInView(model: model)
+                    .environment(\.regentChapter, activeChapter)
+            case .settings:
+                SettingsView(model: model)
+                    .environment(\.regentChapter, activeChapter)
+            case .commandPalette:
+                RegentCommandPaletteSheet(model: model)
+                    .environment(\.regentChapter, activeChapter)
+            case .universalQR:
+                RegentUniversalQRScannerSheet { qr in
+                    model.handleScannedQR(qr)
+                }
                 .environment(\.regentChapter, activeChapter)
-        }
-        .sheet(isPresented: $model.showingSettingsSheet) {
-            SettingsView(model: model)
+            case .expressFunding:
+                ExpressFundingOnboardingSheet(model: model) {
+                    model.showingExpressFundingSheet = false
+                }
+                .environment(\.regentChapter, .lime)
+            case .qrSignIn(let challenge):
+                QRSignInApprovalSheet(
+                    challenge: challenge,
+                    accountHandle: model.accountSummary?.formattedHandle,
+                    requireBiometrics: model.requireBiometricForSigning,
+                    onApprove: { verified in
+                        try await model.approveQRSignIn(challenge: challenge, biometricVerified: verified)
+                    },
+                    onDeny: {
+                        try await model.denyQRSignIn(challenge: challenge)
+                    }
+                )
                 .environment(\.regentChapter, activeChapter)
-        }
-        .sheet(isPresented: $model.showingCommandPalette) {
-            RegentCommandPaletteSheet(model: model)
+            case .cloakApproval(let request):
+                CloakRemoteApprovalSheet(request: request, transport: model.cloakCompanion)
+                    .environment(\.regentChapter, activeChapter)
+            case .unifiedActivity:
+                NavigationStack {
+                    UnifiedActivityView(
+                        items: model.unifiedActivity.isEmpty
+                            ? UnifiedActivityItem.mergeLocal(ramps: model.rampActivity, requests: model.paymentRequests)
+                            : model.unifiedActivity,
+                        isLoading: model.isLoadingUnifiedActivity,
+                        hideBalances: model.hideBalances,
+                        hasMore: model.unifiedActivityNextCursor != nil,
+                        onRefresh: { await model.refreshUnifiedActivity(reset: true) },
+                        onLoadMore: { await model.refreshUnifiedActivity(reset: false) }
+                    )
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { model.showingUnifiedActivitySheet = false }
+                        }
+                    }
+                }
+                .environment(\.regentChapter, .lime)
+                .regentSheet(detents: [.large])
+            case .vaultGuardian:
+                CloakVaultGuardianView(
+                    transport: model.cloakCompanion,
+                    requireBiometric: model.requireBiometricForSigning
+                )
                 .environment(\.regentChapter, activeChapter)
+            #if DEBUG
+            case .previewShortfall(let context):
+                RegentFundingShortfallSheet(model: model, context: context) {
+                    model.previewShortfallContext = nil
+                }
+                .environment(\.regentChapter, .lime)
+            case .previewSpendPolicy(let policy):
+                AgentSpendPolicySheet(policy: policy, hideBalances: model.hideBalances) { updated in
+                    try await model.saveSpendPolicy(updated)
+                }
+                .environment(\.regentChapter, .coral)
+            case .extensionsShowcase:
+                ExtensionsShowcaseSheet()
+                    .environment(\.regentChapter, .lilac)
+            #endif
+            }
         }
-        #if DEBUG
-        .sheet(isPresented: $model.showingExtensionsShowcase) {
-            ExtensionsShowcaseSheet()
-                .environment(\.regentChapter, .lilac)
-        }
-        #endif
         .alert("Notice", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }

@@ -136,7 +136,12 @@ struct RegentsAccountCard: View {
     }
 
     private func addressStrip(shortAddress: String, fullAddress: String) -> some View {
-        HStack(spacing: RegentSpacing.compact) {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: RegentSpacing.xs))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: RegentSpacing.compact))
+
+        return layout {
             VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                 Text("Base Smart Account")
                     .font(.regentBody(12, relativeTo: .caption))
@@ -145,8 +150,12 @@ struct RegentsAccountCard: View {
                     .font(.regentMono(13, relativeTo: .footnote))
                     .foregroundStyle(Color.regentProse)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            Spacer(minLength: RegentSpacing.compact)
+            if !stacked {
+                Spacer(minLength: RegentSpacing.compact)
+            }
             Button {
                 UIPasteboard.general.string = fullAddress
                 copiedAddress = true
@@ -181,9 +190,12 @@ struct RegentsAccountCard: View {
         let layout = stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: RegentSpacing.compact))
             : AnyLayout(HStackLayout(alignment: .center, spacing: RegentSpacing.md))
+        let statsLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: RegentSpacing.xs))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: RegentSpacing.md))
 
         layout {
-            HStack(spacing: RegentSpacing.md) {
+            statsLayout {
                 statChip(
                     symbol: "wallet.bifold",
                     value: "\(summary.linkedWalletsCount)",
