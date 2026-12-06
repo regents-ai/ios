@@ -19,7 +19,7 @@ struct WalletTabView: View {
     var body: some View {
         NavigationStack(path: $model.walletPath) {
             ScrollView {
-                VStack(spacing: 32) {
+                VStack(spacing: 18) {
                     if !model.isSignedIn {
                         signedOutCard
                     } else {
@@ -30,7 +30,9 @@ struct WalletTabView: View {
                         veniceCredit
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
             }
             .defaultScrollAnchor(model.isSignedIn ? .top : .center, for: .alignment)
             .regentBackdrop(.glows)
@@ -132,7 +134,7 @@ struct WalletTabView: View {
             .accessibilityLabel(model.primaryHoldings.map { "\($0.usdcBalance) USDC" } ?? "Balance unavailable")
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, RegentSpacing.lg)
+        .padding(.vertical, RegentSpacing.sm)
         .background { BalanceGlow() }
         .staggeredEntrance(0)
     }
@@ -201,6 +203,7 @@ struct WalletTabView: View {
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .accessibilityLabel("Copy Base Smart Account address")
+                    .accessibilityValue(copiedAddress ? "Copied" : address.shortDisplay)
                     .accessibilityHint("Copies the full wallet address.")
                     .sensoryFeedback(.success, trigger: addressCopies)
                     .task(id: addressCopies) {
@@ -218,13 +221,13 @@ struct WalletTabView: View {
     }
 
     private var veniceCredit: some View {
-        VStack(alignment: .leading, spacing: RegentSpacing.md) {
+        VStack(alignment: .leading, spacing: RegentSpacing.sm) {
             Text("Venice credit")
                 .regentEyebrowStyle(14)
                 .accessibilityAddTraits(.isHeader)
             if let usd = model.veniceCreditUSD {
                 Text(usd.formatted(.currency(code: "USD")))
-                    .font(.regentNumeral(40, relativeTo: .title))
+                    .font(.regentNumeral(36, relativeTo: .title))
                     .foregroundStyle(Color.regentAccent)
                     .monospacedDigit()
                     .contentTransition(.numericText())
@@ -237,6 +240,7 @@ struct WalletTabView: View {
             Button("Top Up Credit") { showingVeniceTopUpSheet = true }
                 .buttonStyle(RegentSecondaryButtonStyle())
                 .disabled(model.session?.ownerEOAAddress == nil)
+                .padding(.top, RegentSpacing.xs)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

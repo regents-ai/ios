@@ -380,6 +380,7 @@ private struct LocalMemoryEditorSheet: View {
                 RegentSection {
                     TextEditor(text: $userProfile)
                         .font(.regentBody(14))
+                        .foregroundStyle(Color.regentProse)
                         .frame(minHeight: 110)
                         .accessibilityLabel("Your local user profile")
                 } header: {
@@ -393,6 +394,7 @@ private struct LocalMemoryEditorSheet: View {
                 RegentSection {
                     TextEditor(text: $memoryNotes)
                         .font(.regentBody(14))
+                        .foregroundStyle(Color.regentProse)
                         .frame(minHeight: 140)
                         .accessibilityLabel("Local memory notes")
                 } header: {

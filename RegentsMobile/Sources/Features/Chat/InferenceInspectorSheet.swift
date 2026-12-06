@@ -162,6 +162,7 @@ struct InferenceInspectorSheet: View {
 
                     TextEditor(text: $systemPrompt)
                         .font(.regentBody(14))
+                        .foregroundStyle(Color.regentProse)
                         .frame(minHeight: 100)
                         .accessibilityLabel("System prompt")
                 } header: {

@@ -82,6 +82,8 @@ extension Color {
     @MainActor static var regentKeyMuted: Color { RegentStage.shared.chapter.key.opacity(0.7) }
     static let regentOnAccent = Color(hex: 0x1C1C1C)
 
+    /// Neutral near-white for long-form prose, code blocks, and typed input on the dark ground.
+    static let regentProse = Color.white.opacity(0.92)
     static let regentTextMuted = Color.white.opacity(0.62)
     static let regentBorder = Color.white.opacity(0.07)
     static let regentChrome = Color.white
@@ -611,7 +613,7 @@ struct PrivacyBoundaryPill: View {
                         Text(boundary.detail)
                             .font(.regentBody(16))
                             .lineSpacing(1.2)
-                            .foregroundStyle(Color.regentText)
+                            .foregroundStyle(Color.regentProse)
                         if boundary.leavesDevice {
                             Text("Regents Mobile uses ephemeral direct HTTPS (no cookies or cache). To mask your IP address, route this app through a VPN such as WireGuard or Orbot in iOS Settings. iCloud Private Relay does not cover these HTTPS requests.")
                                 .font(.regentBody(13, relativeTo: .footnote))

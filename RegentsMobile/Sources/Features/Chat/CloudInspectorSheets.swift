@@ -23,7 +23,7 @@ struct CloudRequestReviewSheet: View {
                 RegentSection("Exact Outgoing Message") {
                     Text(prepared.outgoingText)
                         .font(.regentBody(14))
-                        .foregroundStyle(Color.regentText)
+                        .foregroundStyle(Color.regentProse)
                         .textSelection(.enabled)
                 }
 
@@ -77,6 +77,7 @@ struct CloudRequestReviewSheet: View {
                                         .foregroundStyle(Color.regentTextMuted)
                                     Text(msg.content)
                                         .font(.regentBody(12))
+                                        .foregroundStyle(Color.regentProse)
                                 }
                                 .padding(.vertical, 2)
                             }
@@ -129,6 +130,7 @@ struct SentCloudReceiptSheet: View {
                 RegentSection(receipt.hasConfirmedTransmission ? "Text sent" : "Prepared text") {
                     Text(receipt.outgoingText)
                         .font(.regentBody(14))
+                        .foregroundStyle(Color.regentProse)
                         .textSelection(.enabled)
                 }
 
@@ -166,6 +168,7 @@ struct SentCloudReceiptSheet: View {
                                     .foregroundStyle(Color.regentTextMuted)
                                 Text(msg.content)
                                     .font(.regentBody(12))
+                                    .foregroundStyle(Color.regentProse)
                                     .textSelection(.enabled)
                             }
                             .padding(.vertical, 2)

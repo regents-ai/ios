@@ -374,7 +374,7 @@ struct ChatDetailView: View {
                     .textFieldStyle(.plain)
                     .lineLimit(1...((verticalSizeClass == .compact || typeSize.isAccessibilitySize) ? 3 : 6))
                     .font(.regentBody(16))
-                    .foregroundStyle(Color.regentText)
+                    .foregroundStyle(Color.regentProse)
                     .focused($composerFocused)
                     .onSubmit {
                         // Command-Return also ends native editing. Restore it after submission.
@@ -550,7 +550,7 @@ private struct ChatMessageRow: View {
                     Text(message.text.isEmpty ? "(Attachment only)" : message.text)
                         .font(.regentBody(16))
                         .lineSpacing(1.2)
-                        .foregroundStyle(Color.regentText)
+                        .foregroundStyle(Color.regentProse)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
@@ -809,7 +809,7 @@ private struct EditUserMessageSheet: View {
                     .foregroundStyle(Color.regentTextMuted)
                 TextEditor(text: $text)
                     .font(.regentBody(16))
-                    .foregroundStyle(Color.regentText)
+                    .foregroundStyle(Color.regentProse)
                     .scrollContentBackground(.hidden)
                     .padding(10)
                     .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))

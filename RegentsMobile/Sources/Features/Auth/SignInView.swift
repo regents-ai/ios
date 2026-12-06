@@ -162,6 +162,7 @@ struct SignInView: View {
                     .keyboardType(method == .email ? .emailAddress : .phonePad)
                     .textContentType(method == .email ? .emailAddress : .telephoneNumber)
                     .font(.regentBody(16))
+                    .foregroundStyle(Color.regentProse)
                     .accessibilityLabel(method == .email ? "Email address" : "Phone number with country code")
                     .focused($identifierFocused)
                     .disabled(isSubmitting)
@@ -274,7 +275,7 @@ private struct VerificationCodeField: UIViewRepresentable {
         let font = UIFont(name: "GeistMono-Regular", size: 22) ?? .monospacedDigitSystemFont(ofSize: 22, weight: .regular)
         field.font = UIFontMetrics(forTextStyle: .title3).scaledFont(for: font)
         field.adjustsFontForContentSizeCategory = true
-        field.textColor = UIColor(.regentText)
+        field.textColor = UIColor(.regentProse)
         field.tintColor = UIColor(.regentAccent)
         field.addAction(UIAction { [binding = $code, weak field] _ in
             binding.wrappedValue = field?.text ?? ""

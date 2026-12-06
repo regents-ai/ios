@@ -92,6 +92,7 @@ struct AnswerTextView: View {
         return out
     }
 
+    @MainActor
     private static func buildSegments(_ blocks: [Markdown.Block<AttributedString>]) -> [RenderedSegment] {
         var result: [RenderedSegment] = []
         var pendingProse = AttributedString()
@@ -116,6 +117,7 @@ struct AnswerTextView: View {
                 default: .regentDisplay(15, relativeTo: .headline)
                 }
                 styled.swiftUI.font = font
+                styled.swiftUI.foregroundColor = Color.regentText
                 pendingProse.append(styled)
             case .list(let items):
                 if !pendingProse.characters.isEmpty { pendingProse.append(AttributedString("\n\n")) }
@@ -161,6 +163,7 @@ private enum RenderedSegment {
 
 private struct SegmentsStack: View {
     let segments: [RenderedSegment]
+    var proseColor: Color = .regentProse
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -169,7 +172,7 @@ private struct SegmentsStack: View {
                 case .prose(let text):
                     Text(text)
                         .font(.regentBody(15))
-                        .foregroundStyle(Color.regentText)
+                        .foregroundStyle(proseColor)
                         .lineSpacing(3.5)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -181,8 +184,7 @@ private struct SegmentsStack: View {
                     DisplayMathCard(latex: latex)
 
                 case .quote(let inner):
-                    SegmentsStack(segments: inner)
-                        .foregroundStyle(Color.regentTextMuted)
+                    SegmentsStack(segments: inner, proseColor: .regentTextMuted)
                         .padding(.leading, 12)
                         .overlay(alignment: .leading) {
                             Capsule()
@@ -214,7 +216,7 @@ private struct SegmentsStack: View {
                                     ForEach(rows[row].indices, id: \.self) { col in
                                         Text(rows[row][col])
                                             .font(.regentBody(13, relativeTo: .footnote))
-                                            .foregroundStyle(Color.regentText)
+                                            .foregroundStyle(Color.regentProse)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 6)
                                     }
@@ -272,7 +274,7 @@ private struct CodeBlockCard: View {
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(verbatim: code)
                     .font(.regentMono(13, relativeTo: .callout))
-                    .foregroundStyle(Color.regentText)
+                    .foregroundStyle(Color.regentProse)
                     .lineSpacing(3)
                     .padding(12)
             }
@@ -314,7 +316,7 @@ private struct DisplayMathCard: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             Text(formattedMath)
-                .foregroundStyle(Color.regentText)
+                .foregroundStyle(Color.regentProse)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
         }

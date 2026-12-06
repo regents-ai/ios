@@ -223,25 +223,28 @@ private struct AgentRowView: View {
         // At accessibility sizes the rank sits above the name so a long word keeps the full width.
         let stacked = typeSize.isAccessibilitySize
         HStack(spacing: 14) {
-            if !stacked { rankLabel }
-            VStack(alignment: .leading, spacing: 4) {
-                if stacked { rankLabel }
-                Text(agent.name)
-                    .font(.regentDisplay(17, relativeTo: .headline))
-                    .foregroundStyle(Color.regentText)
-                    .lineLimit(2)
-                HStack(spacing: RegentSpacing.xs) {
-                    Text(agent.trust.label)
-                        .font(.regentMedium(13, relativeTo: .footnote))
-                        .foregroundStyle(statusColor)
-                    Text(EVMAddress(agent.walletAddress)?.shortDisplay ?? agent.walletAddress)
-                        .font(.regentMono(12, relativeTo: .caption))
-                        .foregroundStyle(Color.regentTextMuted)
+            HStack(spacing: 14) {
+                if !stacked { rankLabel }
+                VStack(alignment: .leading, spacing: 4) {
+                    if stacked { rankLabel }
+                    Text(agent.name)
+                        .font(.regentDisplay(17, relativeTo: .headline))
+                        .foregroundStyle(Color.regentText)
+                        .lineLimit(2)
+                    HStack(spacing: RegentSpacing.xs) {
+                        Text(agent.trust.label)
+                            .font(.regentMedium(13, relativeTo: .footnote))
+                            .foregroundStyle(statusColor)
+                        Text(EVMAddress(agent.walletAddress)?.shortDisplay ?? agent.walletAddress)
+                            .font(.regentMono(12, relativeTo: .caption))
+                            .foregroundStyle(Color.regentTextMuted)
+                    }
+                    if stacked { balance(alignment: .leading) }
                 }
-                if stacked { balance(alignment: .leading) }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !stacked { balance(alignment: .trailing) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if !stacked { balance(alignment: .trailing) }
+            .accessibilityElement(children: .combine)
             Menu { actions } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 17, weight: .semibold))
@@ -266,6 +269,7 @@ private struct AgentRowView: View {
             .font(.regentEyebrow(15, relativeTo: .subheadline))
             .foregroundStyle(Color.regentKeyMuted)
             .monospacedDigit()
+            .accessibilityHidden(true)
     }
 
     private func balance(alignment: HorizontalAlignment) -> some View {
@@ -280,6 +284,8 @@ private struct AgentRowView: View {
                 .font(.regentMono(10, relativeTo: .caption2))
                 .foregroundStyle(Color.regentTextMuted)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(agent.usdcBalance.map { "\($0) USDC" } ?? "Balance unavailable")
     }
 
     private var statusColor: Color { agent.trust == .paired ? .regentSuccess : .regentTextMuted }
