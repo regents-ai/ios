@@ -23,6 +23,9 @@
 		E1600007000000000000BA07 /* RegentsWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E1600010000000000000FA10 /* RegentsWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E1600008000000000000BA08 /* RegentsShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E1600020000000000000FA20 /* RegentsShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E1600009000000000000BA09 /* ExtensionsShowcaseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1600009000000000000FA99 /* ExtensionsShowcaseView.swift */; };
+		E1700001000000000000BA01 /* RegentFlagshipSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1700001000000000000FA01 /* RegentFlagshipSystem.swift */; };
+		E1700002000000000000BA02 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E1700002000000000000FA02 /* PrivacyInfo.xcprivacy */; };
+		E1700003000000000000BA03 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E1700003000000000000FA03 /* PrivacyInfo.xcprivacy */; };
 		E1600018000000000000BA18 /* RegentsCore in Frameworks */ = {isa = PBXBuildFile; productRef = E1600019000000000000PD19 /* RegentsCore */; };
 		E1600028000000000000BA28 /* RegentsCore in Frameworks */ = {isa = PBXBuildFile; productRef = E1600029000000000000PD29 /* RegentsCore */; };
 		DECC00010000000000500BA1 /* GuestApplePayCheckout.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECC00010000000000500FA1 /* GuestApplePayCheckout.swift */; };
@@ -111,6 +114,9 @@
 		E1600001000000000000FA01 /* RegentsExtensionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentsExtensionBridge.swift"; sourceTree = "<group>"; };
 		E1600002000000000000FA02 /* RegentsLiveActivityCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentsLiveActivityCoordinator.swift"; sourceTree = "<group>"; };
 		E1600009000000000000FA99 /* ExtensionsShowcaseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/ExtensionsShowcaseView.swift"; sourceTree = "<group>"; };
+		E1700001000000000000FA01 /* RegentFlagshipSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentFlagshipSystem.swift"; sourceTree = "<group>"; };
+		E1700002000000000000FA02 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = "Extensions/RegentsWidgets/PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
+		E1700003000000000000FA03 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = "Extensions/RegentsShare/PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
 		E1600004000000000000FA04 /* RegentsWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Extensions/RegentsWidgets/RegentsWidgetsBundle.swift"; sourceTree = "<group>"; };
 		E1600005000000000000FA05 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Extensions/RegentsWidgets/Info.plist"; sourceTree = "<group>"; };
 		E1600006000000000000FA06 /* RegentsShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Extensions/RegentsShare/RegentsShareViewController.swift"; sourceTree = "<group>"; };
@@ -204,9 +210,11 @@
 				E1600004000000000000FA04 /* RegentsWidgetsBundle.swift */,
 				E1600005000000000000FA05 /* Info.plist */,
 				E1600008000000000000FA08 /* RegentsWidgets.entitlements */,
+				E1700002000000000000FA02 /* PrivacyInfo.xcprivacy */,
 				E1600006000000000000FA06 /* RegentsShareViewController.swift */,
 				E1600007000000000000FA07 /* Info.plist */,
 				E1600009000000000000FA09 /* RegentsShare.entitlements */,
+				E1700003000000000000FA03 /* PrivacyInfo.xcprivacy */,
 			);
 			name = Extensions;
 			sourceTree = "<group>";
@@ -233,6 +241,7 @@
 				E1600001000000000000FA01 /* RegentsExtensionBridge.swift */,
 				E1600002000000000000FA02 /* RegentsLiveActivityCoordinator.swift */,
 				E1600009000000000000FA99 /* ExtensionsShowcaseView.swift */,
+				E1700001000000000000FA01 /* RegentFlagshipSystem.swift */,
 				DECC00010000000000500FA1 /* GuestApplePayCheckout.swift */,
 				DECC00020000000000500FA2 /* CoinbaseAppCheckout.swift */,
 				FB64EBB30AFEF3C703293909 /* AgentsTabView.swift */,
@@ -322,6 +331,7 @@
 			buildPhases = (
 				E1600013000000000000SB13 /* Sources */,
 				E1600012000000000000FB12 /* Frameworks */,
+				E1700010000000000000RB10 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -341,6 +351,7 @@
 			buildPhases = (
 				E1600023000000000000SB23 /* Sources */,
 				E1600022000000000000FB22 /* Frameworks */,
+				E1700020000000000000RB20 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -416,6 +427,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E1700010000000000000RB10 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E1700002000000000000BA02 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E1700020000000000000RB20 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E1700003000000000000BA03 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
@@ -452,6 +479,7 @@
 				E1600001000000000000BA01 /* RegentsExtensionBridge.swift in Sources */,
 				E1600002000000000000BA02 /* RegentsLiveActivityCoordinator.swift in Sources */,
 				E1600009000000000000BA09 /* ExtensionsShowcaseView.swift in Sources */,
+				E1700001000000000000BA01 /* RegentFlagshipSystem.swift in Sources */,
 				DECC00010000000000500BA1 /* GuestApplePayCheckout.swift in Sources */,
 				DECC00020000000000500BA2 /* CoinbaseAppCheckout.swift in Sources */,
 				6BC26F68EA3B1DD0D5DDDD99 /* AgentsTabView.swift in Sources */,
@@ -562,7 +590,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = RegentsMobile.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				ENABLE_PREVIEWS = YES;
@@ -592,7 +620,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = RegentsMobile.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -620,7 +648,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsWidgets/RegentsWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Extensions/RegentsWidgets/Info.plist;
@@ -649,7 +677,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsWidgets/RegentsWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Extensions/RegentsWidgets/Info.plist;
@@ -678,7 +706,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsShare/RegentsShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Extensions/RegentsShare/Info.plist;
@@ -707,7 +735,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsShare/RegentsShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Extensions/RegentsShare/Info.plist;

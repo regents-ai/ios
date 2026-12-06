@@ -13,6 +13,8 @@ enum UIPreviewMode: String {
     case requestDetail = "request-detail"
     case controlDeck = "control-deck"
     case extensionsShowcase = "extensions-showcase"
+    case commandPalette = "command-palette"
+    case appLock = "app-lock"
     case modelPicker = "model-picker"
     case writingTraining = "writing-training"
     case writingTrainingOutsideUS = "writing-training-outside-us"
@@ -80,6 +82,8 @@ struct RegentsMobileApp: App {
                     await FirstFrameCommitGate.waitForNextFrame()
                     appDelegate.attach(model: model)
                     RegentsAppRouteRelay.shared.attach(model: model)
+                    model.networkMonitor.startIfNeeded()
+                    model.refreshHomeScreenQuickActions()
                     await model.bootstrap()
                     await model.ingestSharedInbox()
                     model.liveActivityCoordinator.syncWidgetSnapshot(from: model)
@@ -97,6 +101,7 @@ struct RegentsMobileApp: App {
                     case .background:
                         Task { await model.handleBackgroundTransition() }
                     case .active:
+                        model.evaluateAppLockOnForeground()
                         Task { await model.syncCloak() }
                         Task { await model.ingestSharedInbox() }
                         Task {
@@ -109,6 +114,52 @@ struct RegentsMobileApp: App {
                         break
                     }
                 }
+                .overlay {
+                    let showCurtain = model.isAppLocked
+                        || (model.allowsLiveActions && scenePhase != .active && (model.hideBalances || model.requireBiometricAppLock))
+                    if showCurtain {
+                        RegentPrivacyCurtainView(
+                            isLocked: model.isAppLocked,
+                            isAuthenticating: model.isAuthenticatingUnlock,
+                            authError: model.appLockError,
+                            onUnlock: {
+                                Task { await model.unlockAppWithBiometrics() }
+                            }
+                        )
+                        .transition(.opacity)
+                    }
+                }
+                .animation(RegentMotion.fade, value: model.isAppLocked)
+        }
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("New Private Chat") {
+                    model.selectedTab = .chat
+                    _ = model.createNewThread(route: .onDeviceInkling(effort: .medium))
+                }
+                .keyboardShortcut("n", modifiers: .command)
+
+                Button("Quick Actions") {
+                    model.showingCommandPalette = true
+                }
+                .keyboardShortcut("k", modifiers: .command)
+            }
+            CommandMenu("Navigate") {
+                Button("Chat") { model.selectedTab = .chat }.keyboardShortcut("1", modifiers: .command)
+                Button("Base Wallet") { model.selectedTab = .wallet }.keyboardShortcut("2", modifiers: .command)
+                Button("Agents") { model.selectedTab = .agents }.keyboardShortcut("3", modifiers: .command)
+                Button("Requests") { model.selectedTab = .requests }.keyboardShortcut("4", modifiers: .command)
+                Divider()
+                Button(model.hideBalances ? "Show Balances" : "Hide Balances") {
+                    model.hideBalances.toggle()
+                    RegentHapticEngine.shared.playPrivacyToggle()
+                }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+                Button("Settings") {
+                    model.showingSettingsSheet = true
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
         }
     }
 }
@@ -169,6 +220,10 @@ struct RootTabView: View {
         }
         .sheet(isPresented: $model.showingSettingsSheet) {
             SettingsView(model: model)
+                .environment(\.regentChapter, activeChapter)
+        }
+        .sheet(isPresented: $model.showingCommandPalette) {
+            RegentCommandPaletteSheet(model: model)
                 .environment(\.regentChapter, activeChapter)
         }
         #if DEBUG
@@ -295,6 +350,7 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
     let memoryTerminations = MemoryTerminationHistory()
     private weak var appModel: AppModel?
     private var pendingRampNotification: UUID?
+    private var pendingQuickActionType: String?
     private var backgroundHandlers: [String: () -> Void] = [:]
 
     func attach(model: AppModel) {
@@ -303,7 +359,32 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             model.openRampReceipt(id: id)
             pendingRampNotification = nil
         }
+        if let shortcutType = pendingQuickActionType {
+            model.handleQuickAction(type: shortcutType)
+            pendingQuickActionType = nil
+        }
         configureNotifications()
+    }
+
+    func routeQuickAction(_ shortcutItem: UIApplicationShortcutItem) {
+        if let model = appModel {
+            model.handleQuickAction(type: shortcutItem.type)
+        } else {
+            pendingQuickActionType = shortcutItem.type
+        }
+    }
+
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        if let shortcut = options.shortcutItem {
+            pendingQuickActionType = shortcut.type
+        }
+        let config = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        config.delegateClass = RegentsSceneDelegate.self
+        return config
     }
 
     func application(
@@ -414,6 +495,22 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
                     declineImmediately: actionID == "DECLINE_REQUEST"
                 )
             }
+        }
+    }
+}
+
+@MainActor
+final class RegentsSceneDelegate: NSObject, UIWindowSceneDelegate {
+    func windowScene(
+        _ windowScene: UIWindowScene,
+        performActionFor shortcutItem: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        if let appDelegate = UIApplication.shared.delegate as? RegentsAppDelegate {
+            appDelegate.routeQuickAction(shortcutItem)
+            completionHandler(true)
+        } else {
+            completionHandler(false)
         }
     }
 }

@@ -115,6 +115,7 @@ struct ChatTabView: View {
 
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button("Quick Actions (⌘K)", systemImage: "command") { model.showingCommandPalette = true }
                         Button("New Chat", systemImage: "square.and.pencil") { _ = model.createNewThread() }
                         Divider()
                         Button("Cloak handoff", systemImage: "laptopcomputer.and.iphone") { model.showingCloakHandoff = true }

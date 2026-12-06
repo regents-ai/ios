@@ -57,6 +57,8 @@ final class AppModel {
     var deepLinkedPaymentRequestID: String?
     var showingSignInSheet = false
     var showingSettingsSheet = false
+    var showingCommandPalette = false
+    var shouldOpenSendSheet = false
     var showingModelPicker = false
     var showingInspector = false
     let cloakPeer = CloakPeer()
@@ -154,6 +156,7 @@ final class AppModel {
     }
 
     let liveActivityCoordinator = RegentsLiveActivityCoordinator()
+    let networkMonitor = RegentNetworkMonitor()
 
     /// Require Face ID / Touch ID / device passcode confirmation before signing irreversible Base USDC transfers.
     var requireBiometricForSigning: Bool {
@@ -162,6 +165,23 @@ final class AppModel {
             UserDefaults.standard.set(requireBiometricForSigning, forKey: "regents.security.requireBiometricForSigning")
         }
     }
+
+    /// Optional biometric app lock after backgrounding past the 30-second grace window.
+    var requireBiometricAppLock: Bool {
+        didSet {
+            guard allowsLiveActions else { return }
+            UserDefaults.standard.set(requireBiometricAppLock, forKey: "regents.security.requireBiometricAppLock")
+            if !requireBiometricAppLock {
+                isAppLocked = false
+                appLockError = nil
+            }
+        }
+    }
+
+    var isAppLocked = false
+    private(set) var isAuthenticatingUnlock = false
+    var appLockError: String?
+    private var backgroundedAt: Date?
 
     var isSignedIn: Bool { session != nil }
 
@@ -378,6 +398,7 @@ final class AppModel {
             privateTermsText = ""
             hideBalances = false
             requireBiometricForSigning = true
+            requireBiometricAppLock = false
             localMemory = .init()
             veniceAPIKey = ""
             useVeniceWalletX402 = true
@@ -442,6 +463,7 @@ final class AppModel {
         self.reviewBeforeCloudSend = defaults.bool(forKey: "regents.cloud.reviewBeforeSend")
         self.hideBalances = defaults.bool(forKey: "regents.privacy.hideBalances")
         self.requireBiometricForSigning = defaults.object(forKey: "regents.security.requireBiometricForSigning") as? Bool ?? true
+        self.requireBiometricAppLock = defaults.bool(forKey: "regents.security.requireBiometricAppLock")
         self.localMemory = .init()
         self.veniceAPIKey = ""
         self.useVeniceWalletX402 = defaults.bool(forKey: "regents.venice.useX402")
@@ -724,12 +746,60 @@ final class AppModel {
     }
 
     func handleBackgroundTransition() async {
+        backgroundedAt = Date()
         stopStreaming(interruption: .background)
         if hasUnsavedHistoryChanges { persistThreads() }
         await persistenceActor.flush()
         speechPlayer.stop()
         liveActivityCoordinator.syncWidgetSnapshot(from: self)
+        refreshHomeScreenQuickActions()
         await inklingEngine.unload()
+    }
+
+    func evaluateAppLockOnForeground() {
+        guard allowsLiveActions else { return }
+        if RegentAppLockPolicy.shouldLock(appLockEnabled: requireBiometricAppLock, backgroundedAt: backgroundedAt) {
+            isAppLocked = true
+            appLockError = nil
+            Task { await unlockAppWithBiometrics() }
+        }
+        backgroundedAt = nil
+    }
+
+    func unlockAppWithBiometrics() async {
+        guard isAppLocked, !isAuthenticatingUnlock else { return }
+        isAuthenticatingUnlock = true
+        appLockError = nil
+        defer { isAuthenticatingUnlock = false }
+        do {
+            try await RegentBiometricGate.authorize(
+                reason: "Unlock Regents Wallet & Encrypted Chats",
+                required: true
+            )
+            isAppLocked = false
+            RegentHapticEngine.shared.playTransactionConfirmed()
+        } catch {
+            appLockError = error.localizedDescription
+        }
+    }
+
+    func refreshHomeScreenQuickActions() {
+        guard allowsLiveActions else { return }
+        let pending = waitingPaymentRequestCount
+        UIApplication.shared.shortcutItems = RegentQuickAction.allCases.map { action in
+            UIApplicationShortcutItem(
+                type: action.rawValue,
+                localizedTitle: action.title,
+                localizedSubtitle: action.subtitle(pendingRequestCount: pending),
+                icon: UIApplicationShortcutIcon(systemImageName: action.systemSymbol),
+                userInfo: nil
+            )
+        }
+    }
+
+    func handleQuickAction(type: String) {
+        guard let action = RegentQuickAction(rawValue: type) else { return }
+        handleDeepLink(action.deepLinkURL)
     }
 
     func handleMemoryWarning() async {
@@ -938,6 +1008,7 @@ final class AppModel {
             paymentRequests = result
             requestsLoadState = .loaded
             liveActivityCoordinator.syncWidgetSnapshot(from: self)
+            refreshHomeScreenQuickActions()
         } catch {
             guard session?.privyUserID == userID, latestRequestsRefresh == refreshID else { return }
             requestsLoadState = .failed(error.localizedDescription)
@@ -1284,11 +1355,13 @@ final class AppModel {
                 deepLinkedPaymentRequestID = reqID
                 Task { await refreshPaymentRequests() }
             }
-        case .agents:
+        case .agents(let openScreenshots):
             selectedTab = .agents
-        case .wallet(let rampID):
+            if openScreenshots { shouldOpenScreenshotSearch = true }
+        case .wallet(let rampID, let openSend):
             selectedTab = .wallet
             if let rampID { openRampReceipt(id: rampID) }
+            if openSend { shouldOpenSendSheet = true }
             Task { await refreshRampActivity() }
         case .cloakPair(let pairURL):
             selectedTab = .chat
@@ -2292,8 +2365,13 @@ extension AppModel {
                 )
             }
             pendingPreviewSheet = mode
-        case .inspector, .modelPicker, .signin, .extensionsShowcase:
+        case .inspector, .modelPicker, .signin, .extensionsShowcase, .commandPalette:
+            prepareAccountPreview()
             pendingPreviewSheet = mode
+        case .appLock:
+            prepareAccountPreview()
+            requireBiometricAppLock = true
+            isAppLocked = true
         case .chatEmpty, .chatPopulated:
             break
         }
@@ -2309,7 +2387,8 @@ extension AppModel {
         case .settings: showingSettingsSheet = true
         case .signin: showingSignInSheet = true
         case .extensionsShowcase: showingExtensionsShowcase = true
-        case .chatEmpty, .chatPopulated, .wallet, .agents, .requests, .requestDetail, .writingTraining, .writingTrainingOutsideUS: break
+        case .commandPalette: showingCommandPalette = true
+        case .chatEmpty, .chatPopulated, .wallet, .agents, .requests, .requestDetail, .writingTraining, .writingTrainingOutsideUS, .appLock: break
         }
     }
 

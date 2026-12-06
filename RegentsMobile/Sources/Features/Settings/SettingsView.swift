@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmDeleteWeights = false
+    @State private var confirmCellularDownload = false
     @State private var showingFolderImporter = false
     @State private var showingLocalMemoryEditor = false
 
@@ -35,6 +36,12 @@ struct SettingsView: View {
                     .regentAccentTint()
                     .sensoryFeedback(.selection, trigger: model.requireBiometricForSigning)
 
+                    Toggle(isOn: $model.requireBiometricAppLock) {
+                        Label("Lock Regents with \(RegentBiometricGate.hardwareLabel)", systemImage: "lock.app.dashed")
+                    }
+                    .regentAccentTint()
+                    .sensoryFeedback(.selection, trigger: model.requireBiometricAppLock)
+
                     Toggle(isOn: $model.hideBalances) {
                         Label("Hide wallet balances", systemImage: model.hideBalances ? "eye.slash" : "eye")
                     }
@@ -45,7 +52,7 @@ struct SettingsView: View {
                 } header: {
                     Label("Security & Privacy", systemImage: "faceid")
                 } footer: {
-                    Text("Bind “Ask Regents” to the iPhone Action Button or say “Check my Regents balance” with Siri.")
+                    Text("App Lock waits 30 seconds in the background before locking and shields balances in the App Switcher. Bind “Ask Regents” to the Action Button or press ⌘K for Quick Actions.")
                 }
 
                 // MARK: - Cloak Security Profile & Privacy Shield
@@ -334,9 +341,25 @@ struct SettingsView: View {
 
         case .notInstalled:
             Button("Download Inkling for offline chat") {
-                Task { await model.modelManager.startDownload() }
+                if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
+                    confirmCellularDownload = true
+                } else {
+                    Task { await model.modelManager.startDownload() }
+                }
             }
             .disabled(!model.hardwareStatus.canRunOnDevice)
+            .confirmationDialog(
+                "Download 9.45 GB over cellular?",
+                isPresented: $confirmCellularDownload,
+                titleVisibility: .visible
+            ) {
+                Button("Download Anyway") {
+                    Task { await model.modelManager.startDownload() }
+                }
+                Button("Wait for Wi-Fi", role: .cancel) {}
+            } message: {
+                Text("Inkling 2 Mini weights are 9.45 GB and may use significant cellular data or Low Data Mode allowance.")
+            }
         }
     }
 }

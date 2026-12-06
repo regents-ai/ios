@@ -275,6 +275,7 @@ private struct PaymentRequestDetailSheet: View {
                 }
             }
         }
+        .overlay { RegentSettlementBurstView(active: signPhase == .confirmed) }
         .regentSheet()
     }
 

@@ -216,8 +216,8 @@ public struct RegentsSharedInboxItem: Codable, Sendable, Identifiable, Equatable
 
 public enum RegentsDeepLinkRoute: Equatable, Sendable {
     case requests(requestID: String?)
-    case agents
-    case wallet(rampID: UUID?)
+    case agents(openScreenshots: Bool = false)
+    case wallet(rampID: UUID? = nil, openSend: Bool = false)
     case cloakPair(URL)
     case chat(newThread: Bool)
     case shareInbox(itemID: UUID?)
@@ -259,13 +259,15 @@ public enum RegentsDeepLinkRoute: Equatable, Sendable {
         case "requests":
             return .requests(requestID: parts.first)
         case "agents":
-            return .agents
+            let openScreenshots = components?.queryItems?.first(where: { $0.name == "action" })?.value == "screenshots"
+            return .agents(openScreenshots: openScreenshots)
         case "wallet", "onramp-return", "offramp-return":
             let rampID = components?.queryItems?
                 .first(where: { $0.name == "rampId" })?
                 .value
                 .flatMap(UUID.init(uuidString:))
-            return .wallet(rampID: rampID)
+            let openSend = components?.queryItems?.first(where: { $0.name == "action" })?.value == "send"
+            return .wallet(rampID: rampID, openSend: openSend)
         case "cloak-pair":
             return .cloakPair(url)
         case "chat":

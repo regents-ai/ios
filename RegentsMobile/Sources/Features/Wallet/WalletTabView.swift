@@ -103,6 +103,15 @@ struct WalletTabView: View {
             .sheet(isPresented: $showingSendSheet) {
                 SendUSDCSheet(model: model, initialRecipient: nil)
             }
+            .onChange(of: model.shouldOpenSendSheet, initial: true) { _, shouldOpen in
+                guard shouldOpen else { return }
+                model.shouldOpenSendSheet = false
+                if model.isSignedIn {
+                    showingSendSheet = true
+                } else {
+                    model.showingSignInSheet = true
+                }
+            }
             .sheet(isPresented: $showingReceiveSheet) {
                 if let address = model.session?.smartAccountAddress?.rawValue {
                     ReceiveUSDCSheet(address: address)
@@ -457,6 +466,7 @@ struct SendUSDCSheet: View {
             }
         }
         .interactiveDismissDisabled(slidePhase == .signing)
+        .overlay { RegentSettlementBurstView(active: slidePhase == .confirmed) }
         .regentSheet()
     }
 
@@ -530,6 +540,12 @@ struct ReceiveUSDCSheet: View {
                         do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
                         copied = false
                     }
+                    .padding(.horizontal, RegentSpacing.stack)
+
+                    ShareLink(item: address) {
+                        Label("Share Base Address", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(RegentSecondaryButtonStyle())
                     .padding(.horizontal, RegentSpacing.stack)
                 }
                 .padding(.top, RegentSpacing.lg)
@@ -706,6 +722,7 @@ private struct VeniceX402TopUpSheet: View {
             }
         }
         .interactiveDismissDisabled(slidePhase == .signing)
+        .overlay { RegentSettlementBurstView(active: slidePhase == .confirmed) }
         .regentSheet(detents: [.medium, .large])
     }
 

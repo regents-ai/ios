@@ -91,6 +91,18 @@ struct ChatDetailView: View {
             .padding(.horizontal, RegentSpacing.md)
             .padding(.vertical, RegentSpacing.xxs)
 
+            if !model.networkMonitor.posture.isOnline {
+                RegentOfflineStatusPill(
+                    showSwitchToLocalAction: !isLocalRoute,
+                    onSwitchToLocal: {
+                        model.requestRouteChange(.onDeviceInkling(effort: .medium), for: thread.id)
+                    }
+                )
+                .padding(.horizontal, RegentSpacing.content)
+                .padding(.top, RegentSpacing.xxs)
+                .transition(RegentMotion.transition(reduceMotion: reduceMotion))
+            }
+
             if needsModelDownload {
                 OnDeviceDownloadBanner(
                     model: model,

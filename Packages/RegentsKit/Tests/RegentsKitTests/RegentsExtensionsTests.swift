@@ -97,13 +97,14 @@ struct RegentsExtensionsTests {
         #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://chat?new=1")!) == .chat(newThread: true))
         #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://chat")!) == .chat(newThread: false))
         #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://requests/req_42")!) == .requests(requestID: "req_42"))
-        #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://wallet?rampId=\(rampUUID.uuidString)")!) == .wallet(rampID: rampUUID))
+        #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://wallet?rampId=\(rampUUID.uuidString)")!) == .wallet(rampID: rampUUID, openSend: false))
+        #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://wallet?action=send")!) == .wallet(rampID: nil, openSend: true))
         #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://share-inbox/\(shareUUID.uuidString)")!) == .shareInbox(itemID: shareUUID))
 
-        #expect(RegentsDeepLinkRoute.parse(URL(string: "https://regents.sh/techtree/writing/orders/99")!) == .agents)
+        #expect(RegentsDeepLinkRoute.parse(URL(string: "https://regents.sh/techtree/writing/orders/99")!) == .agents(openScreenshots: false))
         #expect(RegentsDeepLinkRoute.parse(URL(string: "https://regents.sh/mobile/requests/req_99")!) == .requests(requestID: "req_99"))
-        #expect(RegentsDeepLinkRoute.parse(URL(string: "https://regents.sh/onramp-return?rampId=\(rampUUID.uuidString)")!) == .wallet(rampID: rampUUID))
-        #expect(RegentsDeepLinkRoute.parse(URL(string: "https://regents-mobile-server.fly.dev/onramp-return")!) == .wallet(rampID: nil))
+        #expect(RegentsDeepLinkRoute.parse(URL(string: "https://regents.sh/onramp-return?rampId=\(rampUUID.uuidString)")!) == .wallet(rampID: rampUUID, openSend: false))
+        #expect(RegentsDeepLinkRoute.parse(URL(string: "https://regents-mobile-server.fly.dev/onramp-return")!) == .wallet(rampID: nil, openSend: false))
 
         // Security rejections: spoofed hosts, userinfo, non-443 ports, unallowlisted paths/schemes
         #expect(RegentsDeepLinkRoute.parse(URL(string: "https://evil.com/mobile/wallet")!) == nil)
