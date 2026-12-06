@@ -62,6 +62,7 @@ final class AppModel {
     var showingModelPicker = false
     var showingInspector = false
     let cloakPeer = CloakPeer()
+    let cloakCompanion = CloakCompanionTransport()
     var showingCloakHandoff = false
     private(set) var lastCloakDelivery: String?
     private(set) var exchangingCloak = false
@@ -2110,6 +2111,25 @@ final class AppModel {
                 parameters: parameters
             )
 
+        case .cloakMac(let modelName):
+            let prompt = messages.last(where: { $0.role == .user })?.effectivePromptText ?? ""
+            let priorMessages = messages.dropLast().compactMap { msg -> CloakChatHistoryEntry? in
+                guard let role = CloakTranscript.Role(rawValue: msg.role.rawValue) else { return nil }
+                let trimmed = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return nil }
+                return CloakChatHistoryEntry(role: role, text: trimmed)
+            }
+            let turnRequest = CloakChatTurnRequest(
+                turnID: messageID,
+                threadID: threads.first(where: { $0.id == threadID })?.cloakThreadID ?? threadID,
+                prompt: prompt,
+                history: priorMessages,
+                model: modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : modelName,
+                maxTokens: parameters.maxTokens
+            )
+            await onRequestSent()
+            return cloakCompanion.streamChatTurn(turnRequest)
+
         case .venice(let modelID, _, _):
             guard allowedConnections.allowsRemoteAI else {
                 throw RegentsAPIError.transport(allowedConnections.refusalMessage(for: "Venice"))
@@ -2238,6 +2258,18 @@ final class AppModel {
         selectedThreadID = thread.id
         do { try await cloakPeer.acknowledge(snapshot.id) }
         catch { cloakPeer.notice = "Saved on iPhone. Reopen the delivery to confirm receipt with Cloak." }
+    }
+
+    func importCloakCompanionThread(_ thread: ChatThread) {
+        if let existing = threads.first(where: {
+            $0.cloakReceivedTransferID != nil && $0.cloakReceivedTransferID == thread.cloakReceivedTransferID
+        }) {
+            selectedThreadID = existing.id
+            return
+        }
+        threads.insert(thread, at: 0)
+        selectedThreadID = thread.id
+        persistThreads()
     }
 
     func answerCloakQuestion(_ thread: ChatThread) {
