@@ -66,11 +66,26 @@ final class RegentsAppRouteRelay {
             : "You have \(count) agent payment requests waiting for your signature."
     }
 
+    /// Reuse an existing thread for the "Ask Regents" private on-device shortcut
+    /// ONLY when it is both empty and already configured for on-device Inkling.
+    /// An empty cloud thread (e.g. Venice or Boundless) must never be reused, so
+    /// invoking Ask Regents opens a fresh local Inkling thread while preserving
+    /// any cloud thread and its draft.
+    static func canReuseActiveThreadForPrivateChat(_ activeThread: ChatThread?) -> Bool {
+        guard let active = activeThread, active.messages.isEmpty else {
+            return false
+        }
+        if case .onDeviceInkling = active.route {
+            return true
+        }
+        return false
+    }
+
     private func apply(_ route: RegentsAppRoute, on model: AppModel) {
         switch route {
         case .newPrivateChat:
             model.selectedTab = .chat
-            if model.activeThread?.messages.isEmpty != true {
+            if !Self.canReuseActiveThreadForPrivateChat(model.activeThread) {
                 _ = model.createNewThread(route: .onDeviceInkling(effort: .medium))
             }
         case .wallet:
