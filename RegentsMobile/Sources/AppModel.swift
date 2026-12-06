@@ -59,6 +59,10 @@ final class AppModel {
     var showingSettingsSheet = false
     var showingCommandPalette = false
     var shouldOpenSendSheet = false
+    var showingUniversalQRScanner = false
+    var showingExpressFundingSheet = false
+    var pendingScannedQR: RegentUniversalQR?
+    var pendingScannedPaymentQR: BasePaymentQR?
     var showingModelPicker = false
     var showingInspector = false
     let cloakPeer = CloakPeer()
@@ -912,9 +916,7 @@ final class AppModel {
     func verifyEmailOTP(_ code: String, email: String) async throws {
         guard let walletController else { throw RegentsWalletError.notConfigured }
         session = try await walletController.verifyEmailCode(code, email: email)
-        showingSignInSheet = false
-        await refreshAllRegentsData()
-        await flushPendingPushToken()
+        await finishSignInRefresh()
     }
 
     func sendSMSOTP(to phone: String) async throws {
@@ -925,9 +927,57 @@ final class AppModel {
     func verifySMSOTP(_ code: String, phone: String) async throws {
         guard let walletController else { throw RegentsWalletError.notConfigured }
         session = try await walletController.verifySMSCode(code, phoneE164: phone)
-        showingSignInSheet = false
+        await finishSignInRefresh()
+    }
+
+    func signInWithApple() async throws {
+        guard let walletController else { throw RegentsWalletError.notConfigured }
+        session = try await walletController.signInWithApple()
+        await finishSignInRefresh()
+    }
+
+    func signInWithPasskey(createIfNeeded: Bool = true) async throws {
+        guard let walletController else { throw RegentsWalletError.notConfigured }
+        session = try await walletController.signInWithPasskey(createIfNeeded: createIfNeeded)
+        await finishSignInRefresh()
+    }
+
+    private func finishSignInRefresh() async {
         await refreshAllRegentsData()
         await flushPendingPushToken()
+    }
+
+    /// True when the signed-in Smart Account has zero USDC and is eligible for express first-dollar onboarding.
+    var needsFirstDollarFunding: Bool {
+        guard isSignedIn else { return false }
+        guard let raw = primaryHoldings?.usdcBalance,
+              let parsed = BaseUSDC.parse(raw, allowZero: true)
+        else { return true }
+        return parsed == .zero
+    }
+
+    /// Routes a validated `RegentUniversalQR` scanned anywhere in the app.
+    func handleScannedQR(_ qr: RegentUniversalQR) {
+        pendingScannedQR = qr
+        switch qr {
+        case .regentsAuth(let auth):
+            statusMessage = "Scanned \(auth.originHost) sign-in challenge."
+        case .cloakPairing(let cloak):
+            selectedTab = .chat
+            if let legacy = cloak.legacyCloakPairURL {
+                do { try cloakPeer.review(legacy) } catch { cloakPeer.notice = error.localizedDescription }
+            } else if let preferred = cloak.preferredURL {
+                cloakPeer.notice = "Scanned Cloak pairing invite for \(cloak.deviceName ?? preferred.host ?? "Mac")."
+            }
+            showingCloakHandoff = true
+        case .agentPairing(let agent):
+            selectedTab = .agents
+            statusMessage = "Agent pairing code ready: \(agent.code)"
+        case .basePayment(let payment):
+            pendingScannedPaymentQR = payment
+            selectedTab = .wallet
+            shouldOpenSendSheet = true
+        }
     }
 
     func signOut() async {
@@ -1130,6 +1180,25 @@ final class AppModel {
               (RampTransaction.date(current.quote?.expiresAt) ?? .distantPast) > .now
         else { throw RampFlowError.changedQuote }
         return current
+    }
+
+    /// Launches Coinbase App2App checkout directly from an express onboarding or shortfall sheet,
+    /// falling back cleanly to hosted Coinbase checkout when universal link handoff is unavailable.
+    func launchExpressCoinbaseAppCheckout(_ reviewed: RampTransaction) async throws {
+        guard let api = apiClient, let owner = session, let project = walletConfig?.cdpProjectID else {
+            throw RegentsWalletError.walletNotReady
+        }
+        await inklingEngine.unload()
+        if CoinbaseAppCheckout.Installation.detect().supports(reviewed) {
+            let handoff = try? await CoinbaseAppCheckout.purchaseURL(receipt: reviewed.id, project: project, api: api)
+            guard session == owner, UIApplication.shared.applicationState == .active else { return }
+            if let handoff, await UIApplication.shared.open(handoff, options: [.universalLinksOnly: true]) {
+                return
+            }
+        }
+        let url = try await startRampCheckout(reviewed, fallback: true)
+        guard session == owner, UIApplication.shared.applicationState == .active else { return }
+        try await openHostedRamp(url, id: reviewed.id)
     }
 
     func continueInCoinbase(_ reviewed: RampTransaction) async throws {

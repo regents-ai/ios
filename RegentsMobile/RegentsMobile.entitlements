@@ -6,6 +6,7 @@
 	<array>
 		<string>applinks:regents-mobile-server.fly.dev</string>
 		<string>applinks:regents.sh</string>
+		<string>webcredentials:regents.sh</string>
 	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>

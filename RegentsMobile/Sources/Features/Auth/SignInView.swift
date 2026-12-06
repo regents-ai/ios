@@ -1,3 +1,5 @@
+import AuthenticationServices
+import RegentsCore
 import RegentsWallet
 import SwiftUI
 import UIKit
@@ -9,20 +11,33 @@ struct SignInView: View {
         var id: String { rawValue }
     }
 
+    private enum SubmittingKind: Equatable {
+        case apple
+        case passkey
+        case otp
+    }
+
     @Bindable var model: AppModel
+    var onScannedQR: ((RegentUniversalQR) -> Void)?
+
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.regentChapter) private var chapter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var method: AuthMethod = .email
     @State private var identifier = ""
     @State private var code = ""
     @State private var codeSent = false
-    @State private var isSubmitting = false
+    @State private var submitting: SubmittingKind?
     @State private var localError: String?
+    @State private var showingQRScanner = false
+    @State private var showingExpressFunding = false
 
     @Namespace private var selector
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var identifierFocused: Bool
     @ScaledMetric(relativeTo: .title3) private var codeFieldHeight: CGFloat = 50
+
+    private var isSubmitting: Bool { submitting != nil }
 
     private var showsForm: Bool {
         #if DEBUG
@@ -55,13 +70,17 @@ struct SignInView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity)
-                    .staggeredEntrance(0)
 
                     if showsForm {
                         if codeSent {
                             verificationEntry
                                 .transition(RegentMotion.transition(reduceMotion: reduceMotion))
                         } else {
+                            instantAuthActions
+                                .transition(RegentMotion.transition(reduceMotion: reduceMotion))
+
+                            orDivider
+
                             accountEntry
                                 .transition(RegentMotion.transition(reduceMotion: reduceMotion))
                         }
@@ -70,11 +89,13 @@ struct SignInView: View {
                             Label("Wallet sign-in unavailable", systemImage: "wrench.and.screwdriver")
                                 .font(.regentDisplay(17, relativeTo: .headline))
                                 .foregroundStyle(Color.regentWarning)
-                            Text("This build needs Privy and Coinbase project settings to open a wallet. You can still use chat.")
+                            Text("This build needs Privy and Coinbase project settings to open a wallet. You can still use chat or scan a Cloak QR.")
                                 .font(.regentBody(14))
                                 .foregroundStyle(Color.regentTextMuted)
                         }
                         .regentCard()
+
+                        scanQRButton
                     }
 
                     if let localError {
@@ -87,17 +108,35 @@ struct SignInView: View {
                 .padding(RegentSpacing.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .defaultScrollAnchor(.center, for: .alignment)
+            .defaultScrollAnchor(.top, for: .alignment)
             .regentBackdrop(.glows)
             .foregroundStyle(.regentText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
+                        .disabled(isSubmitting)
                 }
             }
         }
         .sensoryFeedback(.selection, trigger: method)
+        .sheet(isPresented: $showingQRScanner) {
+            RegentUniversalQRScannerSheet(
+                title: "Scan QR Code",
+                subtitle: "Pair Cloak on Mac, approve a regents.sh sign-in, connect an agent, or scan a Base address."
+            ) { qr in
+                handleScannedQR(qr)
+            }
+            .environment(\.regentChapter, chapter)
+        }
+        .sheet(isPresented: $showingExpressFunding, onDismiss: {
+            dismiss()
+        }) {
+            ExpressFundingOnboardingSheet(model: model) {
+                showingExpressFunding = false
+            }
+            .environment(\.regentChapter, chapter)
+        }
         .regentSheet()
     }
 
@@ -110,12 +149,107 @@ struct SignInView: View {
     }
 
     private var instructions: String {
-        guard codeSent else { return "Access your Base wallet, pair agents, and review their payment requests." }
+        guard codeSent else { return "Open your Base smart account in seconds with Apple, Passkey, QR, or a one-time code." }
         #if DEBUG
         if model.previewMode != nil { return "Try entering a six-digit code. No code was sent." }
         #endif
         return "Enter the six-digit code sent to \(identifier)."
     }
+
+    // MARK: - Instant 1-Tap Onboarding (Apple / Passkey / Universal QR)
+
+    private var instantAuthActions: some View {
+        VStack(spacing: RegentSpacing.sm) {
+            Button {
+                Task { await signInWithApple() }
+            } label: {
+                HStack(spacing: RegentSpacing.compact) {
+                    if submitting == .apple {
+                        ProgressView()
+                            .tint(Color.regentOnChrome)
+                    } else {
+                        Image(systemName: "apple.logo")
+                            .font(.regentIconAction)
+                    }
+                    Text(submitting == .apple ? "Opening Apple Sign-In…" : "Continue with Apple")
+                }
+            }
+            .buttonStyle(RegentPrimaryButtonStyle())
+            .disabled(isSubmitting)
+            .accessibilityHint("Signs in with your Apple Account and opens your Base smart account.")
+
+            Button {
+                Task { await signInWithPasskey() }
+            } label: {
+                HStack(spacing: RegentSpacing.compact) {
+                    if submitting == .passkey {
+                        ProgressView()
+                            .tint(Color.regentChrome)
+                    } else {
+                        Image(systemName: "person.badge.key.fill")
+                            .font(.regentIconMedium)
+                    }
+                    Text(submitting == .passkey ? "Verifying Passkey…" : "Continue with Passkey")
+                }
+            }
+            .buttonStyle(RegentSecondaryButtonStyle())
+            .disabled(isSubmitting)
+            .accessibilityHint("Uses Face ID or iCloud Keychain passkey for regents.sh.")
+
+            scanQRButton
+        }
+    }
+
+    private var scanQRButton: some View {
+        Button {
+            localError = nil
+            showingQRScanner = true
+        } label: {
+            HStack(spacing: RegentSpacing.cardInset) {
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.regentIconAction)
+                    .foregroundStyle(chapter.key)
+                    .frame(width: 44, height: 44)
+                    .background(Color.regentTintFill(chapter.key), in: Circle())
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                    Text("Scan QR from Cloak or regents.sh")
+                        .font(.regentSemiBold(15, relativeTo: .callout))
+                        .foregroundStyle(Color.regentChrome)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Link a desktop session, Cloak Mac, or agent instantly")
+                        .font(.regentBody(12, relativeTo: .caption))
+                        .foregroundStyle(Color.regentTextMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(.regentIconSmallBold)
+                    .foregroundStyle(Color.regentTextMuted)
+                    .accessibilityHidden(true)
+            }
+            .regentCard(padding: RegentSpacing.cardInset)
+        }
+        .buttonStyle(RegentPressScaleButtonStyle())
+        .disabled(isSubmitting)
+        .accessibilityHint("Opens the camera to scan a Cloak Mac invite or regents.sh sign-in QR code.")
+    }
+
+    private var orDivider: some View {
+        HStack(spacing: RegentSpacing.sm) {
+            RegentDivider(tone: .border)
+            Text("or use a one-time code")
+                .font(.regentBody(12, relativeTo: .caption))
+                .foregroundStyle(Color.regentTextMuted)
+                .fixedSize()
+            RegentDivider(tone: .border)
+        }
+        .accessibilityHidden(true)
+    }
+
+    // MARK: - Email / SMS OTP Fallback
 
     private var accountEntry: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.md) {
@@ -171,9 +305,9 @@ struct SignInView: View {
             Button {
                 Task { await sendCode() }
             } label: {
-                if isSubmitting { ProgressView().tint(Color.regentOnChrome) } else { Text("Send Code") }
+                if submitting == .otp { ProgressView().tint(Color.regentOnChrome) } else { Text("Send Code") }
             }
-            .buttonStyle(RegentPrimaryButtonStyle())
+            .buttonStyle(RegentSecondaryButtonStyle())
             .accessibilityHint("Sends a six-digit sign-in code.")
             .disabled(isSubmitting || identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
@@ -193,7 +327,7 @@ struct SignInView: View {
             Button {
                 Task { await verifyCode() }
             } label: {
-                if isSubmitting { ProgressView().tint(Color.regentOnChrome) } else { Text("Verify & Open Wallet") }
+                if submitting == .otp { ProgressView().tint(Color.regentOnChrome) } else { Text("Verify & Open Wallet") }
             }
             .buttonStyle(RegentPrimaryButtonStyle())
             .disabled(isSubmitting || code.count != 6)
@@ -211,6 +345,54 @@ struct SignInView: View {
         }
     }
 
+    // MARK: - Auth Actions
+
+    private func signInWithApple() async {
+        #if DEBUG
+        if model.previewMode != nil {
+            showingExpressFunding = true
+            return
+        }
+        #endif
+        localError = nil
+        submitting = .apple
+        defer { submitting = nil }
+        do {
+            try await model.signInWithApple()
+            completeSignIn()
+        } catch let authError as ASAuthorizationError where authError.code == .canceled {
+            // Silent dismiss when the user cancels Apple Sign-In.
+        } catch let webError as ASWebAuthenticationSessionError where webError.code == .canceledLogin {
+            // Silent dismiss when the user cancels the Apple OAuth prompt.
+        } catch {
+            localError = error.localizedDescription
+        }
+    }
+
+    private func signInWithPasskey() async {
+        #if DEBUG
+        if model.previewMode != nil {
+            showingExpressFunding = true
+            return
+        }
+        #endif
+        localError = nil
+        submitting = .passkey
+        defer { submitting = nil }
+        do {
+            try await model.signInWithPasskey(createIfNeeded: true)
+            completeSignIn()
+        } catch let authError as ASAuthorizationError where authError.code == .canceled {
+            // User dismissed the passkey sheet.
+        } catch {
+            let desc = String(describing: error).lowercased()
+            if desc.contains("passkeyusercancelled") || desc.contains("canceled") {
+                return
+            }
+            localError = error.localizedDescription
+        }
+    }
+
     private func sendCode() async {
         #if DEBUG
         if model.previewMode != nil {
@@ -222,8 +404,8 @@ struct SignInView: View {
         }
         #endif
         localError = nil
-        isSubmitting = true
-        defer { isSubmitting = false }
+        submitting = .otp
+        defer { submitting = nil }
         do {
             switch method {
             case .email:
@@ -242,13 +424,13 @@ struct SignInView: View {
     private func verifyCode() async {
         #if DEBUG
         if model.previewMode != nil {
-            localError = "Sign-in is unavailable in this preview."
+            showingExpressFunding = true
             return
         }
         #endif
         localError = nil
-        isSubmitting = true
-        defer { isSubmitting = false }
+        submitting = .otp
+        defer { submitting = nil }
         do {
             switch method {
             case .email:
@@ -256,9 +438,27 @@ struct SignInView: View {
             case .sms:
                 try await model.verifySMSOTP(code, phone: identifier)
             }
-            dismiss()
+            completeSignIn()
         } catch {
             localError = error.localizedDescription
+        }
+    }
+
+    private func completeSignIn() {
+        if model.needsFirstDollarFunding {
+            showingExpressFunding = true
+        } else {
+            dismiss()
+        }
+    }
+
+    private func handleScannedQR(_ qr: RegentUniversalQR) {
+        if let onScannedQR {
+            dismiss()
+            onScannedQR(qr)
+        } else {
+            dismiss()
+            model.handleScannedQR(qr)
         }
     }
 }

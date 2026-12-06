@@ -156,6 +156,45 @@ public actor RegentsWalletController {
         return makeSessionSnapshot(privyUser: user, cdpUser: cdpUser)
     }
 
+    // MARK: - Sign in with Apple & Passkey (Privy + ASAuthorization)
+
+    /// Authenticates via Sign in with Apple through Privy OAuth and opens the user's Base Smart Account.
+    public func signInWithApple(appURLScheme: String = "regentsmobile") async throws -> SignedInWalletSession {
+        let user = try await ensurePrivy().oAuth.login(with: .apple, appUrlScheme: appURLScheme)
+        activeUser = user
+        let client = try await ensureCDPClient()
+        try await ensureCDPAuthenticated(client: client)
+        return makeSessionSnapshot(privyUser: user, cdpUser: cdpUser)
+    }
+
+    /// Authenticates with an iCloud Keychain / Face ID Passkey via Privy + ASAuthorization.
+    /// When `createIfNeeded` is true and no existing credential is found, creates a new passkey cleanly.
+    public func signInWithPasskey(
+        relyingParty: String = "regents.sh",
+        createIfNeeded: Bool = true,
+        displayName: String? = nil
+    ) async throws -> SignedInWalletSession {
+        let privy = await ensurePrivy()
+        let user: any PrivyUser
+        do {
+            user = try await privy.passkey.login(relyingParty: relyingParty)
+        } catch {
+            guard createIfNeeded, isNoPasskeyCredentialsError(error) else {
+                throw error
+            }
+            user = try await privy.passkey.signup(relyingParty: relyingParty, displayName: displayName)
+        }
+        activeUser = user
+        let client = try await ensureCDPClient()
+        try await ensureCDPAuthenticated(client: client)
+        return makeSessionSnapshot(privyUser: user, cdpUser: cdpUser)
+    }
+
+    private func isNoPasskeyCredentialsError(_ error: any Error) -> Bool {
+        let description = String(describing: error).lowercased()
+        return description.contains("passkeynocredentials") || description.contains("no credentials")
+    }
+
     public func signOut() async {
         if let user = activeUser {
             await user.logout()
@@ -419,6 +458,7 @@ public actor RegentsWalletController {
         for account in privyUser.linkedAccounts {
             switch account {
             case .email(let value): email = value.email
+            case .apple(let value): if email == nil { email = value.email }
             case .phone(let value): phone = value.phoneNumber
             default: break
             }
