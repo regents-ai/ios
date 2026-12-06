@@ -76,21 +76,36 @@ public enum RegentsWalletError: Error, LocalizedError, Sendable {
 /// lifecycle. Zero global singletons; all auth/wallet state is isolated in this actor.
 public actor RegentsWalletController {
     private let config: RegentsWalletConfig
-    private let privy: any Privy
+    private var privyClient: (any Privy)?
+    private var privyInitTask: Task<any Privy, Never>?
     private var cdpClient: WalletsClient?
     private var activeUser: (any PrivyUser)?
     private var cdpUser: CDPCore.User?
 
     public init(config: RegentsWalletConfig) {
         self.config = config
-        self.privy = PrivySdk.initialize(
-            config: PrivyConfig(appId: config.privyAppID, appClientId: config.privyClientID)
-        )
+    }
+
+    private func ensurePrivy() async -> any Privy {
+        if let privyClient { return privyClient }
+        if let existing = privyInitTask {
+            return await existing.value
+        }
+        let cfg = PrivyConfig(appId: config.privyAppID, appClientId: config.privyClientID)
+        let task = Task { @MainActor in
+            PrivySdk.initialize(config: cfg)
+        }
+        privyInitTask = task
+        let created = await task.value
+        privyClient = created
+        privyInitTask = nil
+        return created
     }
 
     /// Initializes the CDP client with Privy->Backend custom JWT auth and restores
     /// any existing Privy + CDP wallet session on Base (no Solana account creation).
     public func restoreSession() async throws -> SignedInWalletSession? {
+        let privy = await ensurePrivy()
         let client = try await ensureCDPClient()
         let state = await privy.getAuthState()
         switch state {
@@ -112,11 +127,11 @@ public actor RegentsWalletController {
     // MARK: - Privy Email & SMS OTP Sign-In (No ChatGPT loopback spoof!)
 
     public func sendEmailCode(to email: String) async throws {
-        try await privy.email.sendCode(to: email.trimmingCharacters(in: .whitespacesAndNewlines))
+        try await ensurePrivy().email.sendCode(to: email.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     public func verifyEmailCode(_ code: String, email: String) async throws -> SignedInWalletSession {
-        let user = try await privy.email.loginWithCode(
+        let user = try await ensurePrivy().email.loginWithCode(
             code.trimmingCharacters(in: .whitespacesAndNewlines),
             sentTo: email.trimmingCharacters(in: .whitespacesAndNewlines)
         )
@@ -127,11 +142,11 @@ public actor RegentsWalletController {
     }
 
     public func sendSMSCode(to phoneE164: String) async throws {
-        try await privy.sms.sendCode(to: phoneE164.trimmingCharacters(in: .whitespacesAndNewlines))
+        try await ensurePrivy().sms.sendCode(to: phoneE164.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     public func verifySMSCode(_ code: String, phoneE164: String) async throws -> SignedInWalletSession {
-        let user = try await privy.sms.loginWithCode(
+        let user = try await ensurePrivy().sms.loginWithCode(
             code.trimmingCharacters(in: .whitespacesAndNewlines),
             sentTo: phoneE164.trimmingCharacters(in: .whitespacesAndNewlines)
         )
@@ -158,7 +173,7 @@ public actor RegentsWalletController {
         let user: any PrivyUser
         if let existing = activeUser {
             user = existing
-        } else if let fetched = await privy.getUser() {
+        } else if let fetched = await ensurePrivy().getUser() {
             activeUser = fetched
             user = fetched
         } else {

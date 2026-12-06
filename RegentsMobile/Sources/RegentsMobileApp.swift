@@ -1,3 +1,5 @@
+import QuartzCore
+import RegentsCore
 import RegentsInkling
 import SwiftUI
 import UIKit
@@ -48,7 +50,7 @@ private struct PreviewPresentationHost: UIViewControllerRepresentable {
 @main
 struct RegentsMobileApp: App {
     @UIApplicationDelegateAdaptor(RegentsAppDelegate.self) private var appDelegate
-    @State private var model = AppModel()
+    @State private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -58,8 +60,9 @@ struct RegentsMobileApp: App {
         }
         UINavigationBar.appearance().titleTextAttributes = [
             .font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: title),
-            .foregroundColor: UIColor.white,
+            .foregroundColor: UIColor(Color.regentChrome),
         ]
+        _model = State(initialValue: AppModel())
     }
 
     var body: some Scene {
@@ -71,6 +74,8 @@ struct RegentsMobileApp: App {
                 .tint(Color.regentChrome)
                 .task {
                     guard model.allowsLiveActions else { return }
+                    // Wait for the first rendered frame commit before booting Privy/CDP SDKs.
+                    await FirstFrameCommitGate.waitForNextFrame()
                     appDelegate.attach(model: model)
                     await model.bootstrap()
                 }
@@ -106,10 +111,19 @@ struct RootTabView: View {
     @Bindable var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var activeChapter: RegentChapter {
+        switch model.selectedTab {
+        case .chat, .requests: .lilac
+        case .wallet: .lime
+        case .agents: .coral
+        }
+    }
+
     var body: some View {
         TabView(selection: $model.selectedTab) {
             Tab("Chat", systemImage: "bubble.left.and.text.bubble.right", value: AppTab.chat) {
                 ChatTabView(model: model)
+                    .environment(\.regentChapter, .lilac)
                     #if DEBUG
                     .background {
                         if model.previewMode != nil {
@@ -123,30 +137,28 @@ struct RootTabView: View {
 
             Tab("Wallet", systemImage: "creditcard", value: AppTab.wallet) {
                 WalletTabView(model: model)
+                    .environment(\.regentChapter, .lime)
             }
 
             Tab("Agents", systemImage: "cpu", value: AppTab.agents) {
                 AgentsTabView(model: model)
+                    .environment(\.regentChapter, .coral)
             }
 
             Tab("Requests", systemImage: "bell.badge", value: AppTab.requests) {
                 RequestsTabView(model: model)
+                    .environment(\.regentChapter, .lilac)
             }
             .badge(model.waitingPaymentRequestCount)
         }
-        .onChange(of: model.selectedTab, initial: true) { _, tab in
-            RegentStage.shared.chapter = switch tab {
-            case .chat, .requests: .lilac
-            case .wallet: .lime
-            case .agents: .coral
-            }
-        }
-        .overlay { RegentEdgeGlow() }
+        .overlay { RegentEdgeGlow(chapter: activeChapter) }
         .sheet(isPresented: $model.showingSignInSheet) {
             SignInView(model: model)
+                .environment(\.regentChapter, activeChapter)
         }
         .sheet(isPresented: $model.showingSettingsSheet) {
             SettingsView(model: model)
+                .environment(\.regentChapter, activeChapter)
         }
         .alert("Notice", isPresented: Binding(
             get: { model.errorMessage != nil },
@@ -163,8 +175,8 @@ struct RootTabView: View {
                         if model.statusMessage == toast { model.statusMessage = nil }
                     }
                     .id(toast)
-                    .padding(.top, 8)
-                    .padding(.horizontal, 16)
+                    .padding(.top, RegentSpacing.compact)
+                    .padding(.horizontal, RegentSpacing.md)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
             }
@@ -183,7 +195,7 @@ private struct StatusToast: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: RegentSpacing.sm) {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(Color.regentSuccess)
             Text(message)
@@ -192,14 +204,14 @@ private struct StatusToast: View {
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: dismiss) {
                 Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
+                    .font(.regentIconSmallBold)
                     .foregroundStyle(Color.regentTextMuted)
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel("Dismiss message")
         }
         .padding(.leading, RegentSpacing.md)
-        .padding(.trailing, 4)
+        .padding(.trailing, RegentSpacing.xxs)
         .background(Color.regentScrim, in: Capsule())
         .offset(y: reduceMotion ? 0 : translation ?? 0)
         .simultaneousGesture(
@@ -225,6 +237,40 @@ private struct StatusToast: View {
     }
 }
 
+@MainActor
+private enum FirstFrameCommitGate {
+    private final class Tick: NSObject {
+        var remaining: Int
+        var link: CADisplayLink?
+        var resume: (() -> Void)?
+        init(frames: Int, resume: @escaping () -> Void) {
+            self.remaining = frames
+            self.resume = resume
+        }
+        @objc func fired() {
+            remaining -= 1
+            if remaining <= 0 {
+                link?.invalidate()
+                link = nil
+                let fn = resume
+                resume = nil
+                fn?()
+            }
+        }
+    }
+
+    static func waitForNextFrame() async {
+        await withCheckedContinuation { continuation in
+            let tick = Tick(frames: 2) {
+                continuation.resume()
+            }
+            let link = CADisplayLink(target: tick, selector: #selector(Tick.fired))
+            tick.link = link
+            link.add(to: .main, forMode: .common)
+        }
+    }
+}
+
 // MARK: - Native APNs & Background URLSession Delegate
 
 @MainActor
@@ -247,6 +293,7 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        Task { await memoryTerminations.hydrate() }
         if #available(iOS 27, *) {
             Task { await memoryTerminations.collect() }
         }

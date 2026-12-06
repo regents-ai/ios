@@ -51,19 +51,29 @@ public enum InklingHardwareGate {
     public static let highMemoryThresholdBytes: UInt64 = 11_000_000_000
 
     public static func current() -> InklingHardwareStatus {
-        #if targetEnvironment(simulator)
-        let isSimulator = true
-        #else
-        let isSimulator = false
-        #endif
-
-        let hasMetal = MTLCreateSystemDefaultDevice() != nil
         let physicalBytes = ProcessInfo.processInfo.physicalMemory
+        #if targetEnvironment(simulator)
         return evaluate(
-            isSimulator: isSimulator,
+            isSimulator: true,
+            hasMetal: false,
+            physicalMemoryBytes: physicalBytes
+        )
+        #elseif os(iOS)
+        // Every physical iOS 18+ device has Apple Silicon Metal GPU; avoid blocking cold launch
+        // with synchronous MTLCreateSystemDefaultDevice() driver initialization.
+        return evaluate(
+            isSimulator: false,
+            hasMetal: true,
+            physicalMemoryBytes: physicalBytes
+        )
+        #else
+        let hasMetal = MTLCreateSystemDefaultDevice() != nil
+        return evaluate(
+            isSimulator: false,
             hasMetal: hasMetal,
             physicalMemoryBytes: physicalBytes
         )
+        #endif
     }
 
     /// Pure deterministic evaluator suitable for unit tests.

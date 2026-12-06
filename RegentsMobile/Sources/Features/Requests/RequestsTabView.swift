@@ -63,7 +63,7 @@ struct RequestsTabView: View {
                                     }
                                     .buttonStyle(RegentPressScaleButtonStyle())
                                     .accessibilityHint("Opens the amount, recipient, and payment details.")
-                                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                                    .listRowInsets(RegentListInsets.standard)
                                 }
                             }
                             .unboxed()
@@ -79,7 +79,7 @@ struct RequestsTabView: View {
                                     }
                                     .buttonStyle(RegentPressScaleButtonStyle())
                                     .accessibilityHint("Opens the amount, recipient, and payment details.")
-                                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                                    .listRowInsets(RegentListInsets.standard)
                                 }
                             }
                             .unboxed()
@@ -133,7 +133,7 @@ private struct PaymentRequestRow: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: RegentSpacing.sm))
             : AnyLayout(HStackLayout(alignment: .top, spacing: RegentSpacing.md))
         layout {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
                 Text(request.agentName)
                     .font(.regentDisplay(17, relativeTo: .headline))
                     .lineLimit(2)
@@ -144,13 +144,13 @@ private struct PaymentRequestRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: stacked ? .leading : .trailing, spacing: 6) {
+            VStack(alignment: stacked ? .leading : .trailing, spacing: RegentSpacing.xs) {
                 amount
                 status
             }
         }
-        .padding(.vertical, 14)
-        .foregroundStyle(Color.regentText)
+        .padding(.vertical, RegentSpacing.content)
+        .foregroundStyle(.regentText)
         .accessibilityElement(children: .combine)
     }
 
@@ -164,16 +164,16 @@ private struct PaymentRequestRow: View {
 
     private var status: some View {
         // A list row would give a Label its wide icon column and move the row's hairline to the chip.
-        HStack(spacing: 4) {
+        HStack(spacing: RegentSpacing.xxs) {
             Image(systemName: request.status == .waiting ? "clock" : (request.status == .paid ? "checkmark" : "minus"))
                 .accessibilityHidden(true)
             Text(request.status.label)
         }
             .font(.regentDisplay(12, relativeTo: .caption))
             .foregroundStyle(statusColor)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(statusColor.opacity(0.11), in: Capsule())
+            .padding(.horizontal, RegentSpacing.compact)
+            .padding(.vertical, RegentSpacing.xxs)
+            .background(Color.regentTintFill(statusColor), in: Capsule())
     }
 
     private var statusColor: Color {
@@ -214,7 +214,7 @@ private struct PaymentRequestDetailSheet: View {
                                 .font(.regentNumeral(20, relativeTo: .title3))
                                 .fixedSize()
                         }
-                        .foregroundStyle(Color.regentAccent)
+                        .foregroundStyle(.regentAccent)
                         .accessibilityElement(children: .combine)
                         Text("Requested by \(request.agentName)")
                             .font(.regentBody(14))
@@ -244,7 +244,7 @@ private struct PaymentRequestDetailSheet: View {
                     }
 
                     if request.status == .waiting {
-                        VStack(spacing: 10) {
+                        VStack(spacing: RegentSpacing.sm) {
                             Button {
                                 Task { await approveAndPay() }
                             } label: {
@@ -265,7 +265,7 @@ private struct PaymentRequestDetailSheet: View {
                         }
                     }
                 }
-                .padding(20)
+                .padding(RegentSpacing.stack)
             }
             .regentBackdrop(.glows)
             .navigationTitle("Payment Request")

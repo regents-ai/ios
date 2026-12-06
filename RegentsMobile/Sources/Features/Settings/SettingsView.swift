@@ -42,17 +42,17 @@ struct SettingsView: View {
                         .foregroundStyle(Color.regentTextMuted)
 
                     Toggle("Block keys and seed phrases", isOn: $model.privacyShieldPolicy.blockSecrets)
-                        .tint(Color.regentAccent)
+                        .regentAccentTint()
                         .sensoryFeedback(.selection, trigger: model.privacyShieldPolicy.blockSecrets)
                     Toggle("Mask identifying details", isOn: $model.privacyShieldPolicy.maskEntities)
-                        .tint(Color.regentAccent)
+                        .regentAccentTint()
                         .accessibilityHint("Replaces emails, wallet addresses, ENS names, and IP addresses before sending.")
                         .sensoryFeedback(.selection, trigger: model.privacyShieldPolicy.maskEntities)
                     Toggle("Review before sending to cloud", isOn: $model.reviewBeforeCloudSend)
-                        .tint(Color.regentAccent)
+                        .regentAccentTint()
                         .disabled(!model.allowedConnections.allowsRemoteAI)
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
                         Text("Private terms, separated by commas")
                             .font(.regentMedium(12, relativeTo: .caption))
                             .foregroundStyle(Color.regentTextMuted)
@@ -86,7 +86,7 @@ struct SettingsView: View {
 
                 // MARK: - On-Device Inkling-2-Mini Checkpoint
                 RegentSection {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                         Text("Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB")
                             .font(.regentDisplay(17, relativeTo: .headline))
                             .lineLimit(1)
@@ -119,7 +119,7 @@ struct SettingsView: View {
                         .autocorrectionDisabled()
 
                     Toggle("Prefer Base USDC Wallet (x402)", isOn: $model.useVeniceWalletX402)
-                        .tint(Color.regentAccent)
+                        .regentAccentTint()
 
                     if let balance = model.veniceCreditUSD {
                         LabeledContent("Venice credit") {
@@ -159,15 +159,15 @@ struct SettingsView: View {
 
                 // MARK: - Network & Privacy Posture
                 RegentSection("Privacy & Network") {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                         Label("Direct HTTPS · Ephemeral Sessions", systemImage: "network.badge.shield.half.filled")
                             .font(.regentDisplay(17, relativeTo: .headline))
-                            .foregroundStyle(Color.regentText)
+                            .foregroundStyle(.regentText)
                         Text("On-device Inkling sends 0 bytes over the network. Remote calls to Venice and Boundless use ephemeral direct HTTPS with no cookies or disk cache. To mask your IP address, route Regents through a VPN such as WireGuard or Orbot. iCloud Private Relay does not cover these HTTPS requests.")
                             .font(.regentBody(12))
                             .foregroundStyle(Color.regentTextMuted)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, RegentSpacing.xxs)
                 }
 
                 // MARK: - Account
@@ -264,9 +264,9 @@ struct SettingsView: View {
             }
 
         case .downloading(let progress):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 ProgressView(value: progress.fractionCompleted)
-                    .tint(Color.regentAccent)
+                    .regentAccentTint()
                 Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes)) · \(progress.currentFile)")
                     .font(.regentMono(11, relativeTo: .caption2))
                     .foregroundStyle(Color.regentTextMuted)
@@ -278,13 +278,13 @@ struct SettingsView: View {
             }
 
         case .checkingManifest:
-            HStack(spacing: 8) {
+            HStack(spacing: RegentSpacing.compact) {
                 ProgressView().controlSize(.small)
                 Text("Fetching checkpoint manifest…")
             }
 
         case .verifying(let file, let completed, let total):
-            HStack(spacing: 8) {
+            HStack(spacing: RegentSpacing.compact) {
                 ProgressView().controlSize(.small)
                 Text("Verifying (\(completed)/\(total)): \(file)")
                     .font(.regentMono(11, relativeTo: .caption2))

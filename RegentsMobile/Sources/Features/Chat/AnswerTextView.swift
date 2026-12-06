@@ -6,12 +6,46 @@ import UIKit
 /// headings, paragraphs, nested lists, quotes, rules, pipe tables, fenced code blocks
 /// with 1-tap Copy confirmation, and currency-safe inline/display LaTeX math.
 /// Never auto-opens external links or loads remote images.
-struct AnswerTextView: View {
+struct AnswerTextView: View, Equatable {
     let text: String
+    @Environment(\.regentChapter) private var chapter
+
+    nonisolated static func == (lhs: AnswerTextView, rhs: AnswerTextView) -> Bool {
+        lhs.text == rhs.text
+    }
 
     private var segments: [RenderedSegment] {
+        Self.cachedSegments(for: text, chapter: chapter)
+    }
+
+    private struct CacheKey: Hashable {
+        let text: String
+        let chapter: RegentChapter
+    }
+
+    @MainActor private static var segmentCache: [CacheKey: [RenderedSegment]] = [:]
+    @MainActor private static var cacheOrder: [CacheKey] = []
+    private static let cacheLimit = 96
+
+    @MainActor
+    private static func cachedSegments(for text: String, chapter: RegentChapter) -> [RenderedSegment] {
+        let key = CacheKey(text: text, chapter: chapter)
+        if let hit = segmentCache[key] { return hit }
         let blocks = Markdown.blocks(text).map { $0.map(Self.spans) }
-        return Self.buildSegments(blocks)
+        let built = Self.buildSegments(blocks, headingColor: chapter.key)
+        if segmentCache.count >= cacheLimit, let oldest = cacheOrder.first {
+            cacheOrder.removeFirst()
+            segmentCache.removeValue(forKey: oldest)
+        }
+        segmentCache[key] = built
+        cacheOrder.append(key)
+        return built
+    }
+
+    @MainActor
+    static func clearCache() {
+        segmentCache.removeAll(keepingCapacity: false)
+        cacheOrder.removeAll(keepingCapacity: false)
     }
 
     var body: some View {
@@ -93,7 +127,7 @@ struct AnswerTextView: View {
     }
 
     @MainActor
-    private static func buildSegments(_ blocks: [Markdown.Block<AttributedString>]) -> [RenderedSegment] {
+    private static func buildSegments(_ blocks: [Markdown.Block<AttributedString>], headingColor: Color) -> [RenderedSegment] {
         var result: [RenderedSegment] = []
         var pendingProse = AttributedString()
 
@@ -117,7 +151,7 @@ struct AnswerTextView: View {
                 default: .regentDisplay(15, relativeTo: .headline)
                 }
                 styled.swiftUI.font = font
-                styled.swiftUI.foregroundColor = Color.regentText
+                styled.swiftUI.foregroundColor = headingColor
                 pendingProse.append(styled)
             case .list(let items):
                 if !pendingProse.characters.isEmpty { pendingProse.append(AttributedString("\n\n")) }
@@ -138,7 +172,7 @@ struct AnswerTextView: View {
                 result.append(.math(latex))
             case .quote(let inner):
                 flushProse()
-                result.append(.quote(buildSegments(inner)))
+                result.append(.quote(buildSegments(inner, headingColor: headingColor)))
             case .rule:
                 flushProse()
                 result.append(.rule)
@@ -166,7 +200,7 @@ private struct SegmentsStack: View {
     var proseColor: Color = .regentProse
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: RegentSpacing.sm) {
             ForEach(segments.indices, id: \.self) { idx in
                 switch segments[idx] {
                 case .prose(let text):
@@ -185,18 +219,16 @@ private struct SegmentsStack: View {
 
                 case .quote(let inner):
                     SegmentsStack(segments: inner, proseColor: .regentTextMuted)
-                        .padding(.leading, 12)
+                        .padding(.leading, RegentSpacing.cardInset)
                         .overlay(alignment: .leading) {
                             Capsule()
-                                .fill(Color.regentRule)
+                                .fill(.regentRule)
                                 .frame(width: 3)
                         }
 
                 case .rule:
-                    Rectangle()
-                        .fill(Color.regentRule)
-                        .frame(height: 1)
-                        .padding(.vertical, 2)
+                    RegentDivider(tone: .rule)
+                        .padding(.vertical, RegentSpacing.xxxs)
 
                 case .table(let header, let rows):
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -205,29 +237,25 @@ private struct SegmentsStack: View {
                                 ForEach(header.indices, id: \.self) { col in
                                     Text(header[col])
                                         .font(.regentSemiBold(13, relativeTo: .footnote))
-                                        .foregroundStyle(Color.regentText)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 7)
+                                        .foregroundStyle(.regentText)
+                                        .padding(.horizontal, RegentSpacing.sm)
+                                        .padding(.vertical, RegentSpacing.xs)
                                 }
                             }
                             ForEach(rows.indices, id: \.self) { row in
-                                Rectangle().fill(Color.regentRule).frame(height: 1)
+                                RegentDivider(tone: .rule)
                                 GridRow {
                                     ForEach(rows[row].indices, id: \.self) { col in
                                         Text(rows[row][col])
                                             .font(.regentBody(13, relativeTo: .footnote))
                                             .foregroundStyle(Color.regentProse)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 6)
+                                            .padding(.horizontal, RegentSpacing.sm)
+                                            .padding(.vertical, RegentSpacing.xs)
                                     }
                                 }
                             }
                         }
-                        .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)
-                                .strokeBorder(Color.regentBorder, lineWidth: 1)
-                        )
+                        .regentCard(padding: 0)
                     }
                 }
             }
@@ -253,7 +281,7 @@ private struct CodeBlockCard: View {
                     copied = true
                     copyCount += 1
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: RegentSpacing.tight) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
                             .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                         Text(copied ? "Copied" : "Copy")
@@ -266,9 +294,9 @@ private struct CodeBlockCard: View {
                 .accessibilityLabel(copied ? "Code copied" : "Copy code block")
             }
             .textSelection(.disabled)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, RegentSpacing.cardInset)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(Color.regentBorder).frame(height: 1)
+                RegentDivider(tone: .border)
             }
 
             ScrollView(.horizontal, showsIndicators: true) {
@@ -276,7 +304,7 @@ private struct CodeBlockCard: View {
                     .font(.regentMono(13, relativeTo: .callout))
                     .foregroundStyle(Color.regentProse)
                     .lineSpacing(3)
-                    .padding(12)
+                    .padding(RegentSpacing.cardInset)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -317,8 +345,8 @@ private struct DisplayMathCard: View {
         ScrollView(.horizontal, showsIndicators: false) {
             Text(formattedMath)
                 .foregroundStyle(Color.regentProse)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.horizontal, RegentSpacing.content)
+                .padding(.vertical, RegentSpacing.sm)
         }
         .frame(maxWidth: .infinity, alignment: .center)
         .regentCard(padding: 0)

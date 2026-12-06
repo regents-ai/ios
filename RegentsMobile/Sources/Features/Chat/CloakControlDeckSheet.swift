@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 struct CloakControlDeckSheet: View {
     @Bindable var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.regentChapter) private var chapter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title) private var dialSize: CGFloat = 138
@@ -23,20 +24,20 @@ struct CloakControlDeckSheet: View {
             List {
                 // MARK: - 1. On-Device Engine & Live Telemetry (Cloak Status + LM Studio RAM Bar)
                 RegentSection {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.cardInset) {
+                        HStack(spacing: RegentSpacing.sm) {
                             Image(systemName: snap.phase.hasLoadedWeights ? "cpu.fill" : "cpu")
-                                .font(.title3)
+                                .font(.regentIconLarge)
                                 .foregroundStyle(phaseColor)
                                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                                 .symbolEffect(.pulse, options: .nonRepeating, isActive: !reduceMotion && snap.phase == .loading)
                                 .frame(width: 40, height: 40)
-                                .background(phaseColor.opacity(0.10), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
-                            VStack(alignment: .leading, spacing: 2) {
+                                .background(Color.regentTintFill(phaseColor), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                                 Text("Inkling 2 Mini")
                                     .font(.regentDisplay(20, relativeTo: .title3))
                                     .lineLimit(1)
-                                    .foregroundStyle(Color.regentText)
+                                    .foregroundStyle(.regentText)
                                 Text(snap.phase.label)
                                     .font(.regentMono(11, relativeTo: .caption2))
                                     .foregroundStyle(phaseColor)
@@ -59,8 +60,8 @@ struct CloakControlDeckSheet: View {
 
                         // Warm Up / Eject / Clear KV buttons
                         let controls = typeSize.isAccessibilitySize
-                            ? AnyLayout(VStackLayout(spacing: 8))
-                            : AnyLayout(HStackLayout(spacing: 8))
+                            ? AnyLayout(VStackLayout(spacing: RegentSpacing.compact))
+                            : AnyLayout(HStackLayout(spacing: RegentSpacing.compact))
                         controls {
                             if snap.phase.hasLoadedWeights {
                                 Button {
@@ -86,7 +87,7 @@ struct CloakControlDeckSheet: View {
                             }
                         }
                     }
-                    .padding(.vertical, 8)
+                    .padding(.vertical, RegentSpacing.compact)
                 } header: {
                     Text("Local Runtime")
                 }
@@ -105,7 +106,7 @@ struct CloakControlDeckSheet: View {
                         .foregroundStyle(Color.regentTextMuted)
 
                     Toggle("Privacy Shield", isOn: $model.privacyShieldPolicy.blockSecrets)
-                        .tint(Color.regentAccent)
+                        .regentAccentTint()
                         .onChange(of: model.privacyShieldPolicy.blockSecrets) { _, newValue in
                             model.privacyShieldPolicy.maskEntities = newValue
                         }
@@ -115,7 +116,7 @@ struct CloakControlDeckSheet: View {
                         .foregroundStyle(Color.regentTextMuted)
 
                     Toggle("Review before sending to cloud", isOn: $model.reviewBeforeCloudSend)
-                        .tint(Color.regentAccent)
+                        .regentAccentTint()
                         .disabled(!model.allowedConnections.allowsRemoteAI)
                 } header: {
                     Text("Privacy & connections")
@@ -169,20 +170,20 @@ struct CloakControlDeckSheet: View {
                     )
                     RegentSection("Active Guarantees · This Thread") {
                         ForEach(guarantees) { item in
-                            HStack(alignment: .top, spacing: 10) {
+                            HStack(alignment: .top, spacing: RegentSpacing.sm) {
                                 Image(systemName: item.symbol)
                                     .foregroundStyle(item.isStrong ? Color.regentSuccess : Color.regentWarning)
                                     .frame(width: 20)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                                     Text(item.title)
                                         .font(.regentMedium(13))
-                                        .foregroundStyle(Color.regentText)
+                                        .foregroundStyle(.regentText)
                                     Text(item.detail)
                                         .font(.regentBody(12))
                                         .foregroundStyle(Color.regentTextMuted)
                                 }
                             }
-                            .padding(.vertical, 2)
+                            .padding(.vertical, RegentSpacing.xxxs)
                         }
                     }
                 }
@@ -232,19 +233,19 @@ struct CloakControlDeckSheet: View {
         let active = min(max(snap.footprintCurrentGB / capacity, 0), 1)
         let peak = min(max(snap.footprintPeakGB / capacity, 0), 1)
         let stroke = StrokeStyle(lineWidth: 9, lineCap: .round)
-        return VStack(spacing: 2) {
+        return VStack(spacing: RegentSpacing.xxxs) {
             ZStack {
                 Circle().trim(from: 0, to: 0.75)
                     .stroke(Color.regentTrack, style: stroke)
                 Circle().trim(from: 0, to: 0.75 * active)
                     .stroke(memoryColor, style: stroke)
                 Circle().trim(from: max(0, 0.75 * peak - 0.002), to: min(0.75, 0.75 * peak + 0.002))
-                    .stroke(Color.regentText, lineWidth: 13)
+                    .stroke(.regentText, lineWidth: 13)
             }
             .rotationEffect(.degrees(135))
             .frame(width: min(dialSize, 220), height: min(dialSize, 220))
             .overlay {
-                VStack(spacing: 2) {
+                VStack(spacing: RegentSpacing.xxxs) {
                     Text(snap.footprintCurrentGB, format: .number.precision(.fractionLength(2)))
                         .font(.regentNumeral(32, relativeTo: .title))
                         .monospacedDigit()
@@ -253,7 +254,7 @@ struct CloakControlDeckSheet: View {
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, RegentSpacing.cardInset)
             }
             Text(String(format: "%.2f GB peak", snap.footprintPeakGB))
                 .font(.regentBody(12, relativeTo: .caption).monospacedDigit())
@@ -279,7 +280,7 @@ struct CloakControlDeckSheet: View {
     private var phaseColor: Color {
         switch snap.phase {
         case .ready: .regentSuccess
-        case .generating, .preparingPrompt, .loading: .regentAccent
+        case .generating, .preparingPrompt, .loading: chapter.key
         case .unloaded: .regentTextMuted
         case .failed: .regentError
         }
@@ -295,20 +296,20 @@ struct CloakControlDeckSheet: View {
     private var thermalBadge: some View {
         let color: Color = switch snap.thermalLabel {
         case "Nominal": .regentSuccess
-        case "Fair": .regentAccent
+        case "Fair": chapter.key
         case "Warm": .regentWarning
         default: .regentError
         }
         return Text(snap.thermalLabel)
             .font(.regentMono(10, relativeTo: .caption2))
             .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(color.opacity(0.14), in: Capsule())
+            .padding(.horizontal, RegentSpacing.compact)
+            .padding(.vertical, RegentSpacing.xxs)
+            .background(Color.regentTintFill(color), in: Capsule())
     }
 
     private func telemetryStat(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
             Text(title)
                 .font(.regentMono(10, relativeTo: .caption2))
                 .foregroundStyle(Color.regentTextMuted)
@@ -316,10 +317,10 @@ struct CloakControlDeckSheet: View {
                 .monospacedDigit()
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .font(.regentNumeral(20, relativeTo: .title3))
-                .foregroundStyle(Color.regentText)
+                .foregroundStyle(.regentText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 8)
+        .padding(.vertical, RegentSpacing.compact)
     }
 
     @ViewBuilder
@@ -332,9 +333,9 @@ struct CloakControlDeckSheet: View {
                     .foregroundStyle(Color.regentSuccess)
             }
         case .downloading(let progress):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 ProgressView(value: progress.fractionCompleted)
-                    .tint(Color.regentAccent)
+                    .regentAccentTint()
                 HStack {
                     Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes))")
                         .font(.regentMono(11, relativeTo: .caption2))
@@ -346,7 +347,7 @@ struct CloakControlDeckSheet: View {
                 }
             }
         case .verifying(let file, let done, let total):
-            HStack(spacing: 8) {
+            HStack(spacing: RegentSpacing.compact) {
                 ProgressView().controlSize(.small)
                 Text("Verifying \(done)/\(total): \(file)")
                     .font(.regentMono(11, relativeTo: .caption2))
@@ -363,14 +364,14 @@ struct CloakControlDeckSheet: View {
                 }
             }
         case .failed(let msg):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 Text(msg).font(.regentBody(12)).foregroundStyle(Color.regentError)
                 Button("Retry Download") {
                     Task { await model.modelManager.startDownload() }
                 }
             }
         case .checkingManifest:
-            HStack(spacing: 8) {
+            HStack(spacing: RegentSpacing.compact) {
                 ProgressView().controlSize(.small)
                 Text("Fetching Hugging Face manifest…")
             }

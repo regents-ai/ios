@@ -9,6 +9,7 @@ struct ModelPickerSheet: View {
     let currentRoute: InferenceRoute
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.regentChapter) private var chapter
     @State private var pickedRoute = 0
     @State private var selectedEffort: ReasoningEffort
 
@@ -28,13 +29,13 @@ struct ModelPickerSheet: View {
             List {
                 // MARK: - Section 1: On-Device Inkling-2-Mini
                 RegentSection {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.cardInset) {
                         HStack {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                                 Text("Inkling 2 Mini")
                                     .font(.regentDisplay(20, relativeTo: .title3))
                                     .lineLimit(1)
-                                    .foregroundStyle(Color.regentText)
+                                    .foregroundStyle(.regentText)
                                 Text(localRuntimeDescription)
                                     .font(.regentMono(11, relativeTo: .caption2))
                                     .foregroundStyle(Color.regentSuccess)
@@ -42,7 +43,7 @@ struct ModelPickerSheet: View {
                             Spacer()
                             if case .onDeviceInkling = currentRoute {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(Color.regentAccent)
+                                    .foregroundStyle(.regentAccent)
                             }
                         }
 
@@ -59,7 +60,7 @@ struct ModelPickerSheet: View {
                         .buttonStyle(RegentPrimaryButtonStyle())
                         .disabled(!model.hardwareStatus.canRunOnDevice && !model.hardwareStatus.isSimulatorMock)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, RegentSpacing.xxs)
                 } header: {
                     Text("On-device")
                 }
@@ -103,20 +104,20 @@ struct ModelPickerSheet: View {
                                 dismiss()
                             } label: {
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        HStack(spacing: 6) {
+                                    VStack(alignment: .leading, spacing: RegentSpacing.pillInset) {
+                                        HStack(spacing: RegentSpacing.xs) {
                                             Text(item.name)
                                                 .font(.regentDisplay(17, relativeTo: .headline))
                                                 .lineLimit(1)
                                                 .truncationMode(.tail)
-                                                .foregroundStyle(Color.regentText)
+                                                .foregroundStyle(.regentText)
+                                            let tierTone = item.tier == .tee ? Color.regentSuccess : chapter.key
                                             Text(item.tier.label)
                                                 .font(.regentMono(10, relativeTo: .caption2))
-                                                .foregroundStyle(item.tier == .tee ? Color.regentSuccess : Color.regentAccent)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background((item.tier == .tee ? Color.regentSuccess : Color.regentAccent).opacity(0.14))
-                                                .clipShape(Capsule())
+                                                .foregroundStyle(tierTone)
+                                                .padding(.horizontal, RegentSpacing.xs)
+                                                .padding(.vertical, RegentSpacing.xxxs)
+                                                .background(Color.regentTintFill(tierTone), in: Capsule())
                                         }
                                         Text("\(item.contextTokens / 1024)K ctx · \(item.inputUSDPerMillion.formatted(.currency(code: "USD")))/M in · \(item.outputUSDPerMillion.formatted(.currency(code: "USD")))/M out")
                                             .font(.regentMono(11, relativeTo: .caption2))
@@ -125,7 +126,7 @@ struct ModelPickerSheet: View {
                                     Spacer()
                                     if case .venice(let activeID, _, _) = currentRoute, activeID == item.id {
                                         Image(systemName: "checkmark")
-                                            .foregroundStyle(Color.regentAccent)
+                                            .foregroundStyle(.regentAccent)
                                     }
                                 }
                             }
@@ -160,12 +161,12 @@ struct ModelPickerSheet: View {
                                 dismiss()
                             } label: {
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 3) {
+                                    VStack(alignment: .leading, spacing: RegentSpacing.pillInset) {
                                         Text(item.displayName)
                                             .font(.regentDisplay(17, relativeTo: .headline))
                                             .lineLimit(1)
                                             .truncationMode(.tail)
-                                            .foregroundStyle(Color.regentText)
+                                            .foregroundStyle(.regentText)
                                         Text(String(format: "%@ · $%.2f/M in · $%.2f/M out", item.id, item.inputUSDPerMillion, item.outputUSDPerMillion))
                                             .font(.regentMono(11, relativeTo: .caption2))
                                             .foregroundStyle(Color.regentTextMuted)
@@ -173,7 +174,7 @@ struct ModelPickerSheet: View {
                                     Spacer()
                                     if case .boundless(let activeID, _) = currentRoute, activeID == item.id {
                                         Image(systemName: "checkmark")
-                                            .foregroundStyle(Color.regentAccent)
+                                            .foregroundStyle(.regentAccent)
                                     }
                                 }
                             }
@@ -238,7 +239,7 @@ struct ModelPickerSheet: View {
                 .controlSize(.small)
 
         case .checkingManifest:
-            HStack(spacing: 8) {
+            HStack(spacing: RegentSpacing.compact) {
                 ProgressView().controlSize(.small)
                 Text("Checking Hugging Face manifest…")
                     .font(.regentMono(11, relativeTo: .caption2))
@@ -246,9 +247,9 @@ struct ModelPickerSheet: View {
             }
 
         case .downloading(let progress):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 ProgressView(value: progress.fractionCompleted)
-                    .tint(Color.regentAccent)
+                    .regentAccentTint()
                 HStack {
                     Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes)) (\(progress.completedFiles)/\(progress.totalFiles))")
                         .font(.regentMono(11, relativeTo: .caption2))
@@ -262,7 +263,7 @@ struct ModelPickerSheet: View {
             }
 
         case .verifying(let file, let completed, let total):
-            HStack(spacing: 8) {
+            HStack(spacing: RegentSpacing.compact) {
                 ProgressView().controlSize(.small)
                 Text("Verifying SHA-256 (\(completed)/\(total)): \(file)")
                     .font(.regentMono(11, relativeTo: .caption2))
@@ -284,7 +285,7 @@ struct ModelPickerSheet: View {
             }
 
         case .failed(let message):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 Text(message)
                     .font(.regentBody(12))
                     .foregroundStyle(Color.regentError)
@@ -321,7 +322,7 @@ struct InklingWarmUpControl: View {
         let runtime = model.engineSnapshot
         switch runtime.phase {
         case .loading:
-            HStack(spacing: 8) {
+            HStack(spacing: RegentSpacing.compact) {
                 ProgressView().controlSize(.small)
                 Text(runtime.loadProgress ?? "Loading model…")
             }
@@ -330,7 +331,7 @@ struct InklingWarmUpControl: View {
             Label("Loaded into RAM", systemImage: "checkmark.circle")
                 .foregroundStyle(Color.regentSuccess)
         case .unloaded, .failed:
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 Button("Warm Up") { Task { await model.warmUpLocalModel() } }
                 if case .failed(let detail) = runtime.phase {
                     Text(detail)

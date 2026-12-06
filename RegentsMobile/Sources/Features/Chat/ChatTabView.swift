@@ -59,6 +59,8 @@ struct ChatTabView: View {
                         model.showingControlDeckSheet = true
                     }, draft: model.draft(for: thread.id))
                     .id(thread.id)
+                } else if model.isHydratingHistory {
+                    Color.clear
                 } else {
                     RegentEmptyState(
                         title: "Start a private chat",
@@ -70,7 +72,7 @@ struct ChatTabView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .regentBackdrop(model.activeThread == nil ? .field : .plain)
+            .regentBackdrop(model.activeThread == nil && !model.isHydratingHistory ? .field : .plain)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -84,7 +86,7 @@ struct ChatTabView: View {
                     Button {
                         model.showingModelPicker = true
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: RegentSpacing.tight) {
                             VStack(spacing: 0) {
                                 Text(modelTitle)
                                     .lineLimit(1)
@@ -96,12 +98,12 @@ struct ChatTabView: View {
                                 }
                             }
                             Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.semibold))
+                                .font(.regentIconMicroBold)
                         }
                         .font(.regentDisplay(15, relativeTo: .callout))
                         .foregroundStyle(Color.regentChrome)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, RegentSpacing.content)
+                        .padding(.vertical, RegentSpacing.xs)
                         .background(Color.regentScrim, in: Capsule())
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
@@ -178,6 +180,7 @@ struct ChatTabView: View {
 private struct ThreadListSheet: View {
     @Bindable var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.regentChapter) private var chapter
     @State private var searchQuery = ""
     @State private var otherHistories: [URL] = []
     @State private var historyError: String?
@@ -200,24 +203,24 @@ private struct ThreadListSheet: View {
                             model.selectedThreadID = thread.id
                             dismiss()
                         } label: {
-                            HStack(spacing: 10) {
+                            HStack(spacing: RegentSpacing.sm) {
                                 if thread.isPinned {
                                     Image(systemName: "pin.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(Color.regentAccent)
+                                        .font(.regentIconMicro)
+                                        .foregroundStyle(.regentAccent)
                                 }
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
                                     Text(thread.title)
                                         .font(.regentDisplay(17, relativeTo: .headline))
-                                        .foregroundStyle(thread.id == model.selectedThreadID ? Color.regentChrome : Color.regentText)
+                                        .foregroundStyle(thread.id == model.selectedThreadID ? Color.regentChrome : chapter.key)
                                         .lineLimit(1)
                                         .truncationMode(.tail)
-                                    HStack(spacing: 8) {
+                                    HStack(spacing: RegentSpacing.compact) {
                                         Text(thread.route.shortProviderName)
                                             .font(.regentMono(11, relativeTo: .caption2))
                                             .foregroundStyle(
                                                 thread.route.privacyBoundary.leavesDevice
-                                                    ? Color.regentAccent
+                                                    ? chapter.key
                                                     : Color.regentSuccess
                                             )
                                         Text("\(thread.messages.filter { $0.role == .user || $0.role == .assistant }.count) msgs")
@@ -226,14 +229,14 @@ private struct ThreadListSheet: View {
                                         if thread.toolsEnabled {
                                             Text("Tools")
                                                 .font(.regentMono(11, relativeTo: .caption2))
-                                                .foregroundStyle(Color.regentAccent)
+                                                .foregroundStyle(.regentAccent)
                                         }
                                     }
                                 }
                                 Spacer()
                                 if thread.id == model.selectedThreadID {
                                     Image(systemName: "checkmark")
-                                        .foregroundStyle(Color.regentAccent)
+                                        .foregroundStyle(.regentAccent)
                                 }
                             }
                             .contentShape(Rectangle())
@@ -245,7 +248,7 @@ private struct ThreadListSheet: View {
                             } label: {
                                 Label(thread.isPinned ? "Unpin" : "Pin", systemImage: thread.isPinned ? "pin.slash" : "pin")
                             }
-                            .tint(Color.regentAccent)
+                            .tint(chapter.key)
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {

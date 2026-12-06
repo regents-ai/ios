@@ -56,18 +56,32 @@ final class CloakPeer {
     private(set) var busy = false
     var notice: String?
     var invitation: CloakInvitation?
-    private let session: URLSession
-
-    init() {
+    @ObservationIgnored private var hasHydrated = false
+    @ObservationIgnored private lazy var session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForRequest = 8
-        session = URLSession(configuration: config, delegate: CloakRedirectPolicy(), delegateQueue: nil)
-        if let data = PrivateCloudKeychain.loadData(for: .cloakPeer) {
-            connection = try? JSONDecoder().decode(Connection.self, from: data)
+        return URLSession(configuration: config, delegate: CloakRedirectPolicy(), delegateQueue: nil)
+    }()
+
+    init() {}
+
+    func hydrateFromKeychain() async {
+        guard !hasHydrated else { return }
+        hasHydrated = true
+        guard connection == nil else { return }
+        let loaded = await Self.loadSavedConnectionOffMain()
+        if connection == nil {
+            connection = loaded
         }
+    }
+
+    @concurrent
+    private static func loadSavedConnectionOffMain() async -> Connection? {
+        guard let data = PrivateCloudKeychain.loadData(for: .cloakPeer) else { return nil }
+        return try? JSONDecoder().decode(Connection.self, from: data)
     }
 
     func review(_ link: URL) throws {

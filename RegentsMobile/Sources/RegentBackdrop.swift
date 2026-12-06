@@ -10,40 +10,62 @@ enum RegentBackdropStyle: Sendable {
 }
 
 extension View {
+    @ViewBuilder
     func regentBackdrop(_ style: RegentBackdropStyle) -> some View {
-        background {
-            // Read inside the page's safe area: the floor is where the tab bar, a composer or the keyboard begins.
-            GeometryReader { proxy in
-                RegentBackdrop(style: style, floor: proxy.frame(in: .global).maxY - proxy.safeAreaInsets.bottom)
-                    .ignoresSafeArea()
-            }
-        }
-    }
-}
-
-struct RegentBackdrop: View {
-    let style: RegentBackdropStyle
-    let floor: CGFloat
-
-    var body: some View {
         switch style {
         case .plain:
-            Color.regentBg
+            background { Color.regentBg.ignoresSafeArea() }
         case .glows:
-            RegentArt(kind: 0, floor: floor)
+            background { RegentCornerGlows() }
         case .field:
-            RegentArt(kind: 1, floor: floor)
+            background { RegentArt(kind: 1) }
         }
     }
 }
 
-/// Glows (kind 0) and field art (kind 1), drawn by one shader at up to 30 frames a second.
+/// GPU-composited corner glows matching the chapter palette (top-leading glowRest, bottom-trailing glow)
+/// with zero TimelineView ticks, zero GeometryReader passes, and zero tab-switch main-thread overhead.
+private struct RegentCornerGlows: View {
+    @Environment(\.regentChapter) private var chapter
+    @Environment(\.regentSheetLevel) private var sheetLevel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let covered = RegentStage.shared.sheetDepth > sheetLevel
+        ZStack {
+            Color.regentBg
+            RadialGradient(
+                colors: [chapter.glowRest, .clear],
+                center: .topLeading,
+                startRadius: 20,
+                endRadius: 170
+            )
+            RadialGradient(
+                colors: [chapter.glow, chapter.glowRest, .clear],
+                center: .bottomTrailing,
+                startRadius: 30,
+                endRadius: 190
+            )
+            if covered {
+                Color.regentSheetDim
+            }
+        }
+        .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: covered)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Field art (kind 1), drawn by the Metal shader at up to 30 frames a second.
+/// Uses a single GeometryReader outside TimelineView and constant @Environment(\.regentChapter)
+/// so switching tabs never invalidates inactive tabs.
 private struct RegentArt: View {
     let kind: Float
-    let floor: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.regentSheetLevel) private var sheetLevel
+    @Environment(\.regentChapter) private var chapter
     @State private var visible = false
     @State private var start = Date.now
 
@@ -51,20 +73,23 @@ private struct RegentArt: View {
     private static let clockWrap = 205.2
 
     var body: some View {
-        let stage = RegentStage.shared
-        let chapter = stage.chapter
-        let covered = stage.sheetDepth > sheetLevel
+        let covered = RegentStage.shared.sheetDepth > sheetLevel
         let paused = reduceMotion || !visible || scenePhase != .active || covered
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: paused)) { context in
-            let time = Float(context.date.timeIntervalSince(start).truncatingRemainder(dividingBy: Self.clockWrap))
-            GeometryReader { proxy in
+        GeometryReader { proxy in
+            let safeBottom = proxy.safeAreaInsets.bottom
+            let fullSize = CGSize(
+                width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
+                height: proxy.size.height + proxy.safeAreaInsets.top + safeBottom
+            )
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: paused)) { context in
+                let time = Float(context.date.timeIntervalSince(start).truncatingRemainder(dividingBy: Self.clockWrap))
                 // The field's lower band rests on the floor, clear of the tab bar, composer and keyboard.
                 Rectangle().fill(
                     ShaderLibrary.regentBackdrop(
-                        .float2(proxy.size),
+                        .float2(fullSize),
                         .float(time),
                         .float(kind),
-                        .float(max(0, proxy.frame(in: .global).maxY - floor)),
+                        .float(max(0, safeBottom)),
                         .color(Color.regentBg),
                         .colorArray(chapter.ramp),
                         .color(chapter.glow),
@@ -72,10 +97,11 @@ private struct RegentArt: View {
                     )
                 )
             }
+            .ignoresSafeArea()
         }
         // A sheet on top dims the art beneath it, as the system dims the page behind a sheet.
-        .overlay { Color.black.opacity(covered ? 0.45 : 0) }
-        .animation(.easeOut(duration: 0.3), value: covered)
+        .overlay { Color.regentSheetDim.opacity(covered ? 1 : 0).ignoresSafeArea() }
+        .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: covered)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .onAppear { visible = true }
@@ -83,37 +109,46 @@ private struct RegentArt: View {
     }
 }
 
-/// An inner glow on the screen edge that flares in the new chapter's colour when the chapter changes.
+/// An inner glow hugging the screen edges (16 pt top/sides, 35 pt bottom) that flares when the chapter changes.
+/// Pure SwiftUI linear gradients with zero offscreen blur pass; flare triggers on the next run-loop turn so
+/// the tab-switch frame itself stays free for the incoming screen's layout commit.
 struct RegentEdgeGlow: View {
+    let chapter: RegentChapter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var flares = 0
-
-    // There is no public reading of the display's corner radius; this matches current iPhones closely.
-    private static let screenCornerRadius: Float = 47
+    @State private var intensity: Double = 0
+    @State private var flareChapter: RegentChapter = .lilac
+    @State private var flareTask: Task<Void, Never>?
 
     var body: some View {
-        let chapter = RegentStage.shared.chapter
-        GeometryReader { proxy in
-            Rectangle().fill(
-                ShaderLibrary.regentEdgeGlow(
-                    .float2(proxy.size),
-                    .color(chapter.glow),
-                    .float(Self.screenCornerRadius)
-                )
-            )
-        }
-        .keyframeAnimator(initialValue: 0.0, trigger: flares) { content, intensity in
-            content.opacity(intensity)
-        } keyframes: { _ in
-            KeyframeTrack {
-                MoveKeyframe(1.0)
-                LinearKeyframe(1.0, duration: 0.3)
-                LinearKeyframe(0.0, duration: 1.0, timingCurve: .easeOut)
+        let glow = flareChapter.glow
+        ZStack {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [glow, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 16)
+                Spacer(minLength: 0)
+                LinearGradient(colors: [.clear, glow], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 35)
+            }
+            HStack(spacing: 0) {
+                LinearGradient(colors: [glow, .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 16)
+                Spacer(minLength: 0)
+                LinearGradient(colors: [.clear, glow], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 16)
             }
         }
-        .onChange(of: chapter) {
+        .opacity(intensity)
+        .onChange(of: chapter) { _, next in
             guard !reduceMotion else { return }
-            flares += 1
+            flareTask?.cancel()
+            flareTask = Task { @MainActor in
+                flareChapter = next
+                intensity = RegentOpacity.edgeFlare
+                do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+                withAnimation(.easeOut(duration: 0.45)) {
+                    intensity = 0
+                }
+            }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)

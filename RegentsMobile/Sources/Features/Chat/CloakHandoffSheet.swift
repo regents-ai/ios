@@ -106,7 +106,7 @@ struct CloakHandoffSheet: View {
                         }
                         RegentSection(item.snapshot.title) {
                             ForEach(item.snapshot.messages) { message in
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
                                     Text(message.role == .user ? "You" : message.model ?? "Assistant")
                                         .font(.regentSemiBold(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted)
                                     Text(verbatim: message.text).textSelection(.enabled)
@@ -178,9 +178,9 @@ struct CloakHandoffSheet: View {
                 RegentSection("Compare replies") {
                     Text(verbatim: question.text).font(.regentDisplay(17, relativeTo: .headline))
                     let columns = width == .regular && !typeSize.isAccessibilitySize ? 2 : 1
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: columns), alignment: .leading, spacing: 16) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: columns), alignment: .leading, spacing: RegentSpacing.md) {
                         ForEach(unique, id: \.0) { answer in
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                                 Text(answer.1.model ?? "Assistant").font(.regentSemiBold(14, relativeTo: .subheadline))
                                 Text(verbatim: answer.1.text).textSelection(.enabled)
                                 Button("Continue this conversation") { model.selectedThreadID = answer.0; dismiss() }

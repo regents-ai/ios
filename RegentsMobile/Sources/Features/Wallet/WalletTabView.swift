@@ -19,7 +19,7 @@ struct WalletTabView: View {
     var body: some View {
         NavigationStack(path: $model.walletPath) {
             ScrollView {
-                VStack(spacing: 18) {
+                VStack(spacing: RegentSpacing.section) {
                     if !model.isSignedIn {
                         signedOutCard
                     } else {
@@ -30,9 +30,9 @@ struct WalletTabView: View {
                         veniceCredit
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 28)
+                .padding(.horizontal, RegentSpacing.md)
+                .padding(.top, RegentSpacing.xxs)
+                .padding(.bottom, RegentSpacing.bottomClearance)
             }
             .defaultScrollAnchor(model.isSignedIn ? .top : .center, for: .alignment)
             .regentBackdrop(.glows)
@@ -129,30 +129,49 @@ struct WalletTabView: View {
                         .font(.regentNumeral(72, relativeTo: .largeTitle))
                 }
             }
-            .foregroundStyle(Color.regentAccent)
+            .foregroundStyle(.regentAccent)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(model.primaryHoldings.map { "\($0.usdcBalance) USDC" } ?? "Balance unavailable")
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, RegentSpacing.sm)
-        .background { BalanceGlow() }
+        .background { RegentBalanceGlow() }
         .staggeredEntrance(0)
     }
 
+    @ViewBuilder
     private var actionButtonsRow: some View {
-        let columns = Array(repeating: GridItem(.flexible(), alignment: .top), count: typeSize.isAccessibilitySize ? 2 : 4)
-        return LazyVGrid(columns: columns, spacing: RegentSpacing.md) {
-            Button { rampDirection = .buy } label: { walletAction("Add money", symbol: "plus") }
-            Button { rampDirection = .sell } label: { walletAction("Cash out", symbol: "arrow.down.left") }
-            Button { showingSendSheet = true } label: {
-                walletAction("Send", symbol: "arrow.up.right")
-            }
-            .accessibilityHint("Enter a recipient and amount in Base USDC.")
+        let addBtn = Button { rampDirection = .buy } label: { walletAction("Add money", symbol: "plus") }
+        let cashOutBtn = Button { rampDirection = .sell } label: { walletAction("Cash out", symbol: "arrow.down.left") }
+        let sendBtn = Button { showingSendSheet = true } label: {
+            walletAction("Send", symbol: "arrow.up.right")
+        }
+        .accessibilityHint("Enter a recipient and amount in Base USDC.")
+        let receiveBtn = Button { showingReceiveSheet = true } label: {
+            walletAction("Receive", symbol: "qrcode")
+        }
+        .accessibilityHint("Shows your Base address and QR code.")
 
-            Button { showingReceiveSheet = true } label: {
-                walletAction("Receive", symbol: "qrcode")
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: RegentSpacing.md) {
+                    HStack(alignment: .top, spacing: RegentSpacing.md) {
+                        addBtn
+                        cashOutBtn
+                    }
+                    HStack(alignment: .top, spacing: RegentSpacing.md) {
+                        sendBtn
+                        receiveBtn
+                    }
+                }
+            } else {
+                HStack(alignment: .top, spacing: RegentSpacing.md) {
+                    addBtn
+                    cashOutBtn
+                    sendBtn
+                    receiveBtn
+                }
             }
-            .accessibilityHint("Shows your Base address and QR code.")
         }
         .buttonStyle(RegentPressScaleButtonStyle())
         .disabled(model.session?.smartAccountAddress == nil)
@@ -160,7 +179,7 @@ struct WalletTabView: View {
     }
 
     private func walletAction(_ title: String, symbol: String) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: RegentSpacing.compact) {
             Image(systemName: symbol)
                 .regentDisc(48)
             Text(title)
@@ -181,11 +200,7 @@ struct WalletTabView: View {
                 }
             }
             if let address = model.session?.smartAccountAddress {
-                HStack(spacing: RegentSpacing.md) {
-                    Text("Address")
-                        .font(.regentBody(14, relativeTo: .subheadline))
-                        .foregroundStyle(Color.regentTextMuted)
-                    Spacer(minLength: 0)
+                RegentFactRow(label: "Address") {
                     Button {
                         UIPasteboard.general.string = address.rawValue
                         copiedAddress = true
@@ -194,12 +209,12 @@ struct WalletTabView: View {
                         HStack(spacing: RegentSpacing.xs) {
                             Text(copiedAddress ? "Copied" : address.shortDisplay)
                                 .font(.regentMono(13, relativeTo: .footnote))
+                                .lineLimit(1)
                             Image(systemName: copiedAddress ? "checkmark" : "doc.on.doc")
-                                .font(.caption.weight(.medium))
+                                .font(.regentIconSmallMedium)
                                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                         }
                         .foregroundStyle(copiedAddress ? Color.regentSuccess : Color.regentChrome)
-                        .frame(minHeight: 44)
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .accessibilityLabel("Copy Base Smart Account address")
@@ -228,7 +243,7 @@ struct WalletTabView: View {
             if let usd = model.veniceCreditUSD {
                 Text(usd.formatted(.currency(code: "USD")))
                     .font(.regentNumeral(36, relativeTo: .title))
-                    .foregroundStyle(Color.regentAccent)
+                    .foregroundStyle(.regentAccent)
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : RegentMotion.snappy, value: usd)
@@ -278,29 +293,6 @@ private struct CountingText: View, Animatable {
     }
 }
 
-/// A soft glow behind the balance, breathing on the same 3.8 s cycle as the page's corner glows.
-private struct BalanceGlow: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let glow = EllipticalGradient(colors: [Color.regentGlow.opacity(0.3), .clear])
-        Group {
-            if reduceMotion {
-                glow.opacity(0.8)
-            } else {
-                glow.phaseAnimator([0.6, 1.0]) { content, intensity in
-                    content.opacity(intensity)
-                } animation: { _ in
-                    .easeInOut(duration: 1.9)
-                }
-            }
-        }
-        .frame(width: 360, height: 200)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Send Base USDC Sheet
 
 struct SendUSDCSheet: View {
@@ -327,7 +319,7 @@ struct SendUSDCSheet: View {
                 if !model.agents.isEmpty {
                     RegentSection("Quick Pick · My Agents") {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
+                            HStack(spacing: RegentSpacing.compact) {
                                 ForEach(model.agents) { agent in
                                     Button {
                                         recipientAddress = agent.walletAddress
@@ -335,7 +327,7 @@ struct SendUSDCSheet: View {
                                         Label(agent.name, systemImage: agent.kind.systemSymbol)
                                             .font(.regentSemiBold(13))
                                             .foregroundStyle(Color.regentChrome)
-                                            .padding(.horizontal, 12)
+                                            .padding(.horizontal, RegentSpacing.cardInset)
                                             .frame(minHeight: 36)
                                             .background(Color.regentTrack, in: Capsule())
                                     }
@@ -442,10 +434,10 @@ struct ReceiveUSDCSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: RegentSpacing.stack) {
                     Text("Send USDC or ETH on Base Mainnet only.")
                         .font(.regentBody(16))
-                        .foregroundStyle(Color.regentText)
+                        .foregroundStyle(.regentText)
                         .multilineTextAlignment(.center)
 
                     QRCodeView(payload: address)
@@ -454,10 +446,10 @@ struct ReceiveUSDCSheet: View {
 
                     Text(address)
                         .font(.regentMono(13, relativeTo: .footnote))
-                        .foregroundStyle(Color.regentText)
+                        .foregroundStyle(.regentText)
                         .multilineTextAlignment(.center)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, RegentSpacing.md)
 
                     Button {
                         UIPasteboard.general.string = address
@@ -474,9 +466,9 @@ struct ReceiveUSDCSheet: View {
                         do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
                         copied = false
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, RegentSpacing.stack)
                 }
-                .padding(.top, 24)
+                .padding(.top, RegentSpacing.lg)
             }
             .regentBackdrop(.plain)
             .navigationTitle("Receive on Base")

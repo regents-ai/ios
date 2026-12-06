@@ -205,13 +205,9 @@ final class AppModel {
 
     var veniceAPIKey: String {
         didSet {
-            guard allowsLiveActions else { return }
+            guard allowsLiveActions, !isHydratingKeychain else { return }
             let trimmed = veniceAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                PrivateCloudKeychain.delete(.veniceAPIKey)
-            } else {
-                PrivateCloudKeychain.saveString(trimmed, for: .veniceAPIKey)
-            }
+            Self.persistKeychainStringOffMain(trimmed, for: .veniceAPIKey)
         }
     }
 
@@ -224,30 +220,47 @@ final class AppModel {
 
     var boundlessGatewayURL: String {
         didSet {
-            guard allowsLiveActions else { return }
+            guard allowsLiveActions, !isHydratingKeychain else { return }
             let trimmed = boundlessGatewayURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                PrivateCloudKeychain.delete(.boundlessGatewayURL)
-            } else {
-                PrivateCloudKeychain.saveString(trimmed, for: .boundlessGatewayURL)
-            }
+            Self.persistKeychainStringOffMain(trimmed, for: .boundlessGatewayURL)
         }
     }
 
     var boundlessGatewayKey: String {
         didSet {
-            guard allowsLiveActions else { return }
+            guard allowsLiveActions, !isHydratingKeychain else { return }
             let trimmed = boundlessGatewayKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                PrivateCloudKeychain.delete(.boundlessGatewayKey)
-            } else {
-                PrivateCloudKeychain.saveString(trimmed, for: .boundlessGatewayKey)
-            }
+            Self.persistKeychainStringOffMain(trimmed, for: .boundlessGatewayKey)
         }
     }
 
     // MARK: - Encrypted Dual-Mode Chat
 
+    private actor ChatStorePersistenceActor {
+        private var pendingTask: Task<Void, Never>?
+
+        func enqueue(store: EncryptedChatStore, snapshot: [ChatThread], onFailure: @escaping @Sendable (Error) -> Void) {
+            let previous = pendingTask
+            let task = Task {
+                await previous?.value
+                do {
+                    try store.save(snapshot)
+                } catch {
+                    onFailure(error)
+                }
+            }
+            pendingTask = task
+        }
+
+        func flush() async {
+            await pendingTask?.value
+        }
+    }
+
+    @ObservationIgnored private var isHydratingKeychain = false
+    @ObservationIgnored private let persistenceActor = ChatStorePersistenceActor()
+    @ObservationIgnored private var hydrationTask: Task<Void, Never>?
+    private(set) var isHydratingHistory = false
     @ObservationIgnored private var chatStore: EncryptedChatStore?
     @ObservationIgnored private var hasUnsavedHistoryChanges = false
     private var pendingChatWalletApprovals = 0
@@ -366,19 +379,132 @@ final class AppModel {
             privateTerms: PrivacyShieldPolicy.parsePrivateTerms(savedTerms)
         )
         self.reviewBeforeCloudSend = defaults.bool(forKey: "regents.cloud.reviewBeforeSend")
-        self.localMemory = LocalMemoryStore().load()
-
-        self.veniceAPIKey = PrivateCloudKeychain.loadString(for: .veniceAPIKey) ?? ""
+        self.localMemory = .init()
+        self.veniceAPIKey = ""
         self.useVeniceWalletX402 = defaults.bool(forKey: "regents.venice.useX402")
-        self.boundlessGatewayURL = PrivateCloudKeychain.loadString(for: .boundlessGatewayURL) ?? ""
-        self.boundlessGatewayKey = PrivateCloudKeychain.loadString(for: .boundlessGatewayKey) ?? ""
+        self.boundlessGatewayURL = ""
+        self.boundlessGatewayKey = ""
 
-        if let saved = defaults.string(forKey: Self.historySelectionKey), let id = UUID(uuidString: saved) {
+        let savedHistoryID = defaults.string(forKey: Self.historySelectionKey)
+        if let saved = savedHistoryID, let id = UUID(uuidString: saved) {
             chatHistoryURL = chatHistoryURL.deletingLastPathComponent().appending(path: "\(id.uuidString).sealed")
         }
-        openChatHistory()
+
+        if savedHistoryID == nil {
+            let initial = makeDefaultThread()
+            threads = [initial]
+            selectedThreadID = initial.id
+        } else {
+            isHydratingHistory = true
+        }
+
+        // Kick off off-main hydration immediately without blocking cold launch frame 1.
+        let url = chatHistoryURL
+        let firstOpen = savedHistoryID == nil
+        let memoryStore = localMemoryStore
+        hydrationTask = Task(priority: .userInitiated) { [weak self] in
+            await self?.hydrateLocalState(historyURL: url, firstOpen: firstOpen, memoryStore: memoryStore)
+        }
         startObservingModelState()
         startObservingTelemetry()
+    }
+
+    private func makeDefaultThread() -> ChatThread {
+        let route: InferenceRoute = hardwareStatus.canRunOnDevice || hardwareStatus.isSimulatorMock
+            ? .onDeviceInkling(effort: .medium)
+            : .venice(modelID: "llama-3.3-70b", modelName: "Llama 3.3 70B", tier: .private)
+        return ChatThread(title: "New Chat", route: route, toolsEnabled: false)
+    }
+
+    private static func persistKeychainStringOffMain(_ value: String, for key: PrivateCloudKeychain.SecretKey) {
+        Task.detached(priority: .utility) {
+            if value.isEmpty {
+                PrivateCloudKeychain.delete(key)
+            } else {
+                PrivateCloudKeychain.saveString(value, for: key)
+            }
+        }
+    }
+
+    private struct LocalHydrationResult: Sendable {
+        let localMemory: LocalMemoryStore.Contents
+        let veniceAPIKey: String
+        let boundlessGatewayURL: String
+        let boundlessGatewayKey: String
+        let historyResult: Result<(EncryptedChatStore, [ChatThread]), Error>
+    }
+
+    @concurrent
+    private static func loadLocalStateOffMain(
+        historyURL: URL,
+        firstOpen: Bool,
+        memoryStore: LocalMemoryStore
+    ) async -> LocalHydrationResult {
+        let memory = memoryStore.load()
+        let venice = PrivateCloudKeychain.loadString(for: .veniceAPIKey) ?? ""
+        let bURL = PrivateCloudKeychain.loadString(for: .boundlessGatewayURL) ?? ""
+        let bKey = PrivateCloudKeychain.loadString(for: .boundlessGatewayKey) ?? ""
+        let historyResult: Result<(EncryptedChatStore, [ChatThread]), Error>
+        do {
+            let key = try PrivateCloudKeychain.loadOrCreateChatKey(forHistoryAt: historyURL, allowCreation: firstOpen)
+            let store = EncryptedChatStore(fileURL: historyURL, key: key)
+            let loaded = try store.load(allowMissingFile: firstOpen)
+            historyResult = .success((store, loaded))
+        } catch {
+            historyResult = .failure(error)
+        }
+        return LocalHydrationResult(
+            localMemory: memory,
+            veniceAPIKey: venice,
+            boundlessGatewayURL: bURL,
+            boundlessGatewayKey: bKey,
+            historyResult: historyResult
+        )
+    }
+
+    private func hydrateLocalState(historyURL: URL, firstOpen: Bool, memoryStore: LocalMemoryStore) async {
+        async let cloakLoad: Void = cloakPeer.hydrateFromKeychain()
+        let result = await Self.loadLocalStateOffMain(historyURL: historyURL, firstOpen: firstOpen, memoryStore: memoryStore)
+        _ = await cloakLoad
+
+        isHydratingKeychain = true
+        if localMemory.isEmpty { localMemory = result.localMemory }
+        if veniceAPIKey.isEmpty { veniceAPIKey = result.veniceAPIKey }
+        if boundlessGatewayURL.isEmpty { boundlessGatewayURL = result.boundlessGatewayURL }
+        if boundlessGatewayKey.isEmpty { boundlessGatewayKey = result.boundlessGatewayKey }
+        isHydratingKeychain = false
+
+        defer { isHydratingHistory = false }
+        guard chatStore == nil else { return }
+        switch result.historyResult {
+        case .success(let (store, loaded)):
+            let shouldRemember = !firstOpen || !loaded.isEmpty
+            let existingUserWork = threads.filter { !$0.messages.isEmpty || !(drafts[$0.id]?.text.isEmpty ?? true) }
+            var merged = loaded
+            if !existingUserWork.isEmpty {
+                for local in existingUserWork where !merged.contains(where: { $0.id == local.id }) {
+                    merged.insert(local, at: 0)
+                }
+            }
+            if merged.isEmpty {
+                merged = threads.isEmpty ? [makeDefaultThread()] : threads
+            }
+            if shouldRemember { rememberSavedHistory(at: historyURL) }
+            chatStore = store
+            chatHistoryURL = historyURL
+            let sorted = merged.sorted { $0.updatedAt > $1.updatedAt }
+            if threads != sorted {
+                threads = sorted
+            }
+            if selectedThreadID == nil || !threads.contains(where: { $0.id == selectedThreadID }) {
+                selectedThreadID = sortedThreads.first?.id
+            }
+            chatHistoryRecoveryMessage = nil
+        case .failure(let error):
+            let message = Self.chatHistoryExplanation(for: error)
+            if chatHistoryRecoveryMessage != nil { errorMessage = message }
+            chatHistoryRecoveryMessage = message
+        }
     }
 
     func openChatHistory() {
@@ -489,6 +615,7 @@ final class AppModel {
     // MARK: - Startup & Lifecycle
 
     func bootstrap() async {
+        await hydrationTask?.value
         await restoreSessionIfConfigured()
         if allowedConnections.allowsRemoteAI {
             await refreshPrivateCloudCatalogs()
@@ -520,14 +647,17 @@ final class AppModel {
     }
 
     func handleBackgroundTransition() async {
-        if hasUnsavedHistoryChanges { persistThreads() }
         stopStreaming(interruption: .background)
+        if hasUnsavedHistoryChanges { persistThreads() }
+        await persistenceActor.flush()
         speechPlayer.stop()
         await inklingEngine.unload()
     }
 
     func handleMemoryWarning() async {
         Self.logger.warning("Received iOS memory warning — evicting on-device Inkling weights")
+        AnswerTextView.clearCache()
+        QRCodeView.clearCache()
         if let active = threads.first(where: { $0.id == streamingThreadID }),
            case .onDeviceInkling = active.route {
             stopStreaming(interruption: .memoryPressure)
@@ -1598,6 +1728,34 @@ final class AppModel {
                     }
                 )
 
+                var pendingThinking = ""
+                var pendingText = ""
+                var lastFlushUptime: TimeInterval = 0
+                let flushInterval: TimeInterval = 1.0 / 60.0
+
+                func flushBufferedDeltas(force: Bool) {
+                    guard !pendingThinking.isEmpty || !pendingText.isEmpty else { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    guard force || (now - lastFlushUptime) >= flushInterval else { return }
+                    guard let tIdx = threads.firstIndex(where: { $0.id == threadID }),
+                          let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == assistantID })
+                    else {
+                        pendingThinking.removeAll(keepingCapacity: true)
+                        pendingText.removeAll(keepingCapacity: true)
+                        return
+                    }
+                    if !pendingThinking.isEmpty {
+                        let existing = threads[tIdx].messages[mIdx].thinking ?? ""
+                        threads[tIdx].messages[mIdx].thinking = existing + pendingThinking
+                        pendingThinking.removeAll(keepingCapacity: true)
+                    }
+                    if !pendingText.isEmpty {
+                        threads[tIdx].messages[mIdx].text += pendingText
+                        pendingText.removeAll(keepingCapacity: true)
+                    }
+                    lastFlushUptime = now
+                }
+
                 for try await event in stream {
                     try Task.checkCancellation()
                     guard let tIdx = threads.firstIndex(where: { $0.id == threadID }),
@@ -1606,24 +1764,30 @@ final class AppModel {
 
                     switch event {
                     case .thinking(let chunk):
-                        let existing = threads[tIdx].messages[mIdx].thinking ?? ""
-                        threads[tIdx].messages[mIdx].thinking = existing + chunk
+                        pendingThinking += chunk
+                        flushBufferedDeltas(force: false)
                     case .text(let chunk):
-                        if !isCloud, threads[tIdx].messages[mIdx].metrics?.timeToFirstVisibleAnswerSeconds == nil,
-                           !chunk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let isFirstVisible = !isCloud
+                            && threads[tIdx].messages[mIdx].metrics?.timeToFirstVisibleAnswerSeconds == nil
+                            && !chunk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        if isFirstVisible {
                             var metrics = GenerationMetrics()
                             metrics.timeToFirstVisibleAnswerSeconds = ProcessInfo.processInfo.systemUptime - requestedAt
                             threads[tIdx].messages[mIdx].metrics = metrics
                         }
-                        threads[tIdx].messages[mIdx].text += chunk
+                        pendingText += chunk
+                        flushBufferedDeltas(force: isFirstVisible)
                     case .toolCall(let call):
+                        flushBufferedDeltas(force: true)
                         emittedToolCalls.append(call)
                         threads[tIdx].messages[mIdx].toolCalls.append(call)
                     case .completed(var metrics):
+                        flushBufferedDeltas(force: true)
                         metrics.timeToFirstVisibleAnswerSeconds = threads[tIdx].messages[mIdx].metrics?.timeToFirstVisibleAnswerSeconds
                         threads[tIdx].messages[mIdx].metrics = metrics
                     }
                 }
+                flushBufferedDeltas(force: true)
 
                 try Task.checkCancellation()
                 // Restore any shielded aliases cleanly in the final cloud reply on-device.
@@ -1868,12 +2032,16 @@ final class AppModel {
         dispatch(ProposedTurn(thread: current, sourceID: current.id, clearsDraft: false))
     }
 
-    private func saveCurrentHistory(in store: EncryptedChatStore) throws {
-        let snapshot = threads.map { thread in
+    private func snapshotThreadsForPersistence() -> [ChatThread] {
+        threads.map { thread in
             var saved = thread
             if let text = drafts[thread.id]?.text { saved.draftText = text.isEmpty ? nil : text }
             return saved
         }
+    }
+
+    private func saveCurrentHistory(in store: EncryptedChatStore) throws {
+        let snapshot = snapshotThreadsForPersistence()
         try store.save(snapshot)
         draftSaveTask?.cancel()
         draftSaveTask = nil
@@ -1883,11 +2051,21 @@ final class AppModel {
 
     private func persistThreads() {
         guard let chatStore else { return }
-        do {
-            try saveCurrentHistory(in: chatStore)
-        } catch {
-            hasUnsavedHistoryChanges = true
-            Self.logger.error("Failed to persist encrypted chat store: \(error.localizedDescription, privacy: .public)")
+        let snapshot = snapshotThreadsForPersistence()
+        draftSaveTask?.cancel()
+        draftSaveTask = nil
+        rememberSavedHistory(at: chatStore.fileURL)
+        hasUnsavedHistoryChanges = false
+        let actor = persistenceActor
+        let logger = Self.logger
+        let handleFailure: @Sendable (Error) -> Void = { [weak self] error in
+            logger.error("Failed to persist encrypted chat store: \(error.localizedDescription, privacy: .public)")
+            Task { @MainActor [weak self] in
+                self?.hasUnsavedHistoryChanges = true
+            }
+        }
+        Task {
+            await actor.enqueue(store: chatStore, snapshot: snapshot, onFailure: handleFailure)
         }
     }
 }

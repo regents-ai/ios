@@ -28,14 +28,34 @@ final class MemoryTerminationHistory {
     private let fileURL: URL
     private(set) var reports: [MemoryTermination] = []
     private(set) var storageError: String?
+    @ObservationIgnored private var hasHydrated = false
 
     init(fileURL: URL = URL.applicationSupportDirectory
         .appending(path: "MemoryDiagnostics/history.json")) {
         self.fileURL = fileURL
+    }
+
+    func hydrate() async {
+        guard !hasHydrated else { return }
+        hasHydrated = true
+        let url = fileURL
         do {
-            reports = try load()
+            let loaded = try await Self.loadOffMain(from: url)
+            if reports.isEmpty {
+                reports = loaded
+            }
+            storageError = nil
         } catch {
             storageError = "Saved reports could not be read."
+        }
+    }
+
+    @concurrent
+    private static func loadOffMain(from url: URL) async throws -> [MemoryTermination] {
+        do {
+            return try JSONDecoder().decode([MemoryTermination].self, from: Data(contentsOf: url))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
         }
     }
 

@@ -69,7 +69,7 @@ struct AgentsTabView: View {
                                     Task { try? await model.removeAgent(id: agent.id) }
                                 }
                             )
-                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 8))
+                            .listRowInsets(RegentListInsets.trailingAction)
                             .staggeredEntrance(index)
                         }
                     }
@@ -217,19 +217,20 @@ private struct AgentRowView: View {
     let onRemove: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.regentChapter) private var chapter
     @State private var copies = 0
 
     var body: some View {
         // At accessibility sizes the rank sits above the name so a long word keeps the full width.
         let stacked = typeSize.isAccessibilitySize
-        HStack(spacing: 14) {
-            HStack(spacing: 14) {
+        HStack(spacing: RegentSpacing.content) {
+            HStack(spacing: RegentSpacing.content) {
                 if !stacked { rankLabel }
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
                     if stacked { rankLabel }
                     Text(agent.name)
                         .font(.regentDisplay(17, relativeTo: .headline))
-                        .foregroundStyle(Color.regentText)
+                        .foregroundStyle(.regentText)
                         .lineLimit(2)
                     HStack(spacing: RegentSpacing.xs) {
                         Text(agent.trust.label)
@@ -247,19 +248,19 @@ private struct AgentRowView: View {
             .accessibilityElement(children: .combine)
             Menu { actions } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.regentIconAction)
                     .foregroundStyle(Color.regentChrome)
                     .frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityLabel("Actions for \(agent.name)")
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, RegentSpacing.sm)
         .frame(minHeight: 79)
         .contentShape(Rectangle())
         .contextMenu { actions }
         .swipeActions(edge: .trailing) {
             if allowsChanges { Button("Remove", role: .destructive, action: onRemove) }
-            Button("Send", action: onSendUSDC).tint(Color.regentAccent)
+            Button("Send", action: onSendUSDC).tint(chapter.key)
         }
         .sensoryFeedback(.success, trigger: copies)
     }
@@ -267,7 +268,7 @@ private struct AgentRowView: View {
     private var rankLabel: some View {
         Text(rank, format: .number.precision(.integerLength(2)))
             .font(.regentEyebrow(15, relativeTo: .subheadline))
-            .foregroundStyle(Color.regentKeyMuted)
+            .foregroundStyle(.regentKeyMuted)
             .monospacedDigit()
             .accessibilityHidden(true)
     }
@@ -276,7 +277,7 @@ private struct AgentRowView: View {
         VStack(alignment: alignment, spacing: 0) {
             Text(agent.usdcBalance.map { "$\($0)" } ?? "—")
                 .font(.regentNumeral(17, relativeTo: .headline))
-                .foregroundStyle(Color.regentText)
+                .foregroundStyle(.regentText)
                 .monospacedDigit()
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: agent.usdcBalance)
@@ -307,6 +308,7 @@ private struct AgentRowView: View {
 private struct PairAgentSheet: View {
     @Bindable var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.regentChapter) private var chapter
 
     @State private var name = ""
     @State private var kind: AgentKind = .muse
@@ -337,7 +339,7 @@ private struct PairAgentSheet: View {
                     HStack(alignment: .top, spacing: RegentSpacing.sm) {
                         ForEach(Array(["Code", "Agent Auth", "Live"].enumerated()), id: \.offset) { index, title in
                             let position = index + 1
-                            VStack(spacing: 5) {
+                            VStack(spacing: RegentSpacing.tight) {
                                 Image(systemName: position < step ? "checkmark.circle.fill" : "\(position).circle")
                                 Text(title)
                                     .font(.regentMedium(13, relativeTo: .footnote))
@@ -345,13 +347,13 @@ private struct PairAgentSheet: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .frame(maxWidth: .infinity)
-                            .foregroundStyle(position <= step ? Color.regentAccent : Color.regentTextMuted)
+                            .foregroundStyle(position <= step ? chapter.key : Color.regentTextMuted)
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("Step \(position), \(title)")
                             .accessibilityValue(position == step ? "Current" : position < step ? "Complete" : "Upcoming")
                         }
                     }
-                    .padding(.vertical, 5)
+                    .padding(.vertical, RegentSpacing.tight)
                 }
                 if paired {
                     RegentSection {
@@ -363,9 +365,9 @@ private struct PairAgentSheet: View {
                         Text(issued.code)
                             .font(.regentMono(24, relativeTo: .title2))
                             .textSelection(.enabled)
-                            .foregroundStyle(Color.regentAccent)
+                            .foregroundStyle(.regentAccent)
                             .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, RegentSpacing.xs)
 
                         if let deadline = expiry(issued), status?.status != .gone {
                             TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -395,7 +397,7 @@ private struct PairAgentSheet: View {
                     RegentSection("Verification") {
                         switch expired ? .gone : status?.status {
                         case .awaitingConfirmation:
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: RegentSpacing.compact) {
                                 Label("Agent signature verified", systemImage: "checkmark.seal.fill")
                                     .font(.regentSemiBold(14))
                                     .foregroundStyle(Color.regentSuccess)
@@ -415,7 +417,7 @@ private struct PairAgentSheet: View {
                                 .font(.regentBody(13))
                                 .foregroundStyle(Color.regentError)
                         default:
-                            HStack(spacing: 10) {
+                            HStack(spacing: RegentSpacing.sm) {
                                 ProgressView().controlSize(.small)
                                 Text("Waiting for the agent to sign…")
                                     .font(.regentBody(13))

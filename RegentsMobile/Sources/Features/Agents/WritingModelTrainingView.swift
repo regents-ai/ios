@@ -106,7 +106,7 @@ struct WritingModelTrainingView: View {
                 }
             }
             ForEach(orders) { order in
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: RegentSpacing.compact) {
                     Text(verbatim: "@\(order.handle)").font(.regentDisplay(17, relativeTo: .headline)).lineLimit(1)
                     Text(status(for: order.stage))
                         .foregroundStyle(Color.regentTextMuted)
@@ -136,7 +136,7 @@ struct WritingModelTrainingView: View {
                             .accessibilityIdentifier("training-continue")
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, RegentSpacing.xxs)
             }
             if loadError == nil, !orders.isEmpty {
                 Button("Refresh status") { Task { await refresh() } }

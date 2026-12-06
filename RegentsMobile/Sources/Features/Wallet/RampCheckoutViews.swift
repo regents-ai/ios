@@ -178,7 +178,7 @@ struct RampAmountSheet: View {
                             draft.amount = available.decimalString.replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
                         }
                         .disabled(available == .zero)
-                        if exceedsBalance { Text("This amount exceeds your available USDC.").foregroundStyle(.red) }
+                        if exceedsBalance { Text("This amount exceeds your available USDC.").foregroundStyle(Color.regentError) }
                     } else {
                         Button("Refresh available balance") { Task { await model.refreshPortfolio() } }
                     }
@@ -289,10 +289,10 @@ struct RampActivitySection: View {
                 ForEach(model.rampActivity) { transaction in
                     NavigationLink(value: transaction.id) {
                         HStack(spacing: RegentSpacing.sm) {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                                 Text(transaction.direction.title)
                                     .font(.regentDisplay(16, relativeTo: .headline))
-                                    .foregroundStyle(Color.regentText)
+                                    .foregroundStyle(.regentText)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                 Text(([transaction.statusTitle] + [RampTransaction.date(transaction.createdAt)?.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }).joined(separator: " · "))
@@ -302,15 +302,15 @@ struct RampActivitySection: View {
                             Spacer(minLength: RegentSpacing.sm)
                             Text(transaction.displayAmount)
                                 .font(.regentNumeral(17, relativeTo: .headline))
-                                .foregroundStyle(Color.regentText)
+                                .foregroundStyle(.regentText)
                                 .monospacedDigit()
                                 .lineLimit(1)
                             Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
+                                .font(.regentIconSmallBold)
                                 .foregroundStyle(Color.regentChrome)
                                 .accessibilityHidden(true)
                         }
-                        .padding(.vertical, 12)
+                        .padding(.vertical, RegentSpacing.cardInset)
                         .frame(minHeight: 44)
                     }
                     .accessibilityElement(children: .combine)
@@ -318,7 +318,7 @@ struct RampActivitySection: View {
             }
         }
         .font(.regentBody(16))
-        .foregroundStyle(Color.regentText)
+        .foregroundStyle(.regentText)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -345,9 +345,9 @@ struct RampReceiptView: View {
         Group {
             if let receipt {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.stack) {
                         Text(receipt.displayAmount)
-                            .foregroundStyle(Color.regentText)
+                            .foregroundStyle(.regentText)
                             .font(.regentNumeral(40, relativeTo: .largeTitle)).monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
@@ -459,7 +459,7 @@ struct RampReceiptView: View {
         .sheet(item: $signing) { reviewed in
             NavigationStack {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.md) {
                         if let transfer = reviewed.transfer {
                             Text("Send \(transfer.amount) USDC on Base?").font(.regentDisplay(24, relativeTo: .title2))
                             Text("Coinbase pays out after it receives this transfer.")
@@ -471,7 +471,7 @@ struct RampReceiptView: View {
                         }
                     }
                     .font(.regentBody(16))
-                    .foregroundStyle(Color.regentText)
+                    .foregroundStyle(.regentText)
                     .padding()
                 }
                 .regentBackdrop(.plain)

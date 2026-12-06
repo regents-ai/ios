@@ -7,6 +7,7 @@ struct InferenceInspectorSheet: View {
     @Bindable var model: AppModel
     let threadID: UUID
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.regentChapter) private var chapter
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var presetSelection = 0
@@ -37,10 +38,10 @@ struct InferenceInspectorSheet: View {
                 // MARK: - Sampling Presets
                 RegentSection("Quick Presets") {
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { presetButtons.fixedSize(horizontal: true, vertical: false) }
-                        VStack(alignment: .leading, spacing: 8) { presetButtons }
+                        HStack(spacing: RegentSpacing.compact) { presetButtons.fixedSize(horizontal: true, vertical: false) }
+                        VStack(alignment: .leading, spacing: RegentSpacing.compact) { presetButtons }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, RegentSpacing.xxxs)
                 }
 
                 // MARK: - Inkling Reasoning Effort
@@ -74,7 +75,7 @@ struct InferenceInspectorSheet: View {
                         step: 0.05
                     )
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
                         HStack {
                             Text("Top-K")
                                 .font(.regentBody(14))
@@ -84,7 +85,7 @@ struct InferenceInspectorSheet: View {
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
                                 .animation(reduceMotion ? nil : RegentMotion.snappy, value: parameters.topK)
-                                .foregroundStyle(Color.regentAccent)
+                                .foregroundStyle(.regentAccent)
                         }
                         Slider(
                             value: Binding(
@@ -94,7 +95,7 @@ struct InferenceInspectorSheet: View {
                             in: 0...100,
                             step: 5
                         )
-                        .tint(Color.regentAccent)
+                        .regentAccentTint()
                         .accessibilityLabel("Top K")
                         .accessibilityValue(parameters.topK == 0 ? "Off" : "\(parameters.topK)")
                     }
@@ -107,7 +108,7 @@ struct InferenceInspectorSheet: View {
                         step: 0.02
                     )
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
                         HStack {
                             Text("Max Output Tokens")
                                 .font(.regentBody(14))
@@ -117,7 +118,7 @@ struct InferenceInspectorSheet: View {
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
                                 .animation(reduceMotion ? nil : RegentMotion.snappy, value: parameters.maxTokens)
-                                .foregroundStyle(Color.regentAccent)
+                                .foregroundStyle(.regentAccent)
                         }
                         Slider(
                             value: Binding(
@@ -127,7 +128,7 @@ struct InferenceInspectorSheet: View {
                             in: 128...4096,
                             step: 128
                         )
-                        .tint(Color.regentAccent)
+                        .regentAccentTint()
                         .accessibilityLabel("Maximum output tokens")
                         .accessibilityValue("\(parameters.maxTokens)")
                     }
@@ -145,7 +146,7 @@ struct InferenceInspectorSheet: View {
                 // MARK: - System Prompt & Presets
                 RegentSection {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: RegentSpacing.compact) {
                             ForEach(SystemPromptPreset.catalog) { preset in
                                 Button {
                                     systemPrompt = preset.prompt
@@ -155,7 +156,7 @@ struct InferenceInspectorSheet: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
-                                .tint(systemPrompt == preset.prompt ? Color.regentAccent : Color.regentTextMuted)
+                                .tint(systemPrompt == preset.prompt ? chapter.key : Color.regentTextMuted)
                             }
                         }
                     }
@@ -232,7 +233,7 @@ struct InferenceInspectorSheet: View {
         .font(.regentMedium(12))
         .buttonStyle(.bordered)
         .controlSize(.small)
-        .tint(active ? Color.regentAccent : Color.regentTextMuted)
+        .tint(active ? chapter.key : Color.regentTextMuted)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
@@ -243,7 +244,7 @@ struct InferenceInspectorSheet: View {
         range: ClosedRange<Double>,
         step: Double
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
             HStack {
                 Text(title).font(.regentBody(14))
                 Spacer()
@@ -252,10 +253,10 @@ struct InferenceInspectorSheet: View {
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : RegentMotion.snappy, value: readout)
-                    .foregroundStyle(Color.regentAccent)
+                    .foregroundStyle(.regentAccent)
             }
             Slider(value: value, in: range, step: step)
-                .tint(Color.regentAccent)
+                .regentAccentTint()
                 .accessibilityLabel(title)
                 .accessibilityValue(readout)
         }

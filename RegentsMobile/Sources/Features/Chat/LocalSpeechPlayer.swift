@@ -8,11 +8,18 @@ import Observation
 @MainActor
 final class LocalSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate {
     private(set) var speakingMessageID: UUID?
-    @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
+    @ObservationIgnored private var synthesizer: AVSpeechSynthesizer?
 
     override init() {
         super.init()
-        synthesizer.delegate = self
+    }
+
+    private func ensureSynthesizer() -> AVSpeechSynthesizer {
+        if let synthesizer { return synthesizer }
+        let created = AVSpeechSynthesizer()
+        created.delegate = self
+        synthesizer = created
+        return created
     }
 
     func toggle(messageID: UUID, text: String) {
@@ -29,11 +36,11 @@ final class LocalSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate {
         let utterance = AVSpeechUtterance(string: cleaned)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
         speakingMessageID = messageID
-        synthesizer.speak(utterance)
+        ensureSynthesizer().speak(utterance)
     }
 
     func stop() {
-        if synthesizer.isSpeaking {
+        if let synthesizer, synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
         speakingMessageID = nil

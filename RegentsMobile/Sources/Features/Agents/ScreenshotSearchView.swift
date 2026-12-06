@@ -237,21 +237,28 @@ private struct ScreenshotPreview: View {
             do {
                 let data = try await peer.screenshotImage(result, searchID: searchID, on: device)
                 try Task.checkCancellation()
-                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                      let type = CGImageSourceGetType(source) as String?,
-                      [UTType.jpeg.identifier, UTType.png.identifier].contains(type),
-                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                      let width = properties[kCGImagePropertyPixelWidth] as? Int,
-                      let height = properties[kCGImagePropertyPixelHeight] as? Int,
-                      (1...1600).contains(width), (1...1600).contains(height),
-                      let screenshot = UIImage(data: data) else {
-                    throw CloakPeerError("Cloak couldn’t open this image. Search again.")
-                }
-                image = screenshot
+                let decoded = try await Self.decodeScreenshotOffMain(data)
+                try Task.checkCancellation()
+                image = decoded
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
         .regentSheet()
+    }
+
+    @concurrent
+    private static func decodeScreenshotOffMain(_ data: Data) async throws -> UIImage {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source) as String?,
+              [UTType.jpeg.identifier, UTType.png.identifier].contains(type),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              (1...1600).contains(width), (1...1600).contains(height),
+              let screenshot = UIImage(data: data) else {
+            throw CloakPeerError("Cloak couldn’t open this image. Search again.")
+        }
+        return screenshot.preparingForDisplay() ?? screenshot
     }
 }

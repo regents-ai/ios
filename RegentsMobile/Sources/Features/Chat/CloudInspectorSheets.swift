@@ -43,7 +43,7 @@ struct CloudRequestReviewSheet: View {
                                 HStack {
                                     Text(item.alias)
                                         .font(.regentMono(12))
-                                        .foregroundStyle(Color.regentAccent)
+                                        .foregroundStyle(.regentAccent)
                                     Text("→")
                                         .foregroundStyle(Color.regentTextMuted)
                                     Text(item.original)
@@ -71,7 +71,7 @@ struct CloudRequestReviewSheet: View {
                     if prepared.wireMessages.count > 1 {
                         DisclosureGroup("Inspect all \(prepared.wireMessages.count) wire messages", isExpanded: $showWireMessages) {
                             ForEach(prepared.wireMessages) { msg in
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
                                     Text(msg.role.uppercased())
                                         .font(.regentMono(10, relativeTo: .caption2))
                                         .foregroundStyle(Color.regentTextMuted)
@@ -79,7 +79,7 @@ struct CloudRequestReviewSheet: View {
                                         .font(.regentBody(12))
                                         .foregroundStyle(Color.regentProse)
                                 }
-                                .padding(.vertical, 2)
+                                .padding(.vertical, RegentSpacing.xxxs)
                             }
                         }
                     }
@@ -90,7 +90,7 @@ struct CloudRequestReviewSheet: View {
                         onSend()
                     }
                     .buttonStyle(RegentPrimaryButtonStyle())
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    .listRowInsets(RegentListInsets.buttonRow)
                     .listRowBackground(Color.clear)
                 }
             }
@@ -147,7 +147,7 @@ struct SentCloudReceiptSheet: View {
                                 HStack {
                                     Text(item.alias)
                                         .font(.regentMono(12))
-                                        .foregroundStyle(Color.regentAccent)
+                                        .foregroundStyle(.regentAccent)
                                     Text("→")
                                         .foregroundStyle(Color.regentTextMuted)
                                     Text(item.original)
@@ -162,7 +162,7 @@ struct SentCloudReceiptSheet: View {
                 RegentSection(receipt.hasConfirmedTransmission ? "Sent messages (\(receipt.wireMessages.count))" : "Prepared messages (\(receipt.wireMessages.count))") {
                     DisclosureGroup("View messages", isExpanded: $showWireMessages) {
                         ForEach(receipt.wireMessages) { msg in
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
                                 Text(msg.role.uppercased())
                                     .font(.regentMono(10, relativeTo: .caption2))
                                     .foregroundStyle(Color.regentTextMuted)
@@ -171,7 +171,7 @@ struct SentCloudReceiptSheet: View {
                                     .foregroundStyle(Color.regentProse)
                                     .textSelection(.enabled)
                             }
-                            .padding(.vertical, 2)
+                            .padding(.vertical, RegentSpacing.xxxs)
                         }
                     }
                 }

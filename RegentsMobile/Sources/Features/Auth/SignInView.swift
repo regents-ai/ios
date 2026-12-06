@@ -37,7 +37,7 @@ struct SignInView: View {
                 VStack(alignment: .leading, spacing: RegentSpacing.lg) {
                     VStack(spacing: RegentSpacing.sm) {
                         RegentEmblem()
-                            .fill(Color.regentAccent)
+                            .fill(.regentAccent)
                             .frame(width: 40, height: 24)
                             .padding(.bottom, RegentSpacing.xs)
                             .accessibilityHidden(true)
@@ -49,7 +49,7 @@ struct SignInView: View {
                         Text(instructions)
                             .font(.regentBody(16))
                             .lineSpacing(1.2)
-                            .foregroundStyle(Color.regentKeyMuted)
+                            .foregroundStyle(.regentKeyMuted)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: 300)
                             .fixedSize(horizontal: false, vertical: true)
@@ -66,7 +66,7 @@ struct SignInView: View {
                                 .transition(RegentMotion.transition(reduceMotion: reduceMotion))
                         }
                     } else {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: RegentSpacing.compact) {
                             Label("Wallet sign-in unavailable", systemImage: "wrench.and.screwdriver")
                                 .font(.regentDisplay(17, relativeTo: .headline))
                                 .foregroundStyle(Color.regentWarning)
@@ -89,7 +89,7 @@ struct SignInView: View {
             }
             .defaultScrollAnchor(.center, for: .alignment)
             .regentBackdrop(.glows)
-            .foregroundStyle(Color.regentText)
+            .foregroundStyle(.regentText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -149,7 +149,7 @@ struct SignInView: View {
                     .accessibilityAddTraits(method == item ? .isSelected : [])
                 }
             }
-            .padding(3)
+            .padding(RegentSpacing.pillInset)
             .background(Color.regentTrack, in: Capsule())
             .disabled(isSubmitting)
 
@@ -276,7 +276,7 @@ private struct VerificationCodeField: UIViewRepresentable {
         field.font = UIFontMetrics(forTextStyle: .title3).scaledFont(for: font)
         field.adjustsFontForContentSizeCategory = true
         field.textColor = UIColor(.regentProse)
-        field.tintColor = UIColor(.regentAccent)
+        field.tintColor = UIColor(context.environment.regentChapter.key)
         field.addAction(UIAction { [binding = $code, weak field] _ in
             binding.wrappedValue = field?.text ?? ""
         }, for: .editingChanged)
