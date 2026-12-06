@@ -19,7 +19,7 @@ export const PROOF_HEADERS = {
 };
 
 export type RouteCall = {
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   url: string;
   userId?: string;
   body?: unknown;
@@ -27,7 +27,7 @@ export type RouteCall = {
   headers?: Record<string, string>;
 };
 
-export type RouteResult = { status: number; body: any };
+export type RouteResult = { status: number; body: any; text?: string; headers?: Record<string, string> };
 
 export function memoryEntriesStore(): LocalEntriesStore & { state: LocalEntries } {
   const clone = (value: LocalEntries): LocalEntries => JSON.parse(JSON.stringify(value));
@@ -53,6 +53,12 @@ export function routeRequester(...routers: Router[]) {
   return (call: RouteCall) =>
     new Promise<RouteResult>((resolve, reject) => {
       let statusCode = 200;
+      const responseHeaders: Record<string, string> = {};
+      const parsedUrl = new URL(call.url, 'https://regents-mobile-server.fly.dev');
+      const query: Record<string, string> = {};
+      for (const [k, v] of parsedUrl.searchParams.entries()) {
+        query[k] = v;
+      }
       const headers: Record<string, string> = {
         host: 'regents-mobile-server.fly.dev',
         ...(call.method === 'GET' ? {} : { 'content-type': 'application/json' }),
@@ -62,19 +68,19 @@ export function routeRequester(...routers: Router[]) {
         method: call.method,
         url: call.url,
         originalUrl: call.url,
-        path: call.url,
+        path: parsedUrl.pathname,
         protocol: 'https',
         headers,
         headersDistinct: Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, [value]])),
         body: call.rawBody !== undefined ? Buffer.from(call.rawBody) : call.body,
-        query: {},
+        query,
         params: {},
         userId: call.userId,
-        header() {
-          return undefined;
+        header(name: string) {
+          return headers[name.toLowerCase()];
         },
-        get() {
-          return undefined;
+        get(name: string) {
+          return headers[name.toLowerCase()];
         },
       } as unknown as Request;
       const res = {
@@ -83,10 +89,16 @@ export function routeRequester(...routers: Router[]) {
           return this;
         },
         json(payload: unknown) {
-          resolve({ status: statusCode, body: payload });
+          resolve({ status: statusCode, body: payload, headers: responseHeaders });
           return this;
         },
-        setHeader() {
+        send(payload: unknown) {
+          const text = typeof payload === 'string' ? payload : String(payload ?? '');
+          resolve({ status: statusCode, body: text, text, headers: responseHeaders });
+          return this;
+        },
+        setHeader(name: string, value: string | number | readonly string[]) {
+          responseHeaders[name.toLowerCase()] = Array.isArray(value) ? value.join(', ') : String(value);
           return this;
         },
         req,

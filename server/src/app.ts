@@ -23,7 +23,14 @@ import { isReleaseRuntime } from './runtime.js';
 import { createMobileRoutes } from './mobileRoutes.js';
 import { fileMobileAgentsKv, redisMobileAgentsKv } from './mobileAgents.js';
 import { createMobileAgentRoutes } from './routes/mobileAgents.js';
+import { createMobileAccountRoutes } from './routes/mobileAccount.js';
+import { createMobileActivityRoutes } from './routes/mobileActivity.js';
 import { createPaymentRequestRoutes } from './routes/paymentRequests.js';
+import { createQrAuthRoutes } from './routes/qrAuth.js';
+import { createSpendPolicyRoutes } from './routes/spendPolicies.js';
+import { createRefillStore } from './mobileActivity.js';
+import { createQrAuthStore } from './qrAuth.js';
+import { createSpendPolicyStore } from './spendPolicies.js';
 import {
   createApnsProviderFromEnv,
   sendPushNotification,
@@ -162,8 +169,8 @@ app.use(cors({
     callback(new CorsOriginError());
   },
   credentials: true,
-  methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'Privy-Id-Token', 'X-Smart-Account-Address'],
 }));
 
 app.use('/webhooks/onramp', express.raw({ type: 'application/json' }));
@@ -242,9 +249,18 @@ app.use('/agent', (req, res, next) =>
 );
 
 const mobileAgentsKv = useDatabase ? redisMobileAgentsKv(database) : fileMobileAgentsKv();
+const spendPolicyStore = createSpendPolicyStore({ redis: useDatabase ? database : null });
+const qrAuthStore = createQrAuthStore({ redis: useDatabase ? database : null });
+const refillStore = createRefillStore({ redis: useDatabase ? database : null });
+
 app.use(createMobileAgentRoutes({ kv: mobileAgentsKv }));
+app.use(createSpendPolicyRoutes({ store: spendPolicyStore }));
+app.use(createQrAuthRoutes({ store: qrAuthStore }));
+app.use(createMobileAccountRoutes({ kv: mobileAgentsKv, qrAuthStore }));
+app.use(createMobileActivityRoutes({ rampStore, kv: mobileAgentsKv, refillStore }));
 app.use(createPaymentRequestRoutes({
   kv: mobileAgentsKv,
+  spendPolicies: spendPolicyStore,
   async notifyUser(userId, notification) {
     const tokenData = await readPushTokenForUser(userId);
     if (!tokenData) {

@@ -25,6 +25,7 @@ import {
 } from '../paymentRequests.js';
 import { readPhoneWallet, validateWalletAccessToken, type WalletAccessTokenValidator } from '../phoneWallet.js';
 import { verifySignedAgentRequest, type SignedAgentRequestVerifier } from '../services/siwaHttpVerifier.js';
+import type { SpendPolicyStore } from '../spendPolicies.js';
 import { readSignedAgentJson, readSignedAgentRead } from './signedAgentRequest.js';
 
 export const PAYMENT_REQUEST_CATEGORY = 'payment_request';
@@ -98,6 +99,7 @@ export function createPaymentRequestRoutes(input: {
   notifyUser: NotifyUser;
   now?: () => number;
   readReceipt?: TransferReceiptReader;
+  spendPolicies?: SpendPolicyStore;
   validateWalletToken?: WalletAccessTokenValidator;
   verifySignedRequest?: SignedAgentRequestVerifier;
 }) {
@@ -211,13 +213,31 @@ export function createPaymentRequestRoutes(input: {
       return sendError(res, 404, 'PaymentRequestNotFound', NOT_FOUND_MESSAGE);
     }
 
+    const walletAction = prepareUsdcTransfer({
+      requestId: request.id,
+      walletAddress: body.data.walletAddress as Address,
+      recipient: request.to as Address,
+      amountRaw: BigInt(request.amountRaw),
+    });
+
+    if (input.spendPolicies) {
+      const policyEvaluation = await input.spendPolicies.evaluate(
+        userId,
+        request.agentId,
+        BigInt(request.amountRaw),
+      );
+      if (policyEvaluation.decision === 'deny') {
+        const message =
+          policyEvaluation.reason === 'policy_paused'
+            ? 'Spending for this agent is currently paused.'
+            : 'This payment request is blocked by your spend policy.';
+        return sendError(res, 403, 'SpendPolicyDenied', message);
+      }
+      return res.json({ wallet_action: walletAction, policyEvaluation });
+    }
+
     return res.json({
-      wallet_action: prepareUsdcTransfer({
-        requestId: request.id,
-        walletAddress: body.data.walletAddress as Address,
-        recipient: request.to as Address,
-        amountRaw: BigInt(request.amountRaw),
-      }),
+      wallet_action: walletAction,
     });
   }));
 
@@ -281,6 +301,9 @@ export function createPaymentRequestRoutes(input: {
     }
     if (paid.kind === 'transaction_used') {
       return sendError(res, 409, 'PaymentAlreadyUsed', 'This payment was already used for another request.');
+    }
+    if (input.spendPolicies) {
+      await input.spendPolicies.recordSpend(userId, request.agentId, BigInt(request.amountRaw));
     }
     return res.json({ request: requestJson(paid.request) });
   }));
