@@ -35,6 +35,9 @@
 		D01300000000000000000BA1 /* WritingModelTrainingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01300000000000000000FA1 /* WritingModelTrainingView.swift */; };
 		D01300000000000000000BA2 /* WritingModelTrainingPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01300000000000000000FA2 /* WritingModelTrainingPreview.swift */; };
 		F426668AB0E155D162A6B7A7 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */; };
+		F1800001000000000000BA01 /* RegentUniversalQRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800001000000000000FA01 /* RegentUniversalQRScanner.swift */; };
+		F1800002000000000000BA02 /* ExpressFundingOnboardingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800002000000000000FA02 /* ExpressFundingOnboardingSheet.swift */; };
+		F1800003000000000000BA03 /* RegentFundingShortfallSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800003000000000000FA03 /* RegentFundingShortfallSheet.swift */; };
 		01AAE159310DE703B6158BC9 /* AnswerTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */; };
 		1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0138655FC703BEACF520FDDC /* ChatDetailView.swift */; };
 		67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A439831FBB07EB6756DDE /* ChatTabView.swift */; };
@@ -132,6 +135,9 @@
 		D01300000000000000000FA1 /* WritingModelTrainingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Agents/WritingModelTrainingView.swift"; sourceTree = "<group>"; };
 		D01300000000000000000FA2 /* WritingModelTrainingPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Agents/WritingModelTrainingPreview.swift"; sourceTree = "<group>"; };
 		CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Auth/SignInView.swift"; sourceTree = "<group>"; };
+		F1800001000000000000FA01 /* RegentUniversalQRScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Shared/RegentUniversalQRScanner.swift"; sourceTree = "<group>"; };
+		F1800002000000000000FA02 /* ExpressFundingOnboardingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Auth/ExpressFundingOnboardingSheet.swift"; sourceTree = "<group>"; };
+		F1800003000000000000FA03 /* RegentFundingShortfallSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/RegentFundingShortfallSheet.swift"; sourceTree = "<group>"; };
 		0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/AnswerTextView.swift"; sourceTree = "<group>"; };
 		0138655FC703BEACF520FDDC /* ChatDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatDetailView.swift"; sourceTree = "<group>"; };
 		4C5A439831FBB07EB6756DDE /* ChatTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatTabView.swift"; sourceTree = "<group>"; };
@@ -249,6 +255,9 @@
 				D01300000000000000000FA1 /* WritingModelTrainingView.swift */,
 				D01300000000000000000FA2 /* WritingModelTrainingPreview.swift */,
 				CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */,
+				F1800001000000000000FA01 /* RegentUniversalQRScanner.swift */,
+				F1800002000000000000FA02 /* ExpressFundingOnboardingSheet.swift */,
+				F1800003000000000000FA03 /* RegentFundingShortfallSheet.swift */,
 				0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */,
 				0138655FC703BEACF520FDDC /* ChatDetailView.swift */,
 				4C5A439831FBB07EB6756DDE /* ChatTabView.swift */,
@@ -487,6 +496,9 @@
 				D01300000000000000000BA1 /* WritingModelTrainingView.swift in Sources */,
 				D01300000000000000000BA2 /* WritingModelTrainingPreview.swift in Sources */,
 				F426668AB0E155D162A6B7A7 /* SignInView.swift in Sources */,
+				F1800001000000000000BA01 /* RegentUniversalQRScanner.swift in Sources */,
+				F1800002000000000000BA02 /* ExpressFundingOnboardingSheet.swift in Sources */,
+				F1800003000000000000BA03 /* RegentFundingShortfallSheet.swift in Sources */,
 				01AAE159310DE703B6158BC9 /* AnswerTextView.swift in Sources */,
 				1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */,
 				67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */,
