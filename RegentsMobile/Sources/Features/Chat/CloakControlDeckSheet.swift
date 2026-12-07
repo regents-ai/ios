@@ -154,6 +154,51 @@ struct CloakControlDeckSheet: View {
                 Button("Refresh desktop status") { Task { await cloak.syncCloak(chat: chat); await cloak.refreshCompanionState() } }
                 Button("Disconnect desktop", role: .destructive) { pendingConfirmAction = .disconnectDesktop }.disabled(cloak.exchangingCloak || handoffBusy)
                 if mac.confirmed {
+                    if let activeThread = chat.activeThread {
+                        Button {
+                            commandCount += 1
+                            chat.requestRouteChange(.hybridAuto(effort: .medium, preferredDesktopModel: nil), for: activeThread.id)
+                            router.showToast("Switched active chat to Auto (Hybrid Cascade).")
+                        } label: {
+                            HStack {
+                                Label("Use Auto (Hybrid Cascade)", systemImage: "sparkles.rectangle.stack.fill")
+                                Spacer()
+                                if activeThread.route.isHybridAuto { Image(systemName: "checkmark").foregroundStyle(.regentAccent) }
+                            }
+                        }
+                        if !cloak.remoteModels.isEmpty {
+                            ForEach(cloak.remoteModels.prefix(6)) { remote in
+                                let isSelected: Bool = {
+                                    if case .cloakMac(let activeID) = activeThread.route { return activeID == remote.id }
+                                    return false
+                                }()
+                                Button {
+                                    commandCount += 1
+                                    chat.requestRouteChange(.cloakMac(modelName: remote.id), for: activeThread.id)
+                                    router.showToast("Using \(remote.name) on \(mac.deviceName).")
+                                } label: {
+                                    HStack(spacing: RegentSpacing.xs) {
+                                        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                            Text(remote.pinned ? "★ \(remote.name)" : remote.name).font(.regentMedium(14, relativeTo: .subheadline)).foregroundStyle(.regentText)
+                                            Text([remote.loaded ? "Loaded" : nil, remote.quant, remote.sizeBytes > 0 ? ByteFormatters.formatBytes(remote.sizeBytes) : nil].compactMap { $0 }.joined(separator: " · "))
+                                                .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                                        }
+                                        Spacer()
+                                        if isSelected { Image(systemName: "checkmark").foregroundStyle(.regentAccent) }
+                                    }
+                                }
+                            }
+                        }
+                        Button {
+                            runHandoff { _ = try await cloak.fetchRemoteModels() }
+                        } label: {
+                            HStack {
+                                Label("Refresh desktop models", systemImage: "arrow.clockwise")
+                                Spacer()
+                                if cloak.isLoadingRemoteModels { ProgressView().controlSize(.small) }
+                            }
+                        }.disabled(cloak.isLoadingRemoteModels || handoffBusy)
+                    }
                     if let thread = chat.activeThread, !thread.messages.isEmpty, thread.pendingCloakTransfer == nil {
                         Button("Review conversation for desktop") { prepareHandoff(thread, mac: mac, compare: false) }
                         if thread.messages.contains(where: { $0.role == .user }) { Button("Compare answers to latest question") { prepareHandoff(thread, mac: mac, compare: true) } }

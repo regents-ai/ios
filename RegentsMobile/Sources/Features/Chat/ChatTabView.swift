@@ -11,10 +11,29 @@ struct ChatTabView: View {
 
     private var modelTitle: String {
         guard let route = chat.activeThread?.route else { return "Inkling 2 Mini" }
-        if case .onDeviceInkling = route { return "Inkling 2 Mini" }
-        return route.displayTitle
+        switch route {
+        case .onDeviceInkling: return "Inkling 2 Mini"
+        case .hybridAuto(_, let preferred):
+            if let preferred, let match = cloak.remoteModels.first(where: { $0.id == preferred }) {
+                return "Auto · \(match.name)"
+            }
+            return "Auto (Hybrid)"
+        case .cloakMac(let modelID):
+            if let match = cloak.remoteModels.first(where: { $0.id == modelID }) {
+                return match.name
+            }
+            let trimmed = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? cloak.pairedDeviceName : trimmed
+        default:
+            return route.displayTitle
+        }
     }
-    private var localEffort: ReasoningEffort? { if case .onDeviceInkling(let effort) = chat.activeThread?.route { return effort }; return nil }
+    private var localEffort: ReasoningEffort? {
+        switch chat.activeThread?.route {
+        case .onDeviceInkling(let effort), .hybridAuto(let effort, _): return effort
+        default: return nil
+        }
+    }
 
     var body: some View {
         if let explanation = chat.chatHistoryRecoveryMessage {

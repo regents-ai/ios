@@ -21,6 +21,8 @@ final class CloakCompanionStore {
     var walletsSummary: CloakLocalWalletsSummary? { transport.walletsSummary }
     var controlStatus: CloakRemoteControlStatus? { transport.controlStatus }
     var pendingApprovals: [CloakRemoteApprovalRequest] { transport.pendingApprovals }
+    var remoteModels: [CloakMeshModel] { transport.remoteModels }
+    var isLoadingRemoteModels: Bool { transport.isLoadingRemoteModels }
     var isPairedAndConfirmed: Bool { transport.isPairedAndConfirmed }
     var pairedDeviceName: String { transport.pairedDeviceName }
     var pairedPlatform: CloakDesktopPlatform { transport.pairedPlatform }
@@ -34,6 +36,7 @@ final class CloakCompanionStore {
     func startLANDiscovery() { transport.startLANDiscovery() }
     func stopLANDiscovery() { transport.stopLANDiscovery() }
     func refreshCompanionState() async { await transport.refreshCompanionState() }
+    func fetchRemoteModels() async throws -> [CloakMeshModel] { try await transport.fetchRemoteModels() }
     func setAppsPaused(_ paused: Bool) async throws -> CloakRemoteControlStatus { try await transport.setAppsPaused(paused) }
     func setEarnServing(provider: String, start: Bool) async throws -> CloakRemoteControlStatus { try await transport.setEarnServing(provider: provider, start: start) }
     func lockDesktopToLocalOnly() async throws -> CloakRemoteControlStatus { try await transport.lockDesktopToLocalOnly() }

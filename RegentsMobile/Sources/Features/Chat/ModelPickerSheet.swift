@@ -16,13 +16,29 @@ struct ModelPickerSheet: View {
 
     init(threadID: UUID, currentRoute: InferenceRoute) {
         self.threadID = threadID; self.currentRoute = currentRoute
-        if case .onDeviceInkling(let effort) = currentRoute { _selectedEffort = State(initialValue: effort) }
-        else { _selectedEffort = State(initialValue: .medium) }
+        switch currentRoute {
+        case .onDeviceInkling(let effort), .hybridAuto(let effort, _): _selectedEffort = State(initialValue: effort)
+        default: _selectedEffort = State(initialValue: .medium)
+        }
     }
 
     var body: some View {
         NavigationStack {
             List {
+                RegentSection {
+                    let isHybridSelected = currentRoute.isHybridAuto
+                    modelRow(
+                        title: "Auto (Hybrid Cascade)",
+                        subtitle: hybridCascadeSubtitle,
+                        badge: preferences.allowedConnections == .localOnly ? "Local-First" : "Smart Cascade",
+                        badgeTone: .regentSuccess,
+                        selected: isHybridSelected,
+                        check: "checkmark.circle.fill"
+                    ) {
+                        selectRoute(.hybridAuto(effort: selectedEffort, preferredDesktopModel: nil))
+                    }
+                } header: { Text("Hybrid Auto") }.unboxed()
+
                 RegentSection {
                     VStack(alignment: .leading, spacing: RegentSpacing.cardInset) {
                         HStack {
@@ -43,10 +59,42 @@ struct ModelPickerSheet: View {
                 RegentSection {
                     if cloak.isPairedAndConfirmed {
                         let desktopLabel = cloak.pairedDeviceName
-                        let isSelected = { if case .cloakMac = currentRoute { return true }; return false }()
-                        modelRow(title: desktopLabel, subtitle: "Runs local models on your \(cloak.pairedPlatform.label) computer via Cloak · respects approved folders & security profile",
-                                 badge: "\(cloak.pairedPlatform.shortLabel) · \(cloak.activeRoute.shortLabel)", badgeTone: .regentSuccess, selected: isSelected, check: "checkmark.circle.fill") {
-                            selectRoute(.cloakMac(modelName: desktopLabel))
+                        let isDefaultSelected: Bool = {
+                            if case .cloakMac(let name) = currentRoute {
+                                return name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name == desktopLabel
+                            }
+                            return false
+                        }()
+                        modelRow(title: desktopLabel, subtitle: "Runs active model on your \(cloak.pairedPlatform.label) via Cloak Mesh SSE · respects approved folders & security profile",
+                                 badge: "\(cloak.pairedPlatform.shortLabel) · \(cloak.activeRoute.shortLabel)", badgeTone: .regentSuccess, selected: isDefaultSelected, check: "checkmark.circle.fill") {
+                            selectRoute(.cloakMac(modelName: ""))
+                        }
+                        if cloak.isLoadingRemoteModels && cloak.remoteModels.isEmpty {
+                            HStack(spacing: RegentSpacing.compact) {
+                                ProgressView().controlSize(.small)
+                                Text("Loading models from \(desktopLabel)…").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted)
+                            }
+                        } else {
+                            ForEach(cloak.remoteModels) { remote in
+                                let isSelected: Bool = {
+                                    if case .cloakMac(let activeID) = currentRoute { return activeID == remote.id }
+                                    return false
+                                }()
+                                let metaParts = [
+                                    remote.quant,
+                                    remote.sizeBytes > 0 ? ByteFormatters.formatBytes(remote.sizeBytes) : nil,
+                                    remote.capabilities.isEmpty ? nil : remote.capabilities.prefix(3).joined(separator: " · "),
+                                ].compactMap { $0 }
+                                modelRow(
+                                    title: remote.pinned ? "★ \(remote.name)" : remote.name,
+                                    subtitle: metaParts.isEmpty ? remote.id : metaParts.joined(separator: " · "),
+                                    badge: remote.loaded ? "Loaded" : (remote.family.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Mesh" : remote.family),
+                                    badgeTone: remote.loaded ? .regentSuccess : chapter.key,
+                                    selected: isSelected
+                                ) {
+                                    selectRoute(.cloakMac(modelName: remote.id))
+                                }
+                            }
                         }
                     } else {
                         RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm) {
@@ -57,7 +105,7 @@ struct ModelPickerSheet: View {
                             }
                         } trailing: { Button("Pair") { dismiss(); router.present(.controlDeck) }.buttonStyle(.bordered).controlSize(.small) }
                     }
-                } header: { Text("Cloak Desktop") }.unboxed()
+                } header: { Text("Cloak Desktop · Mesh") }.unboxed()
 
                 RegentSection {
                     if !preferences.allowedConnections.allowsRemoteAI {
@@ -106,12 +154,29 @@ struct ModelPickerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
-                    Button { Task { await chat.refreshPrivateCloudCatalogs() } } label: { Image(systemName: "arrow.clockwise") }
-                        .disabled(!preferences.allowsLiveActions || chat.isLoadingCloudCatalogs || !preferences.allowedConnections.allowsRemoteAI)
-                        .accessibilityLabel("Refresh cloud models")
+                    Button {
+                        Task {
+                            if cloak.isPairedAndConfirmed { _ = try? await cloak.fetchRemoteModels() }
+                            if preferences.allowedConnections.allowsRemoteAI { await chat.refreshPrivateCloudCatalogs() }
+                        }
+                    } label: { Image(systemName: "arrow.clockwise") }
+                        .disabled(!preferences.allowsLiveActions || (chat.isLoadingCloudCatalogs && cloak.isLoadingRemoteModels) || (!preferences.allowedConnections.allowsRemoteAI && !cloak.isPairedAndConfirmed))
+                        .accessibilityLabel("Refresh available models")
+                }
+            }
+            .task {
+                if cloak.isPairedAndConfirmed, cloak.remoteModels.isEmpty, preferences.allowsLiveActions {
+                    _ = try? await cloak.fetchRemoteModels()
                 }
             }
         }.sensoryFeedback(.selection, trigger: pickedRoute).regentSheet(detents: [.fraction(0.82), .large])
+    }
+
+    private var hybridCascadeSubtitle: String {
+        if preferences.allowedConnections == .localOnly {
+            return "Paired Desktop (LAN) → On-Device Inkling (MLX). Cloud & Tailscale blocked."
+        }
+        return "Paired Desktop (LAN/Tailscale) → On-Device Inkling (MLX) → Privacy-Shielded Cloud."
     }
 
     private func selectRoute(_ route: InferenceRoute) { pickedRoute += 1; chat.requestRouteChange(route, for: threadID); dismiss() }

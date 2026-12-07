@@ -3,6 +3,7 @@ import Foundation
 import LocalAuthentication
 import Network
 import Observation
+import os
 import OSLog
 import RegentsCore
 import RegentsPrivateCloud
@@ -152,6 +153,8 @@ final class CloakCompanionTransport {
     private(set) var walletsSummary: CloakLocalWalletsSummary?
     private(set) var controlStatus: CloakRemoteControlStatus?
     private(set) var pendingApprovals: [CloakRemoteApprovalRequest] = []
+    private(set) var remoteModels: [CloakMeshModel] = []
+    private(set) var isLoadingRemoteModels = false
     private(set) var isRefreshing = false
     private(set) var isBrowsingLAN = false
     var lastError: String?
@@ -367,7 +370,7 @@ final class CloakCompanionTransport {
     }
 
     func disconnectLocally() {
-        CloakCompanionKeychain.deletePairedEndpointAsync(); pairedMac = nil; walletsSummary = nil; controlStatus = nil; pendingApprovals = []; activeRoute = .offline
+        CloakCompanionKeychain.deletePairedEndpointAsync(); pairedMac = nil; walletsSummary = nil; controlStatus = nil; pendingApprovals = []; remoteModels = []; activeRoute = .offline
     }
 
     // MARK: - Companion & Screenshot Endpoints
@@ -378,9 +381,25 @@ final class CloakCompanionTransport {
         async let s: CloakLocalWalletsSummary? = try? await fetchWalletsSummary()
         async let a: [CloakRemoteApprovalRequest]? = try? await fetchPendingApprovals()
         async let c: CloakRemoteControlStatus? = try? await fetchControlStatus()
+        async let m: [CloakMeshModel]? = try? await fetchRemoteModels()
         if let summary = await s { walletsSummary = summary }
         if let approvals = await a { pendingApprovals = approvals.filter { $0.status == .pending && !$0.isExpired() } }
         if let control = await c { controlStatus = control }
+        if let models = await m { remoteModels = models }
+    }
+
+    func fetchRemoteModels() async throws -> [CloakMeshModel] {
+        isLoadingRemoteModels = true; defer { isLoadingRemoteModels = false }
+        let res: CloakMeshModelsResponse = try await requestJSON(
+            method: "GET",
+            path: "models",
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to list remote models."
+        )
+        try res.validateRedaction()
+        let sorted = CloakMeshModel.sortedCatalog(res.models)
+        remoteModels = sorted
+        return sorted
     }
 
     func fetchControlStatus() async throws -> CloakRemoteControlStatus {
@@ -470,19 +489,87 @@ final class CloakCompanionTransport {
                                     notFoundMessage: "This screenshot is no longer available. Search again.", responseLimit: 1_480_000)
     }
 
-    func streamChatTurn(_ request: CloakChatTurnRequest) -> AsyncThrowingStream<StreamEvent, any Error> {
+    func streamChatTurn(_ request: CloakChatTurnRequest) -> AsyncThrowingStream<CloakStreamEvent, any Error> {
         AsyncThrowingStream { continuation in
             let task = Task { @MainActor [weak self] in
                 guard let self else { continuation.finish(throwing: CloakCompanionTransportError.notPaired); return }
-                do {
-                    let res = try await self.sendChatTurn(request)
-                    continuation.yield(.text(res.answer))
-                    continuation.yield(.completed(GenerationMetrics(tokensPerSecond: nil, timeToFirstTokenSeconds: Double(res.latencyMs) / 1000.0)))
-                    continuation.finish()
-                } catch { continuation.finish(throwing: error) }
+                guard let mac = self.pairedMac, mac.confirmed else {
+                    continuation.finish(throwing: CloakCompanionTransportError.notPaired); return
+                }
+                let allowTailscale = self.allowedConnectionsProvider() != .localOnly
+                let candidates = mac.resolvedCandidates(discoveredMacs: [], preferLAN: true, allowTailscale: allowTailscale)
+                guard !candidates.isEmpty else {
+                    self.activeRoute = .offline
+                    continuation.finish(throwing: CloakCompanionTransportError.unreachable(mac.deviceName))
+                    return
+                }
+                let session = self.session
+                for candidate in candidates {
+                    let receivedFlag = OSAllocatedUnfairLock(initialState: false)
+                    do {
+                        try await Self.runMeshStreamCandidate(
+                            origin: candidate.origin,
+                            bearerToken: mac.token,
+                            request: request,
+                            session: session
+                        ) { event in
+                            receivedFlag.withLock { $0 = true }
+                            continuation.yield(event)
+                        }
+                        self.recordActiveRoute(candidate.route)
+                        continuation.finish()
+                        return
+                    } catch is CancellationError {
+                        continuation.finish(throwing: CancellationError())
+                        return
+                    } catch let error as URLError where error.code == .cancelled {
+                        continuation.finish(throwing: CancellationError())
+                        return
+                    } catch let streamErr as CloakMeshStreamError {
+                        switch streamErr {
+                        case .unauthorized:
+                            self.disconnectLocally()
+                            continuation.finish(throwing: CloakCompanionTransportError.unauthorized)
+                        case .forbidden(let msg):
+                            continuation.finish(throwing: CloakCompanionTransportError.forbidden(msg))
+                        case .notFound(let msg):
+                            continuation.finish(throwing: CloakCompanionTransportError.notFound(msg))
+                        case .serverError(let code, let detail):
+                            continuation.finish(throwing: CloakCompanionTransportError.serverError(code, detail))
+                        }
+                        return
+                    } catch {
+                        let hadEvents = receivedFlag.withLock { $0 }
+                        if hadEvents {
+                            continuation.finish(throwing: error)
+                            return
+                        }
+                        Self.logger.info("Cloak SSE candidate \(candidate.route.rawValue, privacy: .public) failed for /chat/stream")
+                    }
+                }
+                self.activeRoute = .offline
+                continuation.finish(throwing: CloakCompanionTransportError.unreachable(mac.deviceName))
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    @concurrent
+    private static func runMeshStreamCandidate(
+        origin: URL,
+        bearerToken: String,
+        request: CloakChatTurnRequest,
+        session: URLSession,
+        onEvent: @escaping @Sendable (CloakStreamEvent) -> Void
+    ) async throws {
+        try await CloakMeshStreamClient.streamFromOrigin(
+            origin: origin,
+            bearerToken: bearerToken,
+            request: request,
+            session: session,
+            timeoutInterval: 120,
+            onEvent: onEvent
+        )
     }
 
     // MARK: - Generic JSON & LAN-First / Tailscale-Fallback Execution
@@ -580,6 +667,10 @@ final class CloakCompanionTransport {
             tailscaleOrigin: URL(string: "https://sean-mac-studio.tail1234.ts.net:8443"), token: "preview-device-token", invitation: nil, confirmed: true, lastResolvedRoute: .lan, platform: platform
         )
         activeRoute = .lan; walletsSummary = summary; pendingApprovals = approvals
+        remoteModels = [
+            CloakMeshModel(id: "qwen3.5-27b-q4", name: "Qwen 3.5 27B", family: "qwen", sizeBytes: 17_400_000_000, loaded: true, pinned: true, capabilities: ["tools", "reasoning"], quant: "Q4_K_M"),
+            CloakMeshModel(id: "llama3.3-70b-q4", name: "Llama 3.3 70B", family: "llama", sizeBytes: 42_500_000_000, loaded: false, pinned: false, capabilities: ["tools"], quant: "Q4_K_M"),
+        ]
         controlStatus = control ?? CloakRemoteControlStatus(
             platform: platform, deviceName: deviceName, securityProfile: summary.securityProfile, appsPaused: false, connectedAppCount: 2,
             earn: .init(providers: [

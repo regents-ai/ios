@@ -859,3 +859,549 @@ public struct CloakControlSecurityProfileRequest: Codable, Sendable, Equatable {
     public let securityProfile: String
     public init(securityProfile: String) { self.securityProfile = securityProfile }
 }
+
+// MARK: - Cloak Mesh Remote Models (`GET /v1/models`) & SSE Streaming (`POST /v1/chat/stream`)
+
+public struct CloakMeshModel: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let name: String
+    public let family: String
+    public let sizeBytes: Int64
+    public let loaded: Bool
+    public let pinned: Bool
+    public let capabilities: [String]
+    public let quant: String?
+
+    public init(
+        id: String,
+        name: String,
+        family: String = "",
+        sizeBytes: Int64 = 0,
+        loaded: Bool = false,
+        pinned: Bool = false,
+        capabilities: [String] = [],
+        quant: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.family = family
+        self.sizeBytes = max(0, sizeBytes)
+        self.loaded = loaded
+        self.pinned = pinned
+        self.capabilities = capabilities
+        self.quant = quant?.trimmedOrNil
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, family, sizeBytes, size_bytes, loaded, pinned, capabilities, quant
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)?.trimmedOrNil ?? id
+        family = try c.decodeIfPresent(String.self, forKey: .family) ?? ""
+        sizeBytes = max(0, try c.decodeIfPresent(Int64.self, forKey: .sizeBytes) ?? c.decodeIfPresent(Int64.self, forKey: .size_bytes) ?? 0)
+        loaded = try c.decodeIfPresent(Bool.self, forKey: .loaded) ?? false
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        capabilities = try c.decodeIfPresent([String].self, forKey: .capabilities) ?? []
+        quant = try c.decodeIfPresent(String.self, forKey: .quant)?.trimmedOrNil
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(family, forKey: .family)
+        try c.encode(sizeBytes, forKey: .sizeBytes)
+        try c.encode(loaded, forKey: .loaded)
+        try c.encode(pinned, forKey: .pinned)
+        try c.encode(capabilities, forKey: .capabilities)
+        try c.encodeIfPresent(quant, forKey: .quant)
+    }
+
+    public func validateRedaction() throws {
+        for field in [id, name, family, quant ?? ""] + capabilities {
+            if let first = SecretTripwire.scan(field).first {
+                throw CloakCompanionValidationError.redactionViolation(first.kind)
+            }
+            let lower = field.lowercased()
+            if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("c:\\users\\") || lower.contains("file://") {
+                throw CloakCompanionValidationError.redactionViolation("Local filesystem path")
+            }
+        }
+    }
+
+    public static func sortedCatalog(_ models: [CloakMeshModel]) -> [CloakMeshModel] {
+        models.sorted { lhs, rhs in
+            if lhs.pinned != rhs.pinned { return lhs.pinned }
+            if lhs.loaded != rhs.loaded { return lhs.loaded }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+}
+
+public struct CloakMeshModelsResponse: Codable, Sendable, Equatable {
+    public let models: [CloakMeshModel]
+
+    public init(models: [CloakMeshModel]) {
+        self.models = models
+    }
+
+    enum CodingKeys: String, CodingKey { case models, data }
+
+    public init(from decoder: any Decoder) throws {
+        if let single = try? decoder.singleValueContainer(), let array = try? single.decode([CloakMeshModel].self) {
+            models = array
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let list = try c.decodeIfPresent([CloakMeshModel].self, forKey: .models) {
+            models = list
+        } else if let list = try c.decodeIfPresent([CloakMeshModel].self, forKey: .data) {
+            models = list
+        } else {
+            models = []
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(models, forKey: .models)
+    }
+
+    public func validateRedaction() throws {
+        for model in models { try model.validateRedaction() }
+    }
+}
+
+public struct CloakStreamMeta: Codable, Sendable, Equatable {
+    public let route: String
+    public let model: String
+    public let darkbloomYielded: Bool
+
+    public init(route: String, model: String, darkbloomYielded: Bool = false) {
+        self.route = route
+        self.model = model
+        self.darkbloomYielded = darkbloomYielded
+    }
+
+    enum CodingKeys: String, CodingKey { case route, model, darkbloomYielded }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        route = try c.decodeIfPresent(String.self, forKey: .route) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        darkbloomYielded = try c.decodeIfPresent(Bool.self, forKey: .darkbloomYielded) ?? false
+    }
+}
+
+public struct CloakStreamDelta: Codable, Sendable, Equatable {
+    public let text: String
+
+    public init(text: String) {
+        self.text = text
+    }
+
+    enum CodingKeys: String, CodingKey { case text }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+    }
+}
+
+public struct CloakStreamDone: Codable, Sendable, Equatable {
+    public let reply: String
+    public let route: String
+    public let model: String
+    public let usedFolderIDs: [String]
+    public let latencyMs: Int
+    public let signature: String?
+
+    public init(
+        reply: String,
+        route: String,
+        model: String,
+        usedFolderIDs: [String] = [],
+        latencyMs: Int = 0,
+        signature: String? = nil
+    ) {
+        self.reply = reply
+        self.route = route
+        self.model = model
+        self.usedFolderIDs = usedFolderIDs
+        self.latencyMs = latencyMs
+        self.signature = signature
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case reply, route, model, usedFolderIDs, latencyMs, signature
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        reply = try c.decodeIfPresent(String.self, forKey: .reply) ?? ""
+        route = try c.decodeIfPresent(String.self, forKey: .route) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        usedFolderIDs = try c.decodeIfPresent([String].self, forKey: .usedFolderIDs) ?? []
+        latencyMs = try c.decodeIfPresent(Int.self, forKey: .latencyMs) ?? 0
+        signature = try c.decodeIfPresent(String.self, forKey: .signature)
+    }
+}
+
+public struct CloakStreamErrorPayload: Codable, Sendable, Equatable {
+    public let message: String
+    public let code: String?
+
+    public init(message: String, code: String? = nil) {
+        self.message = message
+        self.code = code
+    }
+
+    enum CodingKeys: String, CodingKey { case error, message, code }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        message = try c.decodeIfPresent(String.self, forKey: .message)?.trimmedOrNil
+            ?? c.decodeIfPresent(String.self, forKey: .error)?.trimmedOrNil
+            ?? "Cloak Desktop stream failed."
+        code = try c.decodeIfPresent(String.self, forKey: .code)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(message, forKey: .message)
+        try c.encodeIfPresent(code, forKey: .code)
+    }
+}
+
+public enum CloakStreamEvent: Sendable, Equatable {
+    case meta(CloakStreamMeta)
+    case delta(CloakStreamDelta)
+    case done(CloakStreamDone)
+    case error(CloakStreamErrorPayload)
+}
+
+/// Incremental SSE parser for Cloak Mesh `/v1/chat/stream` (`event: meta|delta|done|error`).
+public struct CloakSSEParser: Sendable {
+    private var lineBuffer = Data()
+    private var currentEventName: String?
+    private var dataLines: [String] = []
+
+    public init() {}
+
+    public mutating func append(_ chunk: Data) -> [CloakStreamEvent] {
+        var events: [CloakStreamEvent] = []
+        for byte in chunk {
+            if byte != UInt8(ascii: "\n") {
+                lineBuffer.append(byte)
+                continue
+            }
+            if lineBuffer.last == UInt8(ascii: "\r") {
+                lineBuffer.removeLast()
+            }
+            let line = String(decoding: lineBuffer, as: UTF8.self)
+            lineBuffer.removeAll(keepingCapacity: true)
+            if let parsed = processLine(line) {
+                events.append(parsed)
+            }
+        }
+        return events
+    }
+
+    public mutating func finish() -> [CloakStreamEvent] {
+        var events: [CloakStreamEvent] = []
+        if !lineBuffer.isEmpty {
+            if lineBuffer.last == UInt8(ascii: "\r") { lineBuffer.removeLast() }
+            let line = String(decoding: lineBuffer, as: UTF8.self)
+            lineBuffer.removeAll(keepingCapacity: true)
+            if let parsed = processLine(line) { events.append(parsed) }
+        }
+        if let flushed = flushFrame() {
+            events.append(flushed)
+        }
+        return events
+    }
+
+    private mutating func processLine(_ line: String) -> CloakStreamEvent? {
+        if line.isEmpty {
+            return flushFrame()
+        }
+        if line.hasPrefix(":") {
+            return nil
+        }
+        if line.hasPrefix("event:") {
+            let value = line.dropFirst(6)
+            currentEventName = String(value.hasPrefix(" ") ? value.dropFirst() : value)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            return nil
+        }
+        if line.hasPrefix("data:") {
+            let value = line.dropFirst(5)
+            dataLines.append(String(value.hasPrefix(" ") ? value.dropFirst() : value))
+            return nil
+        }
+        return nil
+    }
+
+    private mutating func flushFrame() -> CloakStreamEvent? {
+        defer {
+            currentEventName = nil
+            dataLines.removeAll(keepingCapacity: true)
+        }
+        guard !dataLines.isEmpty else { return nil }
+        let payloadString = dataLines.joined(separator: "\n")
+        let payloadData = Data(payloadString.utf8)
+        let eventName = currentEventName ?? "delta"
+        switch eventName {
+        case "meta":
+            guard let meta = try? RegentsJSON.decode(CloakStreamMeta.self, from: payloadData) else { return nil }
+            return .meta(meta)
+        case "delta":
+            guard let delta = try? RegentsJSON.decode(CloakStreamDelta.self, from: payloadData) else { return nil }
+            return .delta(delta)
+        case "done":
+            guard let done = try? RegentsJSON.decode(CloakStreamDone.self, from: payloadData) else { return nil }
+            return .done(done)
+        case "error":
+            if let err = try? RegentsJSON.decode(CloakStreamErrorPayload.self, from: payloadData) {
+                return .error(err)
+            }
+            return .error(CloakStreamErrorPayload(message: payloadString.trimmedOrNil ?? "Cloak Desktop stream failed."))
+        default:
+            return nil
+        }
+    }
+}
+
+public enum CloakMeshStreamError: Error, LocalizedError, Sendable, Equatable {
+    case unauthorized
+    case forbidden(String)
+    case notFound(String)
+    case serverError(Int, String?)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unauthorized: "Cloak Desktop disconnected this iPhone. Scan a fresh pairing QR to reconnect."
+        case .forbidden(let msg), .notFound(let msg): msg
+        case .serverError(_, let detail): detail ?? "Cloak Desktop could not complete this streaming turn."
+        }
+    }
+}
+
+/// Shared SSE stream runner (`POST /v1/chat/stream`) with automatic transparent `404` fallback to `POST /v1/chat/turn`.
+public enum CloakMeshStreamClient {
+    public static func streamFromOrigin(
+        origin: URL,
+        bearerToken: String,
+        request: CloakChatTurnRequest,
+        session: URLSession,
+        timeoutInterval: TimeInterval = 120,
+        onEvent: @Sendable (CloakStreamEvent) -> Void
+    ) async throws {
+        let encodedBody = try RegentsJSON.encode(request)
+        var streamReq = URLRequest(url: origin.appendingPathComponent("v1").appendingPathComponent("chat").appendingPathComponent("stream"))
+        streamReq.httpMethod = "POST"
+        streamReq.httpBody = encodedBody
+        streamReq.timeoutInterval = timeoutInterval
+        streamReq.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        streamReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        streamReq.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+
+        let (bytes, response) = try await session.bytes(for: streamReq)
+        defer { bytes.task.cancel() }
+
+        guard let http = response as? HTTPURLResponse, response.url == streamReq.url else {
+            throw CloakMeshStreamError.serverError(0, "Unexpected response from Cloak Desktop.")
+        }
+
+        if http.statusCode == 404 {
+            bytes.task.cancel()
+            try await fallbackTurnFromOrigin(
+                origin: origin,
+                bearerToken: bearerToken,
+                encodedBody: encodedBody,
+                session: session,
+                timeoutInterval: min(timeoutInterval, 80),
+                onEvent: onEvent
+            )
+            return
+        }
+
+        guard (200...299).contains(http.statusCode) else {
+            var errData = Data()
+            for try await byte in bytes {
+                errData.append(byte)
+                if errData.count >= 16_384 { break }
+            }
+            throw mapHTTPError(statusCode: http.statusCode, data: errData)
+        }
+
+        var parser = CloakSSEParser()
+        var lineBatch = Data()
+        lineBatch.reserveCapacity(512)
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            lineBatch.append(byte)
+            if byte == UInt8(ascii: "\n") || lineBatch.count >= 512 {
+                let events = parser.append(lineBatch)
+                lineBatch.removeAll(keepingCapacity: true)
+                for event in events { onEvent(event) }
+            }
+        }
+        if !lineBatch.isEmpty {
+            for event in parser.append(lineBatch) { onEvent(event) }
+        }
+        for event in parser.finish() { onEvent(event) }
+    }
+
+    private static func fallbackTurnFromOrigin(
+        origin: URL,
+        bearerToken: String,
+        encodedBody: Data,
+        session: URLSession,
+        timeoutInterval: TimeInterval,
+        onEvent: @Sendable (CloakStreamEvent) -> Void
+    ) async throws {
+        var turnReq = URLRequest(url: origin.appendingPathComponent("v1").appendingPathComponent("chat").appendingPathComponent("turn"))
+        turnReq.httpMethod = "POST"
+        turnReq.httpBody = encodedBody
+        turnReq.timeoutInterval = timeoutInterval
+        turnReq.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        turnReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        let (data, response) = try await session.data(for: turnReq)
+        guard let http = response as? HTTPURLResponse, response.url == turnReq.url else {
+            throw CloakMeshStreamError.serverError(0, "Unexpected response from Cloak Desktop.")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw mapHTTPError(statusCode: http.statusCode, data: data)
+        }
+        let decoded = try RegentsJSON.decode(CloakChatTurnResponse.self, from: data)
+        onEvent(.meta(CloakStreamMeta(route: decoded.route, model: decoded.model, darkbloomYielded: false)))
+        if !decoded.answer.isEmpty {
+            onEvent(.delta(CloakStreamDelta(text: decoded.answer)))
+        }
+        onEvent(.done(CloakStreamDone(
+            reply: decoded.answer,
+            route: decoded.route,
+            model: decoded.model,
+            usedFolderIDs: decoded.groundedFolderNames,
+            latencyMs: decoded.latencyMs,
+            signature: nil
+        )))
+    }
+
+    private static func mapHTTPError(statusCode: Int, data: Data) -> CloakMeshStreamError {
+        struct ErrorPayload: Decodable { let error, message: String? }
+        let payload = try? RegentsJSON.decode(ErrorPayload.self, from: data)
+        let detail = payload?.error ?? payload?.message
+        switch statusCode {
+        case 401: return .unauthorized
+        case 403: return .forbidden(detail ?? "Cloak rejected this request due to security checks.")
+        case 404: return .notFound(detail ?? "Chat endpoint not available on paired Cloak Desktop.")
+        default: return .serverError(statusCode, detail)
+        }
+    }
+}
+
+// MARK: - Automatic Hybrid Inference Cascade
+
+public struct CloakHybridCascadeContext: Sendable, Equatable {
+    public let allowedConnections: AllowedConnectionsPolicy
+    public let isPairedDesktopConfirmed: Bool
+    public let desktopActiveRoute: CloakTransportRoute
+    public let hasLANOrigin: Bool
+    public let hasTailscaleOrigin: Bool
+    public let preferredDesktopModel: String?
+    public let isOnDeviceInklingInstalled: Bool
+    public let onDeviceEffort: ReasoningEffort
+    public let fallbackCloudRoute: InferenceRoute?
+
+    public init(
+        allowedConnections: AllowedConnectionsPolicy,
+        isPairedDesktopConfirmed: Bool,
+        desktopActiveRoute: CloakTransportRoute,
+        hasLANOrigin: Bool,
+        hasTailscaleOrigin: Bool,
+        preferredDesktopModel: String? = nil,
+        isOnDeviceInklingInstalled: Bool,
+        onDeviceEffort: ReasoningEffort = .medium,
+        fallbackCloudRoute: InferenceRoute? = nil
+    ) {
+        self.allowedConnections = allowedConnections
+        self.isPairedDesktopConfirmed = isPairedDesktopConfirmed
+        self.desktopActiveRoute = desktopActiveRoute
+        self.hasLANOrigin = hasLANOrigin
+        self.hasTailscaleOrigin = hasTailscaleOrigin
+        self.preferredDesktopModel = preferredDesktopModel?.trimmedOrNil
+        self.isOnDeviceInklingInstalled = isOnDeviceInklingInstalled
+        self.onDeviceEffort = onDeviceEffort
+        self.fallbackCloudRoute = fallbackCloudRoute
+    }
+}
+
+public enum CloakHybridCascadeDecision: Sendable, Equatable {
+    case cloakDesktop(
+        modelID: String?,
+        transportRoute: CloakTransportRoute,
+        fallbackToLocalInkling: Bool,
+        fallbackCloudRoute: InferenceRoute?
+    )
+    case onDeviceInkling(effort: ReasoningEffort)
+    case privateCloud(InferenceRoute)
+    case unavailable(String)
+}
+
+public enum CloakHybridCascadePlanner {
+    /// Selects the deterministic local-first inference route for Auto / Hybrid mode:
+    /// 1. Paired Cloak Desktop / GPU Rig when reachable (LAN-only under `.localOnly`, LAN -> Tailscale otherwise).
+    /// 2. On-Device Inkling (MLX) when installed (zero-network, private).
+    /// 3. Privacy-Shielded Cloud (Venice TEE / Boundless) ONLY when `allowedConnections != .localOnly` and neither local option is available.
+    public static func plan(_ ctx: CloakHybridCascadeContext) -> CloakHybridCascadeDecision {
+        let allowedCloudFallback: InferenceRoute? = {
+            guard ctx.allowedConnections.allowsRemoteAI,
+                  let route = ctx.fallbackCloudRoute,
+                  route.privacyBoundary.leavesDevice else { return nil }
+            return route
+        }()
+
+        if ctx.isPairedDesktopConfirmed {
+            let desktopRoute: CloakTransportRoute? = switch ctx.allowedConnections {
+            case .localOnly:
+                (ctx.desktopActiveRoute == .lan && ctx.hasLANOrigin) ? .lan : nil
+            case .cloudAllowed:
+                switch ctx.desktopActiveRoute {
+                case .lan where ctx.hasLANOrigin: .lan
+                case .tailscale where ctx.hasTailscaleOrigin: .tailscale
+                case .lan where ctx.hasTailscaleOrigin: .tailscale
+                case .tailscale where ctx.hasLANOrigin: .lan
+                default: nil
+                }
+            }
+            if let desktopRoute {
+                return .cloakDesktop(
+                    modelID: ctx.preferredDesktopModel,
+                    transportRoute: desktopRoute,
+                    fallbackToLocalInkling: ctx.isOnDeviceInklingInstalled,
+                    fallbackCloudRoute: allowedCloudFallback
+                )
+            }
+        }
+
+        if ctx.isOnDeviceInklingInstalled {
+            return .onDeviceInkling(effort: ctx.onDeviceEffort)
+        }
+
+        if let cloud = allowedCloudFallback {
+            return .privateCloud(cloud)
+        }
+
+        if ctx.allowedConnections == .localOnly {
+            return .unavailable("No local model is ready. Install On-Device Inkling or connect to your paired Cloak Desktop over local Wi-Fi.")
+        }
+        return .unavailable("No inference backend is available. Install Inkling, connect Cloak Desktop, or configure Venice / Boundless in Settings.")
+    }
+}

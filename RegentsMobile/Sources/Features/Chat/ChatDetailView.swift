@@ -21,6 +21,7 @@ struct ChatDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(NavigationRouter.self) private var router
     @Environment(ChatStore.self) private var chat
+    @Environment(CloakCompanionStore.self) private var cloak
     @Environment(WalletStore.self) private var wallet
     @Environment(RegentPreferences.self) private var preferences
     let thread: ChatThread, modelTitle: String, openControlDeck: () -> Void, draft: ChatDraft
@@ -148,6 +149,9 @@ struct ChatDetailView: View {
     private func streamingStatus(for msg: ChatMessage) -> String? {
         guard chat.streamingMessageID == msg.id else { return nil }
         if !msg.text.isEmpty { return "Answering…" }
+        if thread.route.isPairedMac || (thread.route.isHybridAuto && cloak.isPairedAndConfirmed && cloak.activeRoute != .offline) {
+            return "Streaming from \(cloak.pairedDeviceName)…"
+        }
         guard chat.engineSnapshot.generationID == msg.id else { return "Preparing response…" }
         switch chat.engineSnapshot.phase {
         case .loading: return chat.engineSnapshot.loadProgress ?? "Loading model…"; case .preparingPrompt: return "Reading prompt…"
@@ -352,6 +356,23 @@ private struct ChatMessageRow: View, Equatable {
             }
         case .assistant:
             VStack(alignment: .leading, spacing: RegentSpacing.compact) {
+                if message.darkbloomYielded || (thread.route.isHybridAuto && message.answerModel != nil) {
+                    HStack(spacing: RegentSpacing.xs) {
+                        if thread.route.isHybridAuto, let resolvedModel = message.answerModel?.trimmingCharacters(in: .whitespacesAndNewlines), !resolvedModel.isEmpty {
+                            Label(resolvedModel, systemImage: "cpu")
+                                .font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                                .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
+                                .background(Color.regentSurface, in: Capsule())
+                        }
+                        if message.darkbloomYielded {
+                            Label("Darkbloom yielded", systemImage: "bolt.shield")
+                                .font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess)
+                                .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
+                                .background(Color.regentTintFill(Color.regentSuccess), in: Capsule())
+                                .accessibilityLabel("Darkbloom idle earn paused for your turn")
+                        }
+                    }
+                }
                 if let thinking = message.thinking, !thinking.isEmpty {
                     disclosureCard(isExpanded: $showThinking, title: "Reasoning", symbol: "brain", tone: Color.regentTextMuted, text: thinking, font: .regentBody(13, relativeTo: .footnote))
                 }

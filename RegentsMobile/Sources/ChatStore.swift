@@ -206,7 +206,7 @@ final class ChatStore {
     func flushForBackground() async { stopStreaming(interruption: .background); if state.hasUnsavedHistoryChanges { persistThreads() }; await state.persistenceActor.flush(); speechPlayer.stop(); await inklingEngine.unload() }
     func handleMemoryWarning() async {
         Self.logger.warning("Received iOS memory warning — evicting on-device Inkling weights"); AnswerTextView.clearCache(); QRCodeView.clearCache()
-        if let a = threads.first(where: { $0.id == streamingThreadID }), case .onDeviceInkling = a.route { stopStreaming(interruption: .memoryPressure) }; await inklingEngine.unload()
+        if let a = threads.first(where: { $0.id == streamingThreadID }), (a.route.isHybridAuto || { if case .onDeviceInkling = a.route { return true }; return false }()) { stopStreaming(interruption: .memoryPressure) }; await inklingEngine.unload()
     }
     func warmUpLocalModel() async { await runModelOp(preview: { self.engineSnapshot.phase = .ready; self.engineSnapshot.footprintCurrentGB = 4.28 }) { try await inklingEngine.prepare(modelDirectory: modelManager.storage.modelDirectory); return "Inkling 2 Mini loaded into RAM." } }
     func ejectLocalModel() async { await runModelOp(preview: { self.engineSnapshot.phase = .unloaded; self.engineSnapshot.footprintCurrentGB = 0.21; self.engineSnapshot.kvCacheTokens = 0; self.engineSnapshot.lastTokensPerSecond = nil; self.engineSnapshot.coldExpertHitRate = nil }) { stopStreaming(); await inklingEngine.unload(); return "Ejected Inkling 2 Mini from RAM." } }
@@ -273,7 +273,16 @@ final class ChatStore {
     func setToolsEnabled(_ enabled: Bool, for threadID: UUID) { mutateThread(threadID) { $0.toolsEnabled = enabled }; Task { await inklingEngine.clearKVCache() } }
     func updateThreadParameters(_ parameters: InferenceParameters, systemPrompt: String, effortOverride: ReasoningEffort?, for threadID: UUID) {
         guard let i = threadIndex(threadID) else { return }; let changed = threads[i].systemPrompt != systemPrompt
-        mutateThread(threadID) { $0.parameters = parameters; $0.systemPrompt = systemPrompt; if let effortOverride, case .onDeviceInkling = $0.route { $0.route = .onDeviceInkling(effort: effortOverride) } }
+        mutateThread(threadID) {
+            $0.parameters = parameters; $0.systemPrompt = systemPrompt
+            if let effortOverride {
+                switch $0.route {
+                case .onDeviceInkling: $0.route = .onDeviceInkling(effort: effortOverride)
+                case .hybridAuto(_, let pref): $0.route = .hybridAuto(effort: effortOverride, preferredDesktopModel: pref)
+                default: break
+                }
+            }
+        }
         if changed { Task { await inklingEngine.clearKVCache() } }
     }
     func forkThread(atMessageID messageID: UUID, in threadID: UUID) { guard let src = threads.first(where: { $0.id == threadID }), let pos = src.messages.firstIndex(where: { $0.id == messageID }) else { return }; insertAndSelect(branch(of: src, messages: Array(src.messages[...pos]))); router?.showToast("Forked chat at selected message.") }
@@ -300,24 +309,81 @@ final class ChatStore {
         }
         streamingMessageID = nil; streamingThreadID = nil; state.streamingRedaction = nil
     }
+    func hybridCascadeDecision(for route: InferenceRoute) -> CloakHybridCascadeDecision? {
+        guard case .hybridAuto(let effort, let preferredDesktopModel) = route else { return nil }
+        let paired = cloakStore?.pairedEndpoint
+        let isPairedConfirmed = cloakStore?.isPairedAndConfirmed == true
+        let hasLAN = paired?.lanOrigin != nil || !(cloakStore?.discoveredMacs.isEmpty ?? true)
+        let hasTailscale = paired?.tailscaleOrigin != nil
+        let isInklingReady = modelInstallState.isInstalled || hardwareStatus.isSimulatorMock
+        return CloakHybridCascadePlanner.plan(CloakHybridCascadeContext(
+            allowedConnections: preferences.allowedConnections,
+            isPairedDesktopConfirmed: isPairedConfirmed,
+            desktopActiveRoute: cloakStore?.activeRoute ?? .offline,
+            hasLANOrigin: hasLAN,
+            hasTailscaleOrigin: hasTailscale,
+            preferredDesktopModel: preferredDesktopModel,
+            isOnDeviceInklingInstalled: isInklingReady,
+            onDeviceEffort: effort,
+            fallbackCloudRoute: defaultCloudFallbackRoute()
+        ))
+    }
+
+    private func defaultCloudFallbackRoute() -> InferenceRoute? {
+        guard preferences.allowedConnections.allowsRemoteAI else { return nil }
+        if let tee = veniceModels.first(where: { $0.tier == .tee }) {
+            return .venice(modelID: tee.id, modelName: tee.name, tier: .tee)
+        }
+        if let priv = veniceModels.first(where: { $0.tier == .private }) {
+            return .venice(modelID: priv.id, modelName: priv.name, tier: .private)
+        }
+        let bURL = preferences.boundlessGatewayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bKey = preferences.boundlessGatewayKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let b = boundlessModels.first, URL(string: bURL) != nil, !bKey.isEmpty {
+            return .boundless(modelID: b.id, modelName: b.displayName)
+        }
+        let hasVeniceAuth = !preferences.veniceAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || wallet?.isSignedIn == true
+        if hasVeniceAuth {
+            return .venice(modelID: "llama-3.3-70b", modelName: "Llama 3.3 70B", tier: .private)
+        }
+        return nil
+    }
+
     func sendUserMessage(_ text: String, attachments: [LocalAttachment] = [], in threadID: UUID) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines); guard (!trimmed.isEmpty || !attachments.isEmpty), var thread = threads.first(where: { $0.id == threadID }) else { return }
-        if thread.route.privacyBoundary.leavesDevice && !attachments.isEmpty { router?.errorMessage = "Attachments stay on this device. Remove them or choose Inkling to send."; return }
+        let willEscalateToCloud: Bool = {
+            if thread.route.privacyBoundary.leavesDevice { return true }
+            if case .privateCloud = hybridCascadeDecision(for: thread.route) { return true }
+            return false
+        }()
+        if willEscalateToCloud && !attachments.isEmpty { router?.errorMessage = "Attachments stay on this device. Remove them or choose Inkling to send."; return }
         thread.messages.append(ChatMessage(role: .user, text: trimmed, attachments: attachments))
         if thread.title == "New Chat" { thread.title = String((trimmed.isEmpty ? attachments.first?.name ?? "Attachment" : trimmed).prefix(42)) }
         dispatch(ProposedTurn(thread: thread, sourceID: threadID, clearsDraft: true))
     }
     private func dispatch(_ turn: ProposedTurn) {
         var prepared: PreparedCloudRequest?
+        var effectiveCloudRoute: InferenceRoute?
         if turn.thread.route.privacyBoundary.leavesDevice {
-            guard requireRemoteAI(for: turn.thread.route) else { return }
-            do { prepared = try prepareCloudRequest(for: turn.thread) } catch { router?.errorMessage = error.localizedDescription; return }
+            effectiveCloudRoute = turn.thread.route
+        } else if let decision = hybridCascadeDecision(for: turn.thread.route) {
+            switch decision {
+            case .privateCloud(let cloudRoute): effectiveCloudRoute = cloudRoute
+            case .unavailable(let reason): router?.errorMessage = reason; return
+            case .cloakDesktop, .onDeviceInkling: break
+            }
+        }
+        if let cloudRoute = effectiveCloudRoute {
+            guard requireRemoteAI(for: cloudRoute) else { return }
+            var cloudThread = turn.thread; cloudThread.route = cloudRoute
+            do { prepared = try prepareCloudRequest(for: cloudThread) } catch { router?.errorMessage = error.localizedDescription; return }
             if preferences.reviewBeforeCloudSend, let source = threads.first(where: { $0.id == turn.sourceID }) { state.pendingTurn = (turn, source); pendingCloudReview = prepared; onRequestCloudReview?(); return }
         }
         commit(turn, cloudPrepared: prepared)
     }
     private func commit(_ turn: ProposedTurn, cloudPrepared: PreparedCloudRequest?) {
-        guard let idx = threadIndex(turn.sourceID), (cloudPrepared == nil || requireRemoteAI(for: turn.thread.route)) else { return }
+        let checkRoute = cloudPrepared?.route ?? turn.thread.route
+        guard let idx = threadIndex(turn.sourceID), (cloudPrepared == nil || requireRemoteAI(for: checkRoute)) else { return }
         stopStreaming(); var thread = turn.thread; thread.updatedAt = Date()
         if thread.id == turn.sourceID { threads[idx].messages = thread.messages; threads[idx].updatedAt = thread.updatedAt; if threads[idx].title == "New Chat" { threads[idx].title = thread.title } } else { insertAndSelect(thread, persist: false) }
         if turn.clearsDraft { state.drafts[turn.sourceID]?.text = ""; state.drafts[turn.sourceID]?.attachments = [] }
@@ -356,37 +422,87 @@ final class ChatStore {
         var cloudPrepared = initialCloudPrepared
         for round in 0 ..< maxToolRounds {
             guard !Task.isCancelled, let idx = threadIndex(threadID) else { return }
-            let thread = threads[idx], isCloud = thread.route.privacyBoundary.leavesDevice, tools = thread.toolsEnabled ? RegentsToolSpec.assistantCatalog : []
+            let thread = threads[idx], tools = thread.toolsEnabled ? RegentsToolSpec.assistantCatalog : []
+            let effectiveRoute: InferenceRoute
+            var hybridFallbackInklingEffort: ReasoningEffort?
+            var hybridFallbackCloudRoute: InferenceRoute?
+
+            if case .hybridAuto(let effort, _) = thread.route {
+                if round == 0, let initial = cloudPrepared {
+                    effectiveRoute = initial.route
+                } else if let decision = hybridCascadeDecision(for: thread.route) {
+                    switch decision {
+                    case .cloakDesktop(let modelID, _, let canFallbackInkling, let cloudFallback):
+                        effectiveRoute = .cloakMac(modelName: modelID ?? "")
+                        if canFallbackInkling { hybridFallbackInklingEffort = effort }
+                        hybridFallbackCloudRoute = cloudFallback
+                    case .onDeviceInkling(let resolvedEffort):
+                        effectiveRoute = .onDeviceInkling(effort: resolvedEffort)
+                    case .privateCloud(let cloudRoute):
+                        effectiveRoute = cloudRoute
+                    case .unavailable(let reason):
+                        router?.errorMessage = reason; return
+                    }
+                } else {
+                    effectiveRoute = .onDeviceInkling(effort: effort)
+                }
+            } else {
+                effectiveRoute = thread.route
+            }
+
+            let isCloud = effectiveRoute.privacyBoundary.leavesDevice
             let promptMessages: [ChatMessage]; let preparedRequest: PreparedCloudRequest?
             if isCloud {
-                let p: PreparedCloudRequest; if round == 0, let initial = cloudPrepared { p = initial; cloudPrepared = nil } else { do { p = try prepareCloudRequest(for: thread) } catch { router?.errorMessage = error.localizedDescription; return } }
+                let p: PreparedCloudRequest
+                if round == 0, let initial = cloudPrepared { p = initial; cloudPrepared = nil }
+                else {
+                    var cloudThread = thread; cloudThread.route = effectiveRoute
+                    do { p = try prepareCloudRequest(for: cloudThread) } catch { router?.errorMessage = error.localizedDescription; return }
+                }
                 state.streamingRedaction = p.redactionMap; preparedRequest = p; promptMessages = p.wireMessages.map { ChatMessage(role: ChatRole(rawValue: $0.role) ?? .user, text: $0.content) }
             } else {
                 preparedRequest = nil; var msgs = thread.messages.filter { !$0.wasStopped || !$0.text.isEmpty }; let sys = buildSystemPrompt(for: thread, includeLocalMemory: true); if !sys.isEmpty { msgs.insert(ChatMessage(role: .system, text: sys), at: 0) }; promptMessages = msgs
             }
-            let assistantID = UUID(); streamingMessageID = assistantID; var reply = ChatMessage(id: assistantID, role: .assistant, text: ""); reply.answerModel = thread.route.displayTitle; threads[idx].messages.append(reply); var emittedToolCalls: [ChatToolCall] = []
+            let assistantID = UUID(); streamingMessageID = assistantID; var reply = ChatMessage(id: assistantID, role: .assistant, text: ""); reply.answerModel = effectiveRoute.displayTitle; threads[idx].messages.append(reply); var emittedToolCalls: [ChatToolCall] = []
             do {
-                let stream = try await makeInferenceStream(threadID: threadID, messageID: assistantID, route: thread.route, messages: promptMessages, tools: tools, parameters: thread.parameters) { [weak self] in if let preparedRequest { await self?.recordSentRequest(preparedRequest, messageID: assistantID) } }
-                var pendingThinking = "", pendingText = "", lastFlush: TimeInterval = 0
-                func flush(force: Bool) {
-                    guard !pendingThinking.isEmpty || !pendingText.isEmpty else { return }; let now = ProcessInfo.processInfo.systemUptime; guard force || (now - lastFlush) >= (1.0 / 18.0) else { return }
-                    guard let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) else { pendingThinking.removeAll(keepingCapacity: true); pendingText.removeAll(keepingCapacity: true); return }
-                    if !pendingThinking.isEmpty { threads[t].messages[m].thinking = (threads[t].messages[m].thinking ?? "") + pendingThinking; pendingThinking.removeAll(keepingCapacity: true) }
-                    if !pendingText.isEmpty { threads[t].messages[m].text += pendingText; pendingText.removeAll(keepingCapacity: true) }; lastFlush = now
-                }
-                for try await event in stream {
-                    try Task.checkCancellation(); guard let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) else { break }
-                    switch event {
-                    case .thinking(let c): pendingThinking += c; flush(force: false)
-                    case .text(let c):
-                        let first = !isCloud && threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds == nil && !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        if first { var met = GenerationMetrics(); met.timeToFirstVisibleAnswerSeconds = ProcessInfo.processInfo.systemUptime - requestedAt; threads[t].messages[m].metrics = met }
-                        pendingText += c; flush(force: first)
-                    case .toolCall(let call): flush(force: true); emittedToolCalls.append(call); threads[t].messages[m].toolCalls.append(call)
-                    case .completed(var met): flush(force: true); met.timeToFirstVisibleAnswerSeconds = threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds; threads[t].messages[m].metrics = met
+                if case .cloakMac(let requestedModel) = effectiveRoute {
+                    do {
+                        try await consumeCloakMeshStream(
+                            threadID: threadID, messageID: assistantID, requestedModel: requestedModel,
+                            messages: promptMessages, parameters: thread.parameters, requestedAt: requestedAt
+                        )
+                    } catch let err as CloakCompanionTransportError {
+                        let hasPartialText = messageIndices(threadID: threadID, messageID: assistantID).map { !threads[$0.0].messages[$0.1].text.isEmpty } ?? false
+                        guard case .unreachable = err, !hasPartialText else { throw err }
+                        if let effort = hybridFallbackInklingEffort {
+                            if let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) {
+                                threads[t].messages[m].answerModel = InferenceRoute.onDeviceInkling(effort: effort).displayTitle
+                            }
+                            let localStream = try await makeInferenceStream(threadID: threadID, messageID: assistantID, route: .onDeviceInkling(effort: effort), messages: promptMessages, tools: tools, parameters: thread.parameters) {}
+                            try await consumeStandardStream(localStream, threadID: threadID, messageID: assistantID, isCloud: false, requestedAt: requestedAt, emittedToolCalls: &emittedToolCalls)
+                        } else if let cloudFallback = hybridFallbackCloudRoute, preferences.allowedConnections.allowsRemoteAI, !preferences.reviewBeforeCloudSend, thread.messages.last?.attachments.isEmpty ?? true {
+                            var cloudThread = thread; cloudThread.route = cloudFallback
+                            let prepared = try prepareCloudRequest(for: cloudThread)
+                            state.streamingRedaction = prepared.redactionMap
+                            let cloudMsgs = prepared.wireMessages.map { ChatMessage(role: ChatRole(rawValue: $0.role) ?? .user, text: $0.content) }
+                            if let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) {
+                                threads[t].messages[m].answerModel = cloudFallback.displayTitle
+                            }
+                            let cloudStream = try await makeInferenceStream(threadID: threadID, messageID: assistantID, route: cloudFallback, messages: cloudMsgs, tools: tools, parameters: thread.parameters) { [weak self] in
+                                await self?.recordSentRequest(prepared, messageID: assistantID)
+                            }
+                            try await consumeStandardStream(cloudStream, threadID: threadID, messageID: assistantID, isCloud: true, requestedAt: requestedAt, emittedToolCalls: &emittedToolCalls)
+                            if let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) { restoreCloudAliases(threadIndex: t, messageIndex: m) }
+                        } else {
+                            throw err
+                        }
                     }
+                } else {
+                    let stream = try await makeInferenceStream(threadID: threadID, messageID: assistantID, route: effectiveRoute, messages: promptMessages, tools: tools, parameters: thread.parameters) { [weak self] in if let preparedRequest { await self?.recordSentRequest(preparedRequest, messageID: assistantID) } }
+                    try await consumeStandardStream(stream, threadID: threadID, messageID: assistantID, isCloud: isCloud, requestedAt: requestedAt, emittedToolCalls: &emittedToolCalls)
+                    if isCloud, let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) { restoreCloudAliases(threadIndex: t, messageIndex: m) }
                 }
-                flush(force: true); try Task.checkCancellation(); if isCloud, let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) { restoreCloudAliases(threadIndex: t, messageIndex: m) }
+                try Task.checkCancellation()
             } catch {
                 if Task.isCancelled || error is CancellationError { return }
                 if let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) { restoreCloudAliases(threadIndex: t, messageIndex: m); if threads[t].messages[m].text.isEmpty { threads[t].messages[m].text = "Unable to complete response: \(error.localizedDescription)" } }
@@ -398,21 +514,116 @@ final class ChatStore {
             persistThreads(); if needsApproval { return }
         }
     }
+
+    private func consumeStandardStream(
+        _ stream: AsyncThrowingStream<StreamEvent, any Error>,
+        threadID: UUID, messageID: UUID, isCloud: Bool, requestedAt: TimeInterval,
+        emittedToolCalls: inout [ChatToolCall]
+    ) async throws {
+        var pendingThinking = "", pendingText = "", lastFlush: TimeInterval = 0
+        func flush(force: Bool) {
+            guard !pendingThinking.isEmpty || !pendingText.isEmpty else { return }; let now = ProcessInfo.processInfo.systemUptime; guard force || (now - lastFlush) >= (1.0 / 18.0) else { return }
+            guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else { pendingThinking.removeAll(keepingCapacity: true); pendingText.removeAll(keepingCapacity: true); return }
+            if !pendingThinking.isEmpty { threads[t].messages[m].thinking = (threads[t].messages[m].thinking ?? "") + pendingThinking; pendingThinking.removeAll(keepingCapacity: true) }
+            if !pendingText.isEmpty { threads[t].messages[m].text += pendingText; pendingText.removeAll(keepingCapacity: true) }; lastFlush = now
+        }
+        for try await event in stream {
+            try Task.checkCancellation(); guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else { break }
+            switch event {
+            case .thinking(let c): pendingThinking += c; flush(force: false)
+            case .text(let c):
+                let first = !isCloud && threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds == nil && !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if first { var met = GenerationMetrics(); met.timeToFirstVisibleAnswerSeconds = ProcessInfo.processInfo.systemUptime - requestedAt; threads[t].messages[m].metrics = met }
+                pendingText += c; flush(force: first)
+            case .toolCall(let call): flush(force: true); emittedToolCalls.append(call); threads[t].messages[m].toolCalls.append(call)
+            case .completed(var met): flush(force: true); met.timeToFirstVisibleAnswerSeconds = threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds; threads[t].messages[m].metrics = met
+            }
+        }
+        flush(force: true)
+    }
+
+    private func consumeCloakMeshStream(
+        threadID: UUID, messageID: UUID, requestedModel: String,
+        messages: [ChatMessage], parameters: InferenceParameters, requestedAt: TimeInterval
+    ) async throws {
+        guard let transport = cloakStore?.transport else { throw CloakCompanionTransportError.notPaired }
+        let prompt = messages.last(where: { $0.role == .user })?.effectivePromptText ?? ""
+        let prior = messages.dropLast().compactMap { m -> CloakChatHistoryEntry? in
+            guard let role = CloakTranscript.Role(rawValue: m.role.rawValue) else { return nil }
+            let t = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : CloakChatHistoryEntry(role: role, text: t)
+        }
+        let trimmedModel = requestedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedWireModel: String? = {
+            guard !trimmedModel.isEmpty else { return nil }
+            if trimmedModel == transport.pairedDeviceName && !transport.remoteModels.contains(where: { $0.id == trimmedModel }) {
+                return nil
+            }
+            return trimmedModel
+        }()
+        let req = CloakChatTurnRequest(
+            turnID: messageID,
+            threadID: threads.first(where: { $0.id == threadID })?.cloakThreadID ?? threadID,
+            prompt: prompt, history: prior, model: resolvedWireModel, maxTokens: parameters.maxTokens
+        )
+        let stream = transport.streamChatTurn(req)
+        var pendingText = "", lastFlush: TimeInterval = 0
+        func flush(force: Bool) {
+            guard !pendingText.isEmpty else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard force || (now - lastFlush) >= (1.0 / 18.0) else { return }
+            guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else { pendingText.removeAll(keepingCapacity: true); return }
+            threads[t].messages[m].text += pendingText
+            pendingText.removeAll(keepingCapacity: true)
+            lastFlush = now
+        }
+        for try await event in stream {
+            try Task.checkCancellation()
+            guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else { break }
+            switch event {
+            case .meta(let meta):
+                if meta.darkbloomYielded { threads[t].messages[m].darkbloomYielded = true }
+                let metaModel = meta.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !metaModel.isEmpty { threads[t].messages[m].answerModel = metaModel }
+            case .delta(let delta):
+                let first = threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds == nil && !delta.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if first {
+                    var met = GenerationMetrics()
+                    met.timeToFirstVisibleAnswerSeconds = ProcessInfo.processInfo.systemUptime - requestedAt
+                    threads[t].messages[m].metrics = met
+                }
+                pendingText += delta.text
+                flush(force: first)
+            case .done(let done):
+                flush(force: true)
+                if threads[t].messages[m].text.isEmpty && !done.reply.isEmpty {
+                    threads[t].messages[m].text = done.reply
+                }
+                let doneModel = done.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !doneModel.isEmpty { threads[t].messages[m].answerModel = doneModel }
+                var met = GenerationMetrics(timeToFirstTokenSeconds: done.latencyMs > 0 ? Double(done.latencyMs) / 1000.0 : nil)
+                met.timeToFirstVisibleAnswerSeconds = threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds
+                threads[t].messages[m].metrics = met
+            case .error(let payload):
+                flush(force: true)
+                throw CloakCompanionTransportError.serverError(500, payload.message)
+            }
+        }
+        flush(force: true)
+    }
+
     private func restoreCloudAliases(threadIndex t: Int, messageIndex m: Int) { guard let map = state.streamingRedaction else { return }; let res = map.restore(threads[t].messages[m].text); threads[t].messages[m].text = res.restored; threads[t].messages[m].cloudReceipt?.restoredPlaceholderCount = res.restoredCount }
     private func recordSentRequest(_ req: PreparedCloudRequest, messageID: UUID) { guard let (t, m) = messageIndices(threadID: req.threadID, messageID: messageID) else { return }; threads[t].messages[m].cloudReceipt = SentCloudReceipt(from: req); persistThreads() }
     private func makeInferenceStream(threadID: UUID, messageID: UUID, route: InferenceRoute, messages: [ChatMessage], tools: [RegentsToolSpec], parameters: InferenceParameters, onRequestSent: @escaping @Sendable () async -> Void) async throws -> AsyncThrowingStream<StreamEvent, any Error> {
         switch route {
-        case .onDeviceInkling(let effort):
+        case .hybridAuto(let effort, _), .onDeviceInkling(let effort):
             let dir = modelManager.storage.modelDirectory
             #if compiler(>=6.4) && canImport(FoundationModels)
             if #available(iOS 27.0, *), tools.isEmpty, let s = InklingLanguageModel(engine: inklingEngine, modelDirectory: dir, threadID: threadID, effort: effort, parameters: parameters).chatStream(messages: messages, generationID: messageID) { return s }
             #endif
             return inklingEngine.streamChat(threadID: threadID, generationID: messageID, messages: messages, effort: effort, tools: tools, modelDirectory: dir, parameters: parameters)
-        case .cloakMac(let modelName):
-            guard let transport = cloakStore?.transport else { throw CloakCompanionTransportError.notPaired }
-            let prompt = messages.last(where: { $0.role == .user })?.effectivePromptText ?? "", prior = messages.dropLast().compactMap { m -> CloakChatHistoryEntry? in guard let role = CloakTranscript.Role(rawValue: m.role.rawValue) else { return nil }; let t = m.text.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : CloakChatHistoryEntry(role: role, text: t) }
-            let req = CloakChatTurnRequest(turnID: messageID, threadID: threads.first(where: { $0.id == threadID })?.cloakThreadID ?? threadID, prompt: prompt, history: prior, model: modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : modelName, maxTokens: parameters.maxTokens)
-            await onRequestSent(); return transport.streamChatTurn(req)
+        case .cloakMac:
+            throw CloakCompanionTransportError.serverError(0, "Cloak Mesh streaming must run through consumeCloakMeshStream.")
         case .venice(let modelID, _, _):
             guard preferences.allowedConnections.allowsRemoteAI else { throw RegentsAPIError.transport(preferences.allowedConnections.refusalMessage(for: "Venice")) }
             return veniceClient.streamChat(modelID: modelID, messages: messages, tools: tools, auth: try await resolveVeniceAuth(), parameters: parameters, onRequestSent: onRequestSent)

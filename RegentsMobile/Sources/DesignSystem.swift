@@ -622,9 +622,15 @@ struct PrivacyBoundaryPill: View {
     @State private var showExplanation = false
     private var boundary: PrivacyBoundary { route.privacyBoundary }
     private var compactLabel: String {
-        switch route { case .onDeviceInkling: "On-Device"; case .cloakMac: "Cloak Desktop"; case .venice(_, _, let t): "Venice \(t.label)"; case .boundless: "Boundless MPP" }
+        switch route { case .hybridAuto: "Auto · Hybrid"; case .onDeviceInkling: "On-Device"; case .cloakMac: "Cloak Desktop"; case .venice(_, _, let t): "Venice \(t.label)"; case .boundless: "Boundless MPP" }
     }
-    private var pillSymbol: String { if case .cloakMac = route { return "laptopcomputer.and.iphone" }; return boundary.leavesDevice ? "network.badge.shield.half.filled" : "lock.shield.fill" }
+    private var pillSymbol: String {
+        switch route {
+        case .hybridAuto: "sparkles.rectangle.stack.fill"
+        case .cloakMac: "laptopcomputer.and.iphone"
+        default: boundary.leavesDevice ? "network.badge.shield.half.filled" : "lock.shield.fill"
+        }
+    }
     private var tone: Color { boundary.leavesDevice ? chapter.key : Color.regentSuccess }
 
     var body: some View {

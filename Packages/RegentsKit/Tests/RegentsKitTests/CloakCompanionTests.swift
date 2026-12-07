@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import RegentsCore
 import Testing
 
@@ -561,4 +562,353 @@ struct CloakCompanionTests {
         #expect(reqByteCapped.history.count == 4)
         #expect(reqByteCapped.history.last?.text.hasSuffix("-9") == true)
     }
+
+    @Test("CloakMeshModel decodes remote /v1/models catalog, sorts pinned/loaded first, and enforces redaction")
+    func cloakMeshModelDecodingSortingAndRedaction() throws {
+        let json = """
+        {
+          "models": [
+            {
+              "id": "llama3.3-70b-q4",
+              "name": "Llama 3.3 70B",
+              "family": "llama",
+              "sizeBytes": 42500000000,
+              "loaded": false,
+              "pinned": false,
+              "capabilities": ["tools"],
+              "quant": "Q4_K_M"
+            },
+            {
+              "id": "qwen3.5-27b-q4",
+              "name": "Qwen 3.5 27B",
+              "family": "qwen",
+              "size_bytes": 17400000000,
+              "loaded": true,
+              "pinned": true,
+              "capabilities": ["vision", "tools", "reasoning"],
+              "quant": "Q4_K_M"
+            },
+            {
+              "id": "gemma3-12b-q6",
+              "name": "Gemma 3 12B",
+              "family": "gemma",
+              "sizeBytes": 9800000000,
+              "loaded": true,
+              "pinned": false,
+              "capabilities": ["vision"],
+              "quant": "Q6_K"
+            }
+          ]
+        }
+        """
+        let body = Data(json.utf8)
+        let token = "mesh-models-hmac-token"
+        let sig = CloakCompanionSignatureVerifier.signHeaderValue(body: body, bearerToken: token)
+        #expect(CloakCompanionSignatureVerifier.verify(headerValue: sig, body: body, bearerToken: token))
+
+        let decoded = try RegentsJSON.decode(CloakMeshModelsResponse.self, from: body)
+        try decoded.validateRedaction()
+        #expect(decoded.models.count == 3)
+
+        let sorted = CloakMeshModel.sortedCatalog(decoded.models)
+        #expect(sorted.map(\.id) == ["qwen3.5-27b-q4", "gemma3-12b-q6", "llama3.3-70b-q4"])
+        #expect(sorted[0].pinned && sorted[0].loaded)
+        #expect(sorted[0].sizeBytes == 17_400_000_000)
+        #expect(sorted[0].quant == "Q4_K_M")
+        #expect(sorted[0].capabilities == ["vision", "tools", "reasoning"])
+
+        // Rejects leaked filesystem paths in model metadata
+        let leaky = CloakMeshModel(id: "/Users/sean/models/qwen.gguf", name: "Qwen")
+        #expect(throws: CloakCompanionValidationError.self) {
+            try leaky.validateRedaction()
+        }
+    }
+
+    @Test("CloakSSEParser parses meta, delta, done, and error frames across split chunks and CRLF boundaries")
+    func cloakSSEParserFrames() throws {
+        var parser = CloakSSEParser()
+        let wire = [
+            ": keepalive comment\r\n",
+            "event: meta\r\n",
+            "data: {\"route\":\"cloak_mac_local\",\"model\":\"qwen3.5-27b-q4\",\"darkbloomYielded\":true}\r\n",
+            "\r\n",
+            "event: delta\n",
+            "data: {\"text\":\"Hello \"}\n",
+            "\n",
+            "event: delta\n",
+            "data: {\"text\":\"world!\"}\n",
+            "\n",
+            "event: done\n",
+            "data: {\"reply\":\"Hello world!\",\"route\":\"cloak_mac_local\",\"model\":\"qwen3.5-27b-q4\",\"usedFolderIDs\":[\"notes\",\"docs\"],\"latencyMs\":312,\"signature\":\"hmac-sha256=abcdef\"}\n",
+            "\n",
+            "event: error\n",
+            "data: {\"error\":\"rate limited\",\"code\":\"busy\"}",
+        ].joined()
+
+        // Feed in tiny 7-byte slices to stress split-line & split-UTF8 boundary handling
+        let data = Data(wire.utf8)
+        var events: [CloakStreamEvent] = []
+        var offset = 0
+        while offset < data.count {
+            let end = min(offset + 7, data.count)
+            events.append(contentsOf: parser.append(data.subdata(in: offset ..< end)))
+            offset = end
+        }
+        events.append(contentsOf: parser.finish())
+
+        #expect(events.count == 5)
+        #expect(events[0] == .meta(CloakStreamMeta(route: "cloak_mac_local", model: "qwen3.5-27b-q4", darkbloomYielded: true)))
+        #expect(events[1] == .delta(CloakStreamDelta(text: "Hello ")))
+        #expect(events[2] == .delta(CloakStreamDelta(text: "world!")))
+        #expect(events[3] == .done(CloakStreamDone(
+            reply: "Hello world!",
+            route: "cloak_mac_local",
+            model: "qwen3.5-27b-q4",
+            usedFolderIDs: ["notes", "docs"],
+            latencyMs: 312,
+            signature: "hmac-sha256=abcdef"
+        )))
+        #expect(events[4] == .error(CloakStreamErrorPayload(message: "rate limited", code: "busy")))
+    }
+
+    @Test("CloakMeshStreamClient streams SSE from /v1/chat/stream and transparently falls back to /v1/chat/turn on HTTP 404")
+    func cloakMeshStreamAnd404Fallback() async throws {
+        let origin = try #require(URL(string: "http://192.168.1.42:17654"))
+        let req = CloakChatTurnRequest(prompt: "Explain Swift actors", model: "qwen3.5-27b-q4")
+
+        // 1. Live SSE stream path (/v1/chat/stream -> 200 text/event-stream)
+        let ssePayload = Data("""
+        event: meta
+        data: {"route":"cloak_mac_local","model":"qwen3.5-27b-q4","darkbloomYielded":true}
+
+        event: delta
+        data: {"text":"Actors "}
+
+        event: delta
+        data: {"text":"isolate state."}
+
+        event: done
+        data: {"reply":"Actors isolate state.","route":"cloak_mac_local","model":"qwen3.5-27b-q4","usedFolderIDs":["f1"],"latencyMs":250,"signature":"hmac-sha256=0011"}
+
+        """.utf8)
+
+        MockCloakSSEURLProtocol.register { request in
+            if request.url?.path == "/v1/chat/stream" {
+                return (200, ["Content-Type": "text/event-stream"], ssePayload)
+            }
+            return (500, [:], Data())
+        }
+        defer { MockCloakSSEURLProtocol.clear() }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockCloakSSEURLProtocol.self]
+        let session = URLSession(configuration: cfg)
+
+        let collected = OSAllocatedUnfairLock(initialState: [CloakStreamEvent]())
+        try await CloakMeshStreamClient.streamFromOrigin(
+            origin: origin,
+            bearerToken: "tok",
+            request: req,
+            session: session
+        ) { event in
+            collected.withLock { $0.append(event) }
+        }
+
+        let liveEvents = collected.withLock { $0 }
+        #expect(liveEvents.count == 4)
+        #expect(liveEvents[0] == .meta(CloakStreamMeta(route: "cloak_mac_local", model: "qwen3.5-27b-q4", darkbloomYielded: true)))
+        #expect(liveEvents[1] == .delta(CloakStreamDelta(text: "Actors ")))
+        #expect(liveEvents[2] == .delta(CloakStreamDelta(text: "isolate state.")))
+        #expect(liveEvents[3] == .done(CloakStreamDone(reply: "Actors isolate state.", route: "cloak_mac_local", model: "qwen3.5-27b-q4", usedFolderIDs: ["f1"], latencyMs: 250, signature: "hmac-sha256=0011")))
+
+        // 2. Transparent 404 fallback (/v1/chat/stream -> 404, then /v1/chat/turn -> 200 JSON)
+        let turnResponse = CloakChatTurnResponse(
+            turnID: req.turnID,
+            threadID: req.threadID ?? UUID(),
+            answer: "Legacy desktop reply.",
+            model: "qwen3.5-27b-q4",
+            route: "cloak_mac_local",
+            securityProfile: .localOnly,
+            groundedFolderNames: ["Notes"],
+            latencyMs: 610,
+            completedAt: "2026-12-07T18:00:00Z"
+        )
+        let turnData = try RegentsJSON.encode(turnResponse)
+        let hitPaths = OSAllocatedUnfairLock(initialState: [String]())
+
+        MockCloakFallbackURLProtocol.register { request in
+            let path = request.url?.path ?? ""
+            hitPaths.withLock { $0.append(path) }
+            if path == "/v1/chat/stream" {
+                return (404, ["Content-Type": "application/json"], Data(#"{"error":"not found"}"#.utf8))
+            }
+            if path == "/v1/chat/turn" {
+                return (200, ["Content-Type": "application/json"], turnData)
+            }
+            return (500, [:], Data())
+        }
+        defer { MockCloakFallbackURLProtocol.clear() }
+
+        let fallbackCfg = URLSessionConfiguration.ephemeral
+        fallbackCfg.protocolClasses = [MockCloakFallbackURLProtocol.self]
+        let fallbackSession = URLSession(configuration: fallbackCfg)
+
+        let fallbackCollected = OSAllocatedUnfairLock(initialState: [CloakStreamEvent]())
+        try await CloakMeshStreamClient.streamFromOrigin(
+            origin: origin,
+            bearerToken: "tok",
+            request: req,
+            session: fallbackSession
+        ) { event in
+            fallbackCollected.withLock { $0.append(event) }
+        }
+
+        #expect(hitPaths.withLock { $0 } == ["/v1/chat/stream", "/v1/chat/turn"])
+        let fbEvents = fallbackCollected.withLock { $0 }
+        #expect(fbEvents.count == 3)
+        #expect(fbEvents[0] == .meta(CloakStreamMeta(route: "cloak_mac_local", model: "qwen3.5-27b-q4", darkbloomYielded: false)))
+        #expect(fbEvents[1] == .delta(CloakStreamDelta(text: "Legacy desktop reply.")))
+        #expect(fbEvents[2] == .done(CloakStreamDone(reply: "Legacy desktop reply.", route: "cloak_mac_local", model: "qwen3.5-27b-q4", usedFolderIDs: ["Notes"], latencyMs: 610, signature: nil)))
+    }
+
+    @Test("CloakHybridCascadePlanner honors localOnly vs cloudAllowed cascade order (Desktop -> Inkling -> Shielded Cloud)")
+    func hybridCascadeRouteSelection() throws {
+        let veniceTEE = InferenceRoute.venice(modelID: "llama-3.3-70b", modelName: "Llama 3.3 70B TEE", tier: .tee)
+
+        // 1. localOnly + paired LAN Desktop -> uses LAN Desktop, never exposes cloud fallback
+        let localLAN = CloakHybridCascadePlanner.plan(CloakHybridCascadeContext(
+            allowedConnections: .localOnly,
+            isPairedDesktopConfirmed: true,
+            desktopActiveRoute: .lan,
+            hasLANOrigin: true,
+            hasTailscaleOrigin: true,
+            preferredDesktopModel: "qwen3.5-27b-q4",
+            isOnDeviceInklingInstalled: true,
+            onDeviceEffort: .high,
+            fallbackCloudRoute: veniceTEE
+        ))
+        #expect(localLAN == .cloakDesktop(modelID: "qwen3.5-27b-q4", transportRoute: .lan, fallbackToLocalInkling: true, fallbackCloudRoute: nil))
+
+        // 2. localOnly + Tailscale-only Desktop -> MUST block Tailscale and fall back to On-Device Inkling
+        let localTailscaleBlocked = CloakHybridCascadePlanner.plan(CloakHybridCascadeContext(
+            allowedConnections: .localOnly,
+            isPairedDesktopConfirmed: true,
+            desktopActiveRoute: .tailscale,
+            hasLANOrigin: false,
+            hasTailscaleOrigin: true,
+            isOnDeviceInklingInstalled: true,
+            onDeviceEffort: .medium,
+            fallbackCloudRoute: veniceTEE
+        ))
+        #expect(localTailscaleBlocked == .onDeviceInkling(effort: .medium))
+
+        // 3. localOnly + offline Desktop + no Inkling + cloud configured -> MUST NOT escalate to cloud
+        let localUnavailable = CloakHybridCascadePlanner.plan(CloakHybridCascadeContext(
+            allowedConnections: .localOnly,
+            isPairedDesktopConfirmed: false,
+            desktopActiveRoute: .offline,
+            hasLANOrigin: false,
+            hasTailscaleOrigin: false,
+            isOnDeviceInklingInstalled: false,
+            fallbackCloudRoute: veniceTEE
+        ))
+        if case .unavailable(let reason) = localUnavailable {
+            #expect(reason.contains("local"))
+        } else {
+            Issue.record("Expected .unavailable under .localOnly when no local option exists")
+        }
+
+        // 4. cloudAllowed + Tailscale Desktop reachable -> uses Tailscale Desktop with local + cloud fallbacks
+        let cloudTailscale = CloakHybridCascadePlanner.plan(CloakHybridCascadeContext(
+            allowedConnections: .cloudAllowed,
+            isPairedDesktopConfirmed: true,
+            desktopActiveRoute: .tailscale,
+            hasLANOrigin: false,
+            hasTailscaleOrigin: true,
+            preferredDesktopModel: "llama3.3-70b-q4",
+            isOnDeviceInklingInstalled: true,
+            onDeviceEffort: .low,
+            fallbackCloudRoute: veniceTEE
+        ))
+        #expect(cloudTailscale == .cloakDesktop(modelID: "llama3.3-70b-q4", transportRoute: .tailscale, fallbackToLocalInkling: true, fallbackCloudRoute: veniceTEE))
+
+        // 5. cloudAllowed + Desktop offline + Inkling installed -> prefers On-Device Inkling over Cloud!
+        let cloudLocalFirst = CloakHybridCascadePlanner.plan(CloakHybridCascadeContext(
+            allowedConnections: .cloudAllowed,
+            isPairedDesktopConfirmed: true,
+            desktopActiveRoute: .offline,
+            hasLANOrigin: true,
+            hasTailscaleOrigin: true,
+            isOnDeviceInklingInstalled: true,
+            onDeviceEffort: .medium,
+            fallbackCloudRoute: veniceTEE
+        ))
+        #expect(cloudLocalFirst == .onDeviceInkling(effort: .medium))
+
+        // 6. cloudAllowed + Desktop offline + Inkling NOT installed -> escalates to Privacy-Shielded Cloud
+        let cloudEscalation = CloakHybridCascadePlanner.plan(CloakHybridCascadeContext(
+            allowedConnections: .cloudAllowed,
+            isPairedDesktopConfirmed: true,
+            desktopActiveRoute: .offline,
+            hasLANOrigin: true,
+            hasTailscaleOrigin: true,
+            isOnDeviceInklingInstalled: false,
+            fallbackCloudRoute: veniceTEE
+        ))
+        #expect(cloudEscalation == .privateCloud(veniceTEE))
+
+        // 7. InferenceRoute.hybridAuto & ChatMessage.darkbloomYielded round-trip + ActiveGuarantee integration
+        let hybridRoute = InferenceRoute.hybridAuto(effort: .medium, preferredDesktopModel: "qwen3.5-27b-q4")
+        #expect(hybridRoute.isHybridAuto)
+        #expect(!hybridRoute.privacyBoundary.leavesDevice)
+        let guarantees = ActiveGuarantee.evaluate(
+            route: hybridRoute, policy: .localOnly, shieldEnabled: true,
+            reviewBeforeCloudSend: false, hasLocalMemory: false, toolsEnabled: false
+        )
+        #expect(guarantees.contains { $0.id == "hybrid-auto-exec" })
+
+        var msg = ChatMessage(role: .assistant, text: "Streamed answer")
+        msg.darkbloomYielded = true
+        let encodedMsg = try RegentsJSON.encode(msg)
+        let decodedMsg = try RegentsJSON.decode(ChatMessage.self, from: encodedMsg)
+        #expect(decodedMsg.darkbloomYielded == true)
+    }
+}
+
+private final class MockCloakSSEURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var handler: (@Sendable (URLRequest) -> (Int, [String: String], Data))?
+    static func register(_ block: @escaping @Sendable (URLRequest) -> (Int, [String: String], Data)) { lock.lock(); handler = block; lock.unlock() }
+    static func clear() { lock.lock(); handler = nil; lock.unlock() }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.lock.lock(); let block = Self.handler; Self.lock.unlock()
+        guard let block, let url = request.url else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
+        let (status, headers, body) = block(request)
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private final class MockCloakFallbackURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var handler: (@Sendable (URLRequest) -> (Int, [String: String], Data))?
+    static func register(_ block: @escaping @Sendable (URLRequest) -> (Int, [String: String], Data)) { lock.lock(); handler = block; lock.unlock() }
+    static func clear() { lock.lock(); handler = nil; lock.unlock() }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.lock.lock(); let block = Self.handler; Self.lock.unlock()
+        guard let block, let url = request.url else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
+        let (status, headers, body) = block(request)
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }

@@ -84,6 +84,17 @@ public struct ActiveGuarantee: Identifiable, Sendable, Equatable {
     ) -> [ActiveGuarantee] {
         var items: [ActiveGuarantee] = []
         switch route {
+        case .hybridAuto(_, let preferredModel):
+            let modelHint = preferredModel?.trimmedOrNil.map { " (\($0))" } ?? ""
+            items.append(.init(
+                id: "hybrid-auto-exec",
+                title: "Hybrid Cascade · Local-First\(modelHint)",
+                detail: policy == .localOnly
+                    ? "Tries paired Cloak Desktop over LAN first, then falls back to On-Device Inkling (MLX). Tailscale and cloud remain hard-blocked."
+                    : "Tries paired Cloak Desktop (LAN -> Tailscale) first, falls back to On-Device Inkling (MLX), and only escalates to Privacy-Shielded Cloud if neither is available.",
+                symbol: "sparkles.rectangle.stack.fill",
+                isStrong: true
+            ))
         case .onDeviceInkling:
             items.append(.init(id: "local-exec", title: "On-device Apple Silicon MLX", detail: "Prompts and replies stay strictly inside this iPhone (0 bytes sent).", symbol: "cpu", isStrong: true))
             if hasLocalMemory {

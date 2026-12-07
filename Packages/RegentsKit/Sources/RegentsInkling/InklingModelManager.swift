@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Network
 import os
 import OSLog
 import RegentsCore
@@ -37,7 +38,11 @@ public struct InklingCheckpointSpec: Sendable, Equatable {
 }
 
 public struct HuggingFaceTreeEntry: Codable, Sendable, Equatable {
-    public struct LFSInfo: Codable, Sendable, Equatable { public let oid: String; public let size: Int64 }
+    public struct LFSInfo: Codable, Sendable, Equatable {
+        public let oid: String
+        public let size: Int64
+        public init(oid: String, size: Int64) { self.oid = oid; self.size = size }
+    }
 
     public let type: String
     public let path: String
@@ -101,6 +106,8 @@ public enum InklingModelError: Error, LocalizedError, Sendable, Equatable {
     case insufficientDiskSpace(availableBytes: Int64, requiredBytes: Int64)
     case invalidManifestPath(String), emptyManifest
     case httpFailure(file: String, statusCode: Int)
+    case rangeResponseUnsupported(file: String, statusCode: Int)
+    case invalidContentRange(file: String, header: String)
     case checksumMismatch(file: String, expected: String, actual: String)
     case sizeMismatch(file: String, expected: Int64, actual: Int64)
     case invalidJSON(file: String)
@@ -114,6 +121,8 @@ public enum InklingModelError: Error, LocalizedError, Sendable, Equatable {
         case .invalidManifestPath(let path): "Rejected unsafe checkpoint path: \(path)"
         case .emptyManifest: "Hugging Face returned an empty checkpoint file list."
         case .httpFailure(let file, let statusCode): "Download failed for \(file) (HTTP \(statusCode))."
+        case .rangeResponseUnsupported(let file, let statusCode): "Parallel range download rejected HTTP \(statusCode) (expected 206 Partial Content) for \(file)."
+        case .invalidContentRange(let file, let header): "Parallel range download rejected invalid Content-Range '\(header)' for \(file)."
         case .checksumMismatch(let file, _, _): "Integrity check failed for \(file). Re-run download to repair."
         case .sizeMismatch(let file, let expected, let actual): "Size mismatch for \(file) (expected \(expected) bytes, got \(actual))."
         case .invalidJSON(let file): "Checkpoint metadata file \(file) is corrupted JSON."
@@ -202,7 +211,9 @@ public struct InklingModelStorage: Sendable {
         var totalBytes: Int64 = 0
         var fileCount = 0
         if let enumerator = fm.enumerator(at: dir, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]) {
-            for case let url as URL in enumerator where !url.lastPathComponent.hasSuffix(".part") && !url.lastPathComponent.hasSuffix(".resume") {
+            for case let url as URL in enumerator where !url.lastPathComponent.hasSuffix(".part")
+                && !url.lastPathComponent.hasSuffix(".part.json")
+                && !url.lastPathComponent.hasSuffix(".resume") {
                 let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
                 if values?.isRegularFile == true {
                     fileCount += 1
@@ -279,6 +290,447 @@ public struct InklingModelStorage: Sendable {
     }
 }
 
+// MARK: - 4-Way Intra-File Parallel HTTP Range Downloader
+
+public struct InklingRangeSegment: Codable, Sendable, Equatable {
+    public let index: Int
+    public let startByte: Int64
+    public let endByte: Int64
+    public var completedBytes: Int64
+
+    public init(index: Int, startByte: Int64, endByte: Int64, completedBytes: Int64 = 0) {
+        self.index = index
+        self.startByte = startByte
+        self.endByte = endByte
+        self.completedBytes = completedBytes
+    }
+
+    public var totalBytes: Int64 { max(0, endByte - startByte + 1) }
+    public var nextByteOffset: Int64 { startByte + completedBytes }
+    public var remainingBytes: Int64 { max(0, totalBytes - completedBytes) }
+    public var isComplete: Bool { completedBytes >= totalBytes && totalBytes > 0 }
+}
+
+public struct InklingParallelDownloadPlan: Codable, Sendable, Equatable {
+    public static let defaultMinimumFileSizeBytes: Int64 = 64 * 1024 * 1024
+    public static let defaultSegmentCount = 4
+
+    public let filePath: String
+    public let totalBytes: Int64
+    public let expectedSHA256: String?
+    public var segments: [InklingRangeSegment]
+
+    public init(filePath: String, totalBytes: Int64, expectedSHA256: String?, segments: [InklingRangeSegment]) {
+        self.filePath = filePath
+        self.totalBytes = totalBytes
+        self.expectedSHA256 = expectedSHA256
+        self.segments = segments
+    }
+
+    public var totalCompletedBytes: Int64 {
+        segments.reduce(Int64(0)) { $0 + min(max(0, $1.completedBytes), $1.totalBytes) }
+    }
+
+    public var isComplete: Bool {
+        !segments.isEmpty && segments.allSatisfy(\.isComplete)
+    }
+
+    public static func isEligibleWeightFile(
+        path: String,
+        byteCount: Int64,
+        minimumBytes: Int64 = defaultMinimumFileSizeBytes
+    ) -> Bool {
+        guard byteCount >= minimumBytes, byteCount > 0 else { return false }
+        let lower = path.lowercased()
+        let isWeightExtension = lower.hasSuffix(".safetensors")
+            || lower.hasSuffix(".gguf")
+            || lower.hasSuffix(".bin")
+            || lower.hasSuffix(".mlx")
+        return isWeightExtension || byteCount >= defaultMinimumFileSizeBytes
+    }
+
+    public static func makePlan(
+        filePath: String,
+        totalBytes: Int64,
+        expectedSHA256: String?,
+        segmentCount: Int = defaultSegmentCount
+    ) -> InklingParallelDownloadPlan {
+        guard totalBytes > 0 else {
+            return InklingParallelDownloadPlan(filePath: filePath, totalBytes: 0, expectedSHA256: expectedSHA256, segments: [])
+        }
+        let clampedCount = Int(min(Int64(max(1, segmentCount)), totalBytes))
+        let baseChunk = totalBytes / Int64(clampedCount)
+        let remainder = totalBytes % Int64(clampedCount)
+        var segments: [InklingRangeSegment] = []
+        segments.reserveCapacity(clampedCount)
+        var cursor: Int64 = 0
+        for idx in 0 ..< clampedCount {
+            let length = baseChunk + (Int64(idx) < remainder ? 1 : 0)
+            let end = cursor + length - 1
+            segments.append(InklingRangeSegment(index: idx, startByte: cursor, endByte: end, completedBytes: 0))
+            cursor = end + 1
+        }
+        return InklingParallelDownloadPlan(filePath: filePath, totalBytes: totalBytes, expectedSHA256: expectedSHA256, segments: segments)
+    }
+
+    public static func sidecarURL(for partURL: URL) -> URL {
+        partURL.appendingPathExtension("json")
+    }
+
+    public func writeAtomically(to url: URL) throws {
+        let data = try RegentsJSON.encode(self)
+        try data.write(to: url, options: .atomic)
+    }
+
+    public static func loadCompatible(
+        from url: URL,
+        filePath: String,
+        totalBytes: Int64,
+        expectedSHA256: String?
+    ) -> InklingParallelDownloadPlan? {
+        guard let data = try? Data(contentsOf: url),
+              let plan = try? RegentsJSON.decode(InklingParallelDownloadPlan.self, from: data),
+              plan.filePath == filePath,
+              plan.totalBytes == totalBytes,
+              plan.expectedSHA256 == expectedSHA256,
+              !plan.segments.isEmpty else {
+            return nil
+        }
+        var expectedStart: Int64 = 0
+        for (idx, seg) in plan.segments.enumerated() {
+            guard seg.index == idx,
+                  seg.startByte == expectedStart,
+                  seg.endByte >= seg.startByte,
+                  seg.completedBytes >= 0,
+                  seg.completedBytes <= seg.totalBytes else {
+                return nil
+            }
+            expectedStart = seg.endByte + 1
+        }
+        guard expectedStart == totalBytes else { return nil }
+        return plan
+    }
+}
+
+public struct InklingContentRange: Sendable, Equatable {
+    public let start: Int64
+    public let end: Int64
+    public let total: Int64
+
+    public init(start: Int64, end: Int64, total: Int64) {
+        self.start = start
+        self.end = end
+        self.total = total
+    }
+
+    /// Parses strict HTTP `Content-Range: bytes <start>-<end>/<total>` headers.
+    public static func parse(_ rawHeader: String?) -> InklingContentRange? {
+        guard let raw = rawHeader?.trimmingCharacters(in: .whitespacesAndNewlines),
+              raw.lowercased().hasPrefix("bytes ") else { return nil }
+        let spec = raw.dropFirst(6).trimmingCharacters(in: .whitespaces)
+        let slashParts = spec.split(separator: "/", omittingEmptySubsequences: false)
+        guard slashParts.count == 2,
+              let total = Int64(slashParts[1]), total > 0 else { return nil }
+        let rangeParts = slashParts[0].split(separator: "-", omittingEmptySubsequences: false)
+        guard rangeParts.count == 2,
+              let start = Int64(rangeParts[0]),
+              let end = Int64(rangeParts[1]),
+              start >= 0, end >= start, end < total else { return nil }
+        return InklingContentRange(start: start, end: end, total: total)
+    }
+}
+
+public enum InklingParallelRangeDownloader {
+    private static let writeBufferBytes = 256 * 1024
+    private static let checkpointIntervalSeconds: TimeInterval = 1.5
+
+    /// Strictly validates that a Range request returned HTTP 206 with an exact matching `Content-Range`.
+    /// Fails closed on HTTP 200 (proxy/CDN stripped `Range` header) or mismatched byte boundaries.
+    public static func validateRangeResponse(
+        statusCode: Int,
+        contentRangeHeader: String?,
+        expectedStart: Int64,
+        expectedEnd: Int64,
+        expectedTotal: Int64,
+        filePath: String
+    ) throws -> InklingContentRange {
+        guard statusCode == 206 else {
+            throw InklingModelError.rangeResponseUnsupported(file: filePath, statusCode: statusCode)
+        }
+        guard let parsed = InklingContentRange.parse(contentRangeHeader),
+              parsed.start == expectedStart,
+              parsed.end == expectedEnd,
+              parsed.total == expectedTotal else {
+            throw InklingModelError.invalidContentRange(file: filePath, header: contentRangeHeader ?? "<missing>")
+        }
+        return parsed
+    }
+
+    /// Probes the remote resource with `HEAD` to confirm `Accept-Ranges: bytes` and exact `Content-Length`.
+    public static func probeAcceptsRanges(
+        url: URL,
+        expectedSize: Int64,
+        session: URLSession
+    ) async -> Int64? {
+        var req = URLRequest(url: url)
+        req.httpMethod = "HEAD"
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 15
+        do {
+            let (_, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
+                return nil
+            }
+            let acceptRanges = (http.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased()
+            guard acceptRanges.split(separator: ",").contains(where: { $0.trimmingCharacters(in: .whitespaces) == "bytes" }) else {
+                return nil
+            }
+            let contentLength: Int64
+            if let rawLen = http.value(forHTTPHeaderField: "Content-Length"), let parsed = Int64(rawLen.trimmingCharacters(in: .whitespaces)), parsed > 0 {
+                contentLength = parsed
+            } else if http.expectedContentLength > 0 {
+                contentLength = http.expectedContentLength
+            } else {
+                return nil
+            }
+            if expectedSize > 0 && contentLength != expectedSize {
+                return nil
+            }
+            return contentLength
+        } catch {
+            return nil
+        }
+    }
+
+    public static func makeDedicatedSegmentSession() -> URLSession {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpCookieStorage = nil
+        cfg.httpShouldSetCookies = false
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.httpMaximumConnectionsPerHost = 1
+        cfg.waitsForConnectivity = true
+        cfg.allowsExpensiveNetworkAccess = false
+        cfg.allowsConstrainedNetworkAccess = false
+        cfg.timeoutIntervalForRequest = 60
+        cfg.timeoutIntervalForResource = 60 * 60
+        return URLSession(configuration: cfg)
+    }
+
+    /// Downloads `url` into `partURL` using up to `segmentCount` parallel HTTP `Range` streams,
+    /// each backed by its own `URLSession` instance to avoid HTTP/2 single-connection multiplexing.
+    /// Persists atomic `.part.json` resume checkpoints and validates HTTP `206 Content-Range` strictly.
+    public static func download(
+        url: URL,
+        entry: HuggingFaceTreeEntry,
+        partURL: URL,
+        totalBytes: Int64,
+        segmentCount: Int = InklingParallelDownloadPlan.defaultSegmentCount,
+        storage: InklingModelStorage? = nil,
+        sessionFactory: @escaping @Sendable () -> URLSession = makeDedicatedSegmentSession,
+        onProgress: @escaping @Sendable (Int64) -> Void = { _ in }
+    ) async throws {
+        try Task.checkCancellation()
+        let fm = FileManager.default
+        let sidecarURL = InklingParallelDownloadPlan.sidecarURL(for: partURL)
+        let partSize = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? -1
+
+        var plan: InklingParallelDownloadPlan
+        if partSize == totalBytes,
+           let loaded = InklingParallelDownloadPlan.loadCompatible(
+               from: sidecarURL,
+               filePath: entry.path,
+               totalBytes: totalBytes,
+               expectedSHA256: entry.expectedSHA256
+           ) {
+            plan = loaded
+        } else {
+            plan = InklingParallelDownloadPlan.makePlan(
+                filePath: entry.path,
+                totalBytes: totalBytes,
+                expectedSHA256: entry.expectedSHA256,
+                segmentCount: segmentCount
+            )
+            if fm.fileExists(atPath: partURL.path) { try? fm.removeItem(at: partURL) }
+            fm.createFile(atPath: partURL.path, contents: nil)
+            let prealloc = try FileHandle(forUpdating: partURL)
+            defer { try? prealloc.close() }
+            try prealloc.truncate(atOffset: UInt64(totalBytes))
+            try plan.writeAtomically(to: sidecarURL)
+            try? storage?.markExcludedFromBackup(partURL)
+            try? storage?.markExcludedFromBackup(sidecarURL)
+        }
+
+        let coordinator = ParallelPlanCoordinator(plan: plan, sidecarURL: sidecarURL)
+        onProgress(plan.totalCompletedBytes)
+        if plan.isComplete { return }
+
+        let incompleteSegments = plan.segments.filter { !$0.isComplete }
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for segment in incompleteSegments {
+                    group.addTask {
+                        try await downloadSegment(
+                            url: url,
+                            filePath: entry.path,
+                            segment: segment,
+                            totalBytes: totalBytes,
+                            partURL: partURL,
+                            sessionFactory: sessionFactory,
+                            coordinator: coordinator,
+                            onProgress: onProgress
+                        )
+                    }
+                }
+                try await group.waitForAll()
+            }
+            try coordinator.flushCheckpoint(force: true)
+            guard coordinator.isComplete else {
+                throw InklingModelError.sizeMismatch(file: entry.path, expected: totalBytes, actual: coordinator.totalCompletedBytes)
+            }
+        } catch {
+            try? coordinator.flushCheckpoint(force: true)
+            throw error
+        }
+    }
+
+    private static func downloadSegment(
+        url: URL,
+        filePath: String,
+        segment: InklingRangeSegment,
+        totalBytes: Int64,
+        partURL: URL,
+        sessionFactory: @Sendable () -> URLSession,
+        coordinator: ParallelPlanCoordinator,
+        onProgress: @escaping @Sendable (Int64) -> Void
+    ) async throws {
+        try Task.checkCancellation()
+        let start = segment.nextByteOffset
+        let end = segment.endByte
+        let expectedBytes = end - start + 1
+        guard expectedBytes > 0 else { return }
+
+        let session = sessionFactory()
+        defer { session.invalidateAndCancel() }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw InklingModelError.httpFailure(file: filePath, statusCode: 0)
+        }
+        _ = try validateRangeResponse(
+            statusCode: http.statusCode,
+            contentRangeHeader: http.value(forHTTPHeaderField: "Content-Range"),
+            expectedStart: start,
+            expectedEnd: end,
+            expectedTotal: totalBytes,
+            filePath: filePath
+        )
+
+        let handle = try FileHandle(forUpdating: partURL)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(start))
+
+        var buffer = Data()
+        buffer.reserveCapacity(writeBufferBytes)
+        var receivedForSegment: Int64 = 0
+
+        func flushBuffer(forceCheckpoint: Bool) throws {
+            guard !buffer.isEmpty else { return }
+            try handle.write(contentsOf: buffer)
+            let chunkCount = Int64(buffer.count)
+            buffer.removeAll(keepingCapacity: true)
+            let totalCompleted = coordinator.recordAdvance(segmentIndex: segment.index, deltaBytes: chunkCount)
+            onProgress(totalCompleted)
+            try? coordinator.flushCheckpoint(force: forceCheckpoint)
+        }
+
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            receivedForSegment += 1
+            if receivedForSegment > expectedBytes {
+                throw InklingModelError.sizeMismatch(file: filePath, expected: expectedBytes, actual: receivedForSegment)
+            }
+            buffer.append(byte)
+            if buffer.count >= writeBufferBytes {
+                try flushBuffer(forceCheckpoint: false)
+            }
+        }
+
+        try flushBuffer(forceCheckpoint: true)
+        guard receivedForSegment == expectedBytes else {
+            throw InklingModelError.sizeMismatch(file: filePath, expected: expectedBytes, actual: receivedForSegment)
+        }
+    }
+}
+
+private final class ParallelPlanCoordinator: Sendable {
+    private struct State {
+        var plan: InklingParallelDownloadPlan
+        var lastCheckpointAt: Date = .distantPast
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+    private let sidecarURL: URL
+
+    init(plan: InklingParallelDownloadPlan, sidecarURL: URL) {
+        self.state = OSAllocatedUnfairLock(initialState: State(plan: plan))
+        self.sidecarURL = sidecarURL
+    }
+
+    var isComplete: Bool { state.withLock { $0.plan.isComplete } }
+    var totalCompletedBytes: Int64 { state.withLock { $0.plan.totalCompletedBytes } }
+
+    func recordAdvance(segmentIndex: Int, deltaBytes: Int64) -> Int64 {
+        state.withLock { s in
+            if segmentIndex >= 0 && segmentIndex < s.plan.segments.count {
+                s.plan.segments[segmentIndex].completedBytes += deltaBytes
+            }
+            return s.plan.totalCompletedBytes
+        }
+    }
+
+    func flushCheckpoint(force: Bool) throws {
+        let snapshot: InklingParallelDownloadPlan? = state.withLock { s in
+            let now = Date()
+            guard force || now.timeIntervalSince(s.lastCheckpointAt) >= 1.5 else { return nil }
+            s.lastCheckpointAt = now
+            return s.plan
+        }
+        if let snapshot {
+            try snapshot.writeAtomically(to: sidecarURL)
+        }
+    }
+}
+
+private final class NetworkPathEligibilityMonitor: Sendable {
+    private let monitor = NWPathMonitor()
+    private let queue = DispatchQueue(label: "dev.regents.mobile.inkling-path-monitor", qos: .utility)
+    private let eligible = OSAllocatedUnfairLock(initialState: false)
+
+    init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let ok = path.status == .satisfied && !path.isExpensive && !path.isConstrained
+            self?.eligible.withLock { $0 = ok }
+        }
+        monitor.start(queue: queue)
+    }
+
+    deinit {
+        monitor.cancel()
+    }
+
+    var isUnconstrainedWiFi: Bool {
+        eligible.withLock { $0 }
+    }
+}
+
 // MARK: - Resumable Checkpoint Download Manager
 
 public actor InklingModelManager {
@@ -290,17 +742,34 @@ public actor InklingModelManager {
     private let manifestSession: URLSession
     private let downloadSession: URLSession
     private let backgroundCoordinator: BackgroundDownloadCoordinator?
+    private let networkMonitor: NetworkPathEligibilityMonitor?
+    private let isParallelRangeNetworkEligible: @Sendable () -> Bool
+    private let segmentSessionFactory: @Sendable () -> URLSession
+    private let parallelRangeThresholdBytes: Int64
+    private let parallelSegmentCount: Int
     private var allowedConnections: AllowedConnectionsPolicy = .cloudAllowed
     private var activeTask: Task<Void, Never>?
     private var state: InklingModelInstallState
     private var continuations: [UUID: AsyncStream<InklingModelInstallState>.Continuation] = [:]
 
-    public init(storage: InklingModelStorage = .defaultApplicationSupport(), session: URLSession? = nil) {
+    public init(
+        storage: InklingModelStorage = .defaultApplicationSupport(),
+        session: URLSession? = nil,
+        parallelRangeThresholdBytes: Int64 = InklingParallelDownloadPlan.defaultMinimumFileSizeBytes,
+        parallelSegmentCount: Int = InklingParallelDownloadPlan.defaultSegmentCount,
+        isParallelRangeNetworkEligible: (@Sendable () -> Bool)? = nil,
+        segmentSessionFactory: (@Sendable () -> URLSession)? = nil
+    ) {
         self.storage = storage
+        self.parallelRangeThresholdBytes = parallelRangeThresholdBytes
+        self.parallelSegmentCount = max(1, parallelSegmentCount)
         if let session {
             self.manifestSession = session
             self.downloadSession = session
             self.backgroundCoordinator = nil
+            self.networkMonitor = nil
+            self.isParallelRangeNetworkEligible = isParallelRangeNetworkEligible ?? { false }
+            self.segmentSessionFactory = segmentSessionFactory ?? InklingParallelRangeDownloader.makeDedicatedSegmentSession
         } else {
             let manifestConfig = URLSessionConfiguration.ephemeral
             manifestConfig.httpCookieStorage = nil
@@ -324,6 +793,15 @@ public actor InklingModelManager {
             bgConfig.timeoutIntervalForResource = 60 * 60
             self.backgroundCoordinator = coordinator
             self.downloadSession = URLSession(configuration: bgConfig, delegate: coordinator, delegateQueue: nil)
+            if let override = isParallelRangeNetworkEligible {
+                self.networkMonitor = nil
+                self.isParallelRangeNetworkEligible = override
+            } else {
+                let monitor = NetworkPathEligibilityMonitor()
+                self.networkMonitor = monitor
+                self.isParallelRangeNetworkEligible = { monitor.isUnconstrainedWiFi }
+            }
+            self.segmentSessionFactory = segmentSessionFactory ?? InklingParallelRangeDownloader.makeDedicatedSegmentSession
         }
         self.state = storage.inspectInstalledState()
     }
@@ -528,24 +1006,60 @@ public actor InklingModelManager {
             updateState(.downloading(tracker.snapshot(currentFile: pending.first?.entry.path ?? "")))
 
             let downloadSession = self.downloadSession
+            let manifestSession = self.manifestSession
             let coordinator = self.backgroundCoordinator
             let storage = self.storage
+            let isNetworkEligible = self.isParallelRangeNetworkEligible
+            let segmentSessionFactory = self.segmentSessionFactory
+            let parallelThreshold = self.parallelRangeThresholdBytes
+            let parallelSegments = self.parallelSegmentCount
             let emitProgress: @Sendable (InklingDownloadProgress) -> Void = { [weak self] progress in
                 Task { await self?.updateState(.downloading(progress)) }
             }
 
+            // Partition large eligible weight files (run 1 file at a time across 4 parallel HTTP Range streams)
+            // from smaller/standard files (run up to 4 files concurrently) so active socket count stays bounded at 4.
+            var parallelEligible: [(entry: HuggingFaceTreeEntry, destination: URL)] = []
+            var standardPending: [(entry: HuggingFaceTreeEntry, destination: URL)] = []
+            for item in pending {
+                if isNetworkEligible(),
+                   InklingParallelDownloadPlan.isEligibleWeightFile(
+                       path: item.entry.path,
+                       byteCount: item.entry.expectedByteCount,
+                       minimumBytes: parallelThreshold
+                   ) {
+                    parallelEligible.append(item)
+                } else {
+                    standardPending.append(item)
+                }
+            }
+
+            for item in parallelEligible {
+                guard allowedConnections != .localOnly else { throw InklingModelError.localOnlyBlocked }
+                try await Self.downloadAndVerifyFile(
+                    entry: item.entry, destination: item.destination, session: downloadSession,
+                    manifestSession: manifestSession, coordinator: coordinator, storage: storage,
+                    tracker: tracker, allowParallelRanges: isNetworkEligible(),
+                    parallelThresholdBytes: parallelThreshold, parallelSegmentCount: parallelSegments,
+                    segmentSessionFactory: segmentSessionFactory, emitProgress: emitProgress
+                )
+            }
+
             try await withThrowingTaskGroup(of: Void.self) { group in
-                var iterator = pending.makeIterator()
+                var iterator = standardPending.makeIterator()
                 func enqueueNext() {
                     guard let item = iterator.next() else { return }
                     group.addTask {
                         try await Self.downloadAndVerifyFile(
                             entry: item.entry, destination: item.destination, session: downloadSession,
-                            coordinator: coordinator, storage: storage, tracker: tracker, emitProgress: emitProgress
+                            manifestSession: manifestSession, coordinator: coordinator, storage: storage,
+                            tracker: tracker, allowParallelRanges: false,
+                            parallelThresholdBytes: parallelThreshold, parallelSegmentCount: parallelSegments,
+                            segmentSessionFactory: segmentSessionFactory, emitProgress: emitProgress
                         )
                     }
                 }
-                for _ in 0 ..< min(Self.maxConcurrentDownloads, pending.count) { enqueueNext() }
+                for _ in 0 ..< min(Self.maxConcurrentDownloads, standardPending.count) { enqueueNext() }
                 while try await group.next() != nil { enqueueNext() }
             }
 
@@ -601,9 +1115,12 @@ public actor InklingModelManager {
     }
 
     private static func downloadAndVerifyFile(
-        entry: HuggingFaceTreeEntry, destination: URL, session: URLSession,
+        entry: HuggingFaceTreeEntry, destination: URL, session: URLSession, manifestSession: URLSession,
         coordinator: BackgroundDownloadCoordinator?, storage: InklingModelStorage,
-        tracker: DownloadProgressTracker, emitProgress: @escaping @Sendable (InklingDownloadProgress) -> Void
+        tracker: DownloadProgressTracker, allowParallelRanges: Bool,
+        parallelThresholdBytes: Int64, parallelSegmentCount: Int,
+        segmentSessionFactory: @escaping @Sendable () -> URLSession,
+        emitProgress: @escaping @Sendable (InklingDownloadProgress) -> Void
     ) async throws {
         try Task.checkCancellation()
         guard let remoteURL = storage.spec.resolveURL(for: entry.path) else {
@@ -611,61 +1128,97 @@ public actor InklingModelManager {
         }
 
         let partURL = destination.appendingPathExtension("part")
+        let sidecarURL = InklingParallelDownloadPlan.sidecarURL(for: partURL)
         let resumeURL = destination.appendingPathExtension("resume")
         let fm = FileManager.default
         let filePath = entry.path
 
-        if let coordinator {
-            let resumeData = try? Data(contentsOf: resumeURL)
-            try? fm.removeItem(at: resumeURL)
+        var completedViaParallelRanges = false
+        if allowParallelRanges,
+           InklingParallelDownloadPlan.isEligibleWeightFile(
+               path: entry.path, byteCount: entry.expectedByteCount, minimumBytes: parallelThresholdBytes
+           ),
+           let confirmedBytes = await InklingParallelRangeDownloader.probeAcceptsRanges(
+               url: remoteURL, expectedSize: entry.expectedByteCount, session: manifestSession
+           ) {
             let onProgress: @Sendable (Int64) -> Void = { written in
                 if let progress = tracker.recordInFlight(file: filePath, bytesWritten: written) { emitProgress(progress) }
             }
             do {
-                try await coordinator.download(
-                    url: remoteURL, partURL: partURL, resumeURL: resumeURL, resumeData: resumeData,
-                    session: session, filePath: filePath, onProgress: onProgress
+                try await InklingParallelRangeDownloader.download(
+                    url: remoteURL, entry: entry, partURL: partURL, totalBytes: confirmedBytes,
+                    segmentCount: parallelSegmentCount, storage: storage,
+                    sessionFactory: segmentSessionFactory, onProgress: onProgress
                 )
+                completedViaParallelRanges = true
+            } catch is CancellationError {
+                tracker.clearInFlight(file: filePath)
+                throw CancellationError()
+            } catch InklingModelError.rangeResponseUnsupported, InklingModelError.invalidContentRange {
+                Self.logger.warning("Falling back from parallel Range download for \(filePath, privacy: .public) after non-206 or invalid Content-Range response")
+                tracker.clearInFlight(file: filePath)
+                try? fm.removeItem(at: sidecarURL)
+                try? fm.removeItem(at: partURL)
             } catch {
                 tracker.clearInFlight(file: filePath)
                 throw error
             }
-        } else {
-            let existingOffset = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
-            let delegate = FileDownloadProgressDelegate { written in
-                let totalWritten = existingOffset > 0 ? existingOffset + written : written
-                if let progress = tracker.recordInFlight(file: filePath, bytesWritten: totalWritten) { emitProgress(progress) }
-            }
-            var request = URLRequest(url: remoteURL)
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            if existingOffset > 0 && (entry.expectedByteCount == 0 || existingOffset < entry.expectedByteCount) {
-                request.setValue("bytes=\(existingOffset)-", forHTTPHeaderField: "Range")
-            }
+        }
 
-            let (tempURL, response): (URL, URLResponse)
-            do { (tempURL, response) = try await session.download(for: request, delegate: delegate) }
-            catch { tracker.clearInFlight(file: filePath); throw error }
-
-            guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
-                tracker.clearInFlight(file: filePath)
-                try? fm.removeItem(at: tempURL)
-                throw InklingModelError.httpFailure(file: filePath, statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0)
-            }
-
-            try Task.checkCancellation()
-            if http.statusCode == 206 && existingOffset > 0 && fm.fileExists(atPath: partURL.path) {
-                try await Task.detached(priority: .utility) {
-                    let readHandle = try FileHandle(forReadingFrom: tempURL)
-                    let writeHandle = try FileHandle(forUpdating: partURL)
-                    defer { try? readHandle.close(); try? writeHandle.close(); try? FileManager.default.removeItem(at: tempURL) }
-                    try writeHandle.seekToEnd()
-                    while let chunk = try autoreleasepool(invoking: { try readHandle.read(upToCount: 1_048_576) }), !chunk.isEmpty {
-                        try writeHandle.write(contentsOf: chunk)
-                    }
-                }.value
+        if !completedViaParallelRanges {
+            try? fm.removeItem(at: sidecarURL)
+            if let coordinator {
+                let resumeData = try? Data(contentsOf: resumeURL)
+                try? fm.removeItem(at: resumeURL)
+                let onProgress: @Sendable (Int64) -> Void = { written in
+                    if let progress = tracker.recordInFlight(file: filePath, bytesWritten: written) { emitProgress(progress) }
+                }
+                do {
+                    try await coordinator.download(
+                        url: remoteURL, partURL: partURL, resumeURL: resumeURL, resumeData: resumeData,
+                        session: session, filePath: filePath, onProgress: onProgress
+                    )
+                } catch {
+                    tracker.clearInFlight(file: filePath)
+                    throw error
+                }
             } else {
-                if fm.fileExists(atPath: partURL.path) { try? fm.removeItem(at: partURL) }
-                try fm.moveItem(at: tempURL, to: partURL)
+                let existingOffset = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
+                let delegate = FileDownloadProgressDelegate { written in
+                    let totalWritten = existingOffset > 0 ? existingOffset + written : written
+                    if let progress = tracker.recordInFlight(file: filePath, bytesWritten: totalWritten) { emitProgress(progress) }
+                }
+                var request = URLRequest(url: remoteURL)
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+                if existingOffset > 0 && (entry.expectedByteCount == 0 || existingOffset < entry.expectedByteCount) {
+                    request.setValue("bytes=\(existingOffset)-", forHTTPHeaderField: "Range")
+                }
+
+                let (tempURL, response): (URL, URLResponse)
+                do { (tempURL, response) = try await session.download(for: request, delegate: delegate) }
+                catch { tracker.clearInFlight(file: filePath); throw error }
+
+                guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
+                    tracker.clearInFlight(file: filePath)
+                    try? fm.removeItem(at: tempURL)
+                    throw InklingModelError.httpFailure(file: filePath, statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0)
+                }
+
+                try Task.checkCancellation()
+                if http.statusCode == 206 && existingOffset > 0 && fm.fileExists(atPath: partURL.path) {
+                    try await Task.detached(priority: .utility) {
+                        let readHandle = try FileHandle(forReadingFrom: tempURL)
+                        let writeHandle = try FileHandle(forUpdating: partURL)
+                        defer { try? readHandle.close(); try? writeHandle.close(); try? FileManager.default.removeItem(at: tempURL) }
+                        try writeHandle.seekToEnd()
+                        while let chunk = try autoreleasepool(invoking: { try readHandle.read(upToCount: 1_048_576) }), !chunk.isEmpty {
+                            try writeHandle.write(contentsOf: chunk)
+                        }
+                    }.value
+                } else {
+                    if fm.fileExists(atPath: partURL.path) { try? fm.removeItem(at: partURL) }
+                    try fm.moveItem(at: tempURL, to: partURL)
+                }
             }
         }
         try? storage.markExcludedFromBackup(partURL)
@@ -677,6 +1230,7 @@ public actor InklingModelManager {
         } catch {
             tracker.clearInFlight(file: filePath)
             try? fm.removeItem(at: partURL)
+            try? fm.removeItem(at: sidecarURL)
             try? fm.removeItem(at: resumeURL)
             throw error
         }
@@ -684,6 +1238,7 @@ public actor InklingModelManager {
         let actualSize = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
         if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
         try fm.moveItem(at: partURL, to: destination)
+        try? fm.removeItem(at: sidecarURL)
         try? fm.removeItem(at: resumeURL)
         try storage.markExcludedFromBackup(destination)
 

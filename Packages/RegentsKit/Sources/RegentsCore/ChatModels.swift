@@ -24,6 +24,7 @@ public enum CloudPrivacyTier: String, Codable, Sendable, Equatable, CaseIterable
 }
 
 public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
+    case hybridAuto(effort: ReasoningEffort = .medium, preferredDesktopModel: String? = nil)
     case onDeviceInkling(effort: ReasoningEffort)
     case cloakMac(modelName: String)
     case venice(modelID: String, modelName: String, tier: CloudPrivacyTier)
@@ -31,6 +32,7 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
 
     public var displayTitle: String {
         switch self {
+        case .hybridAuto(_, let preferred): preferred?.trimmedOrNil.map { "Auto · \($0)" } ?? "Auto (Hybrid)"
         case .onDeviceInkling(let effort): "Inkling 2 Mini · \(effort.label)"
         case .cloakMac(let name): name.trimmedOrNil ?? "Cloak Desktop"
         case .venice(_, let name, _), .boundless(_, let name): name
@@ -39,15 +41,23 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
 
     public var shortProviderName: String {
         switch self {
+        case .hybridAuto: "Auto Hybrid"
         case .onDeviceInkling: "On-Device"; case .cloakMac: "Cloak Desktop"
         case .venice: "Venice"; case .boundless: "Boundless"
         }
     }
 
     public var isPairedMac: Bool { if case .cloakMac = self { true } else { false } }
+    public var isHybridAuto: Bool { if case .hybridAuto = self { true } else { false } }
 
     public var privacyBoundary: PrivacyBoundary {
         switch self {
+        case .hybridAuto:
+            PrivacyBoundary(
+                badge: "Hybrid Auto · Local-First",
+                detail: "Streams from your paired Cloak Desktop when reachable, falls back automatically to On-Device Inkling (MLX), and only escalates to Privacy-Shielded Cloud when allowed and neither local option is available.",
+                leavesDevice: false
+            )
         case .onDeviceInkling:
             PrivacyBoundary(badge: "On this iPhone · 0 bytes sent", detail: "Inkling 2 Mini runs locally via Apple Silicon Metal (MLX). Nothing leaves your device.", leavesDevice: false)
         case .cloakMac(let modelName):
@@ -156,6 +166,7 @@ public struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
     public var wasStopped = false
     public var interruption: Interruption?
     public var answerModel: String?
+    public var darkbloomYielded = false
     public var toolName: String?
     public var toolCalls: [ChatToolCall]
     public var attachments: [LocalAttachment]
@@ -176,7 +187,7 @@ public struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, role, text, thinking, wasStopped, interruption, answerModel, toolName, toolCalls, attachments, walletApproval, cloudReceipt, metrics, createdAt
+        case id, role, text, thinking, wasStopped, interruption, answerModel, darkbloomYielded, toolName, toolCalls, attachments, walletApproval, cloudReceipt, metrics, createdAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -187,6 +198,7 @@ public struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
         thinking = try c.decodeIfPresent(String.self, forKey: .thinking)
         wasStopped = try c.decodeIfPresent(Bool.self, forKey: .wasStopped) ?? false
         answerModel = try c.decodeIfPresent(String.self, forKey: .answerModel)
+        darkbloomYielded = try c.decodeIfPresent(Bool.self, forKey: .darkbloomYielded) ?? false
         interruption = try c.decodeIfPresent(Interruption.self, forKey: .interruption)
         toolName = try c.decodeIfPresent(String.self, forKey: .toolName)
         toolCalls = try c.decodeIfPresent([ChatToolCall].self, forKey: .toolCalls) ?? []
