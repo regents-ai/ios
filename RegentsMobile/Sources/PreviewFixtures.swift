@@ -58,7 +58,7 @@ enum PreviewFixtures {
         case .writingTraining, .writingTrainingOutsideUS: router.selectedTab = .agents; seedAccount(wallet: wallet, agents: agents, cloak: cloak, now: now)
         case .settings, .inspector, .modelPicker, .signin, .extensionsShowcase, .commandPalette, .v3UniversalQR, .v3ExpressFunding, .v3Shortfall, .v3SpendPolicy, .v3UnifiedActivity, .v3QRSignIn, .v3CloakApproval, .v3VaultGuardian:
             seedAccount(wallet: wallet, agents: agents, cloak: cloak, now: now); router.pendingPreviewSheet = mode
-        case .controlDeck: router.pendingPreviewSheet = mode
+        case .controlDeck: seedCompanion(cloak: cloak, now: now); router.pendingPreviewSheet = mode
         case .appLock: seedAccount(wallet: wallet, agents: agents, cloak: cloak, now: now); preferences.requireBiometricAppLock = true; onAppLock()
         case .chatEmpty, .chatPopulated: seedCompanion(cloak: cloak, now: now)
         }
@@ -87,8 +87,8 @@ enum PreviewFixtures {
             arc: .init(status: .idle, depositAddress: "0xA00400000000000000000000000000000000DEF0", erc20BalanceMicroUSD: 0, gatewayBalanceMicroUSD: 0, totalMicroUSD: 0, pendingCCTPBurns: 0, bridgeAvailable: true, canRefill: true),
             shielded: .init(status: .ready, torPosture: .connected, noteCount: 3, shieldedBalanceText: "0.42 ETH", isAvailable: true))
         let approval = CloakRemoteApprovalRequest(id: UUID(uuidString: "A1100000-0000-0000-0000-000000000001") ?? UUID(), kind: .arcBridge, title: "Arc Bridge to Base",
-            summary: "Bridge 150.00 USDC from Cloak Mac’s Arc Gateway wallet to your Base Smart Account.", amountMicroUSD: 150_000_000, formattedAmount: "$150.00 USDC",
-            sourceRail: "arc", destinationRail: "base", destinationAddress: "0x71C9000000000000000000000000000000004F2A", reason: "Exceeds $50 Mac auto-approve limit",
+            summary: "Bridge 150.00 USDC from Cloak Desktop’s Arc Gateway wallet to your Base Smart Account.", amountMicroUSD: 150_000_000, formattedAmount: "$150.00 USDC",
+            sourceRail: "arc", destinationRail: "base", destinationAddress: "0x71C9000000000000000000000000000000004F2A", reason: "Exceeds $50 desktop auto-approve limit",
             deviceName: "Sean’s Mac Studio", status: .pending, createdAt: RegentsTimestamp.format(now.addingTimeInterval(-30)), expiresAt: RegentsTimestamp.format(now.addingTimeInterval(270)), challengeNonce: "preview-nonce-9f8e7d6c5b4a")
         cloak.transport.seedPreviewCompanion(summary: summary, approvals: [approval])
     }
@@ -109,7 +109,7 @@ enum PreviewFixtures {
             portfolio: BasePortfolio(chainId: 8453, blockNumber: 40_000_000, wallets: [BaseWalletHoldings(walletAddress: addr, ethBalance: "0.0420", usdcBalance: "1248.50"), BaseWalletHoldings(walletAddress: eoa, ethBalance: "0.0080", usdcBalance: "4.50")]),
             accountSummary: RegentsAccountSummary(handle: "sean", displayName: "Sean", privyUserId: "did:privy:showcase",
                 keyfleetKey: KeyfleetKeyBadge(id: "kf_01", label: "Keyfleet #042", verified: true, fingerprint: "0x9a8b7c6d5e4f3a2b"), primarySmartAccount: addr,
-                linkedWallets: [RegentsLinkedWallet(address: addr, label: "Base Smart Account", kind: .smartAccount, chainId: 8453, isPrimary: true), RegentsLinkedWallet(address: eoa, label: "Venice Signer", kind: .embedded, chainId: 8453), RegentsLinkedWallet(address: "0x5002000000000000000000000000000000005678", label: "Cloak Mac Surplus", kind: .hardware, chainId: 8453)],
+                linkedWallets: [RegentsLinkedWallet(address: addr, label: "Base Smart Account", kind: .smartAccount, chainId: 8453, isPrimary: true), RegentsLinkedWallet(address: eoa, label: "Venice Signer", kind: .embedded, chainId: 8453), RegentsLinkedWallet(address: "0x5002000000000000000000000000000000005678", label: "Cloak Desktop Surplus", kind: .hardware, chainId: 8453)],
                 pairedDevices: [RegentsPairedDevice(id: "dev_mac", name: "Sean’s Mac Studio", kind: .cloakMac, lastSeenAt: RegentsTimestamp.format(now.addingTimeInterval(-120)), pairedAt: RegentsTimestamp.format(now.addingTimeInterval(-86_400 * 7))), RegentsPairedDevice(id: "dev_web", name: "regents.sh · Safari", kind: .web, lastSeenAt: RegentsTimestamp.format(now.addingTimeInterval(-900)), pairedAt: RegentsTimestamp.format(now.addingTimeInterval(-86_400 * 2)))], source: .regentsBridge),
             spendPolicies: [RegentSpendPolicy(subjectId: treasury.id, subjectName: treasury.name, dailyAutoApproveLimitUSDC: BaseUSDC(microUnits: 25_000_000), faceIDThresholdUSDC: BaseUSDC(microUnits: 10_000_000), spentTodayUSDC: BaseUSDC(microUnits: 7_500_000)), RegentSpendPolicy(subjectId: research.id, subjectName: research.name, dailyAutoApproveLimitUSDC: BaseUSDC(microUnits: 5_000_000), faceIDThresholdUSDC: BaseUSDC(microUnits: 5_000_000), spentTodayUSDC: BaseUSDC(microUnits: 1_250_000))],
             unifiedActivity: [

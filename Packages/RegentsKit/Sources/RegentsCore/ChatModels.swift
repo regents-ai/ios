@@ -32,14 +32,14 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
     public var displayTitle: String {
         switch self {
         case .onDeviceInkling(let effort): "Inkling 2 Mini · \(effort.label)"
-        case .cloakMac(let name): name.trimmedOrNil ?? "Cloak on Mac"
+        case .cloakMac(let name): name.trimmedOrNil ?? "Cloak Desktop"
         case .venice(_, let name, _), .boundless(_, let name): name
         }
     }
 
     public var shortProviderName: String {
         switch self {
-        case .onDeviceInkling: "On-Device"; case .cloakMac: "Cloak on Mac"
+        case .onDeviceInkling: "On-Device"; case .cloakMac: "Cloak Desktop"
         case .venice: "Venice"; case .boundless: "Boundless"
         }
     }
@@ -51,7 +51,7 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
         case .onDeviceInkling:
             PrivacyBoundary(badge: "On this iPhone · 0 bytes sent", detail: "Inkling 2 Mini runs locally via Apple Silicon Metal (MLX). Nothing leaves your device.", leavesDevice: false)
         case .cloakMac(let modelName):
-            PrivacyBoundary(badge: "Paired Mac · LAN / Tailscale", detail: "Runs \(modelName.trimmedOrNil ?? "locally") through Cloak on your paired Mac over LAN Bonjour or private Tailscale. Prompts stay on your own hardware.", leavesDevice: false)
+            PrivacyBoundary(badge: "Paired Desktop · LAN / Tailscale", detail: "Runs \(modelName.trimmedOrNil ?? "locally") through Cloak on your paired desktop over LAN Bonjour or private Tailscale. Prompts stay on your own hardware.", leavesDevice: false)
         case .venice(_, _, .tee):
             PrivacyBoundary(badge: "Direct HTTPS · Venice TEE", detail: "Venice runs this model in hardware TEE with zero retention. Direct HTTPS exposes your IP to Venice (use Orbot/VPN to mask IP).", leavesDevice: true)
         case .venice(_, _, .private):

@@ -30,6 +30,7 @@ struct CloakControlDeckSheet: View {
         @Bindable var prefs = preferences
         NavigationStack {
             List {
+                desktopControlsSection
                 localRuntimeSection
                 RegentSection("Privacy & connections") {
                     Picker("Allowed Connections", selection: $prefs.allowedConnections) { ForEach(AllowedConnectionsPolicy.allCases) { Label($0.shortTitle, systemImage: $0.symbol).tag($0) } }.pickerStyle(.menu)
@@ -93,16 +94,16 @@ struct CloakControlDeckSheet: View {
     }
 
     @ViewBuilder private var cloakHandoffSection: some View {
-        RegentSection("Cloak on Mac · Handoff") {
+        RegentSection("Cloak Desktop · Companion") {
             if let mac = cloak.pairedEndpoint {
-                LabeledContent(mac.deviceName, value: mac.confirmed ? "Paired · \(cloak.activeRoute.shortLabel)" : "Awaiting approval")
+                LabeledContent(mac.deviceName, value: mac.confirmed ? "\(cloak.pairedPlatform.shortLabel) · \(cloak.activeRoute.shortLabel)" : "Awaiting approval")
                 if let host = mac.tailscaleOrigin?.host ?? mac.lanOrigin?.host { Text(verbatim: host).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted) }
-                if !mac.confirmed { Text("Approve this iPhone in Cloak on your Mac."); Button("Discard invitation", role: .destructive) { cloak.discardPendingPairing() } }
-                Button("Refresh Mac status") { Task { await cloak.syncCloak(chat: chat); await cloak.refreshCompanionState() } }
-                Button("Disconnect Mac", role: .destructive) { runHandoff { try await cloak.disconnect() } }.disabled(cloak.exchangingCloak || handoffBusy)
+                if !mac.confirmed { Text("Approve this iPhone in Cloak Desktop."); Button("Discard invitation", role: .destructive) { cloak.discardPendingPairing() } }
+                Button("Refresh desktop status") { Task { await cloak.syncCloak(chat: chat); await cloak.refreshCompanionState() } }
+                Button("Disconnect desktop", role: .destructive) { runHandoff { try await cloak.disconnect() } }.disabled(cloak.exchangingCloak || handoffBusy)
                 if mac.confirmed {
                     if let thread = chat.activeThread, !thread.messages.isEmpty, thread.pendingCloakTransfer == nil {
-                        Button("Review conversation for Mac") { prepareHandoff(thread, mac: mac, compare: false) }
+                        Button("Review conversation for desktop") { prepareHandoff(thread, mac: mac, compare: false) }
                         if thread.messages.contains(where: { $0.role == .user }) { Button("Compare answers to latest question") { prepareHandoff(thread, mac: mac, compare: true) } }
                     }
                     ForEach(cloak.incomingTransfers) { transfer in
@@ -110,7 +111,7 @@ struct CloakControlDeckSheet: View {
                     }
                 }
             } else {
-                Text("Connect both devices to Wi-Fi or Tailscale. Scan or paste the pairing invitation from Cloak on your Mac.").font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
+                Text("Connect both devices to Wi-Fi or Tailscale. Scan or paste the pairing invitation from Cloak Desktop (macOS, Windows, or Linux).").font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
                 Button("Scan Pairing QR", systemImage: "qrcode.viewfinder") { dismiss(); router.present(.qrScanner) }
                 PasteButton(payloadType: String.self) { strings in
                     guard let raw = strings.first?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { handoffError = "Paste a pairing invitation from Cloak."; return }
@@ -123,6 +124,82 @@ struct CloakControlDeckSheet: View {
             }
             if let delivered = cloak.lastCloakDelivery { Text(delivered).foregroundStyle(Color.regentTextMuted) }
             if let notice = cloak.notice { Text(notice).foregroundStyle(Color.regentTextMuted) }
+        }
+    }
+
+    @ViewBuilder private var desktopControlsSection: some View {
+        if cloak.isPairedAndConfirmed, let control = cloak.controlStatus {
+            RegentSection {
+                RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                        Text("CloakDoor Connected Apps").font(.regentSemiBold(14, relativeTo: .subheadline)).foregroundStyle(.regentText)
+                        Text(control.appsPaused ? "Paused · \(control.connectedAppCount) apps blocked" : "Running · \(control.connectedAppCount) apps · \(control.securityProfile.label)")
+                            .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(control.appsPaused ? Color.regentWarning : Color.regentTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } trailing: {
+                    Button {
+                        commandCount += 1
+                        runHandoff { _ = try await cloak.setAppsPaused(!control.appsPaused) }
+                    } label: {
+                        Label(control.appsPaused ? "Start" : "Stop", systemImage: control.appsPaused ? "play.fill" : "pause.fill")
+                            .font(.regentSemiBold(12, relativeTo: .caption))
+                            .foregroundStyle(control.appsPaused ? Color.regentSuccess : Color.regentWarning)
+                            .padding(.horizontal, RegentSpacing.sm).frame(minHeight: 34)
+                            .background(Color.regentTintFill(control.appsPaused ? Color.regentSuccess : Color.regentWarning), in: Capsule())
+                    }.buttonStyle(RegentPressScaleButtonStyle()).disabled(handoffBusy || !preferences.allowsLiveActions)
+                }
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+
+                ForEach(control.earn.providers) { provider in
+                    RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                            RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xxs) {
+                                Text(provider.name).font(.regentSemiBold(14, relativeTo: .subheadline)).foregroundStyle(.regentText)
+                            } trailing: {
+                                Text(provider.statusLabel).font(.regentMono(10, relativeTo: .caption2))
+                                    .foregroundStyle(provider.isServing ? Color.regentSuccess : Color.regentTextMuted)
+                                    .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
+                                    .background(Color.regentTintFill(provider.isServing ? Color.regentSuccess : Color.regentTextMuted), in: Capsule())
+                            }
+                            Text([provider.activeModel, provider.formattedEarnedUSD, provider.settlement].compactMap { $0 }.joined(separator: " · "))
+                                .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } trailing: {
+                        if provider.canControl || provider.isServing {
+                            Button {
+                                commandCount += 1
+                                runHandoff { _ = try await cloak.setEarnServing(provider: provider.id, start: !provider.isServing) }
+                            } label: {
+                                Text(provider.isServing ? "Stop" : "Start")
+                                    .font(.regentSemiBold(12, relativeTo: .caption))
+                                    .foregroundStyle(provider.isServing ? Color.regentError : Color.regentSuccess)
+                                    .padding(.horizontal, RegentSpacing.sm).frame(minHeight: 34)
+                                    .background(Color.regentTintFill(provider.isServing ? Color.regentError : Color.regentSuccess), in: Capsule())
+                            }.buttonStyle(RegentPressScaleButtonStyle()).disabled(handoffBusy || !preferences.allowsLiveActions)
+                        }
+                    }
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                }
+
+                if control.securityProfile == .localOnly {
+                    Label("Desktop locked to Local Only", systemImage: "lock.shield.fill")
+                        .font(.regentMedium(13, relativeTo: .footnote)).foregroundStyle(Color.regentSuccess)
+                } else {
+                    Button(role: .destructive) {
+                        commandCount += 1
+                        runHandoff { _ = try await cloak.lockDesktopToLocalOnly() }
+                    } label: {
+                        Label("Lock Desktop to Local Only", systemImage: "lock.shield")
+                    }.disabled(handoffBusy || !preferences.allowsLiveActions)
+                }
+            } header: {
+                Text("Remote Controls & Idle Earn")
+            } footer: {
+                Text("Pause CloakDoor coding agents, start or stop idle compute earning (Darkbloom & Antseed), or lock desktop strictly to Local Only. Mobile can never weaken desktop security.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -166,7 +243,7 @@ struct CloakControlDeckSheet: View {
     private func reviewSheet(_ item: HandoffReview) -> some View {
         NavigationStack {
             List {
-                RegentSection { Text(item.sourceThreadID == nil ? "Save a separate copy on this iPhone." : "Only the text below will be sent to the paired Mac. Attachments, drafts and private instructions stay here.") }
+                RegentSection { Text(item.sourceThreadID == nil ? "Save a separate copy on this iPhone." : "Only the text below will be sent to the paired desktop. Attachments, drafts and private instructions stay here.") }
                 RegentSection(item.snapshot.title) {
                     ForEach(item.snapshot.messages) { msg in VStack(alignment: .leading, spacing: RegentSpacing.xxs) { Text(msg.role == .user ? "You" : msg.model ?? "Assistant").font(.regentSemiBold(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted); Text(verbatim: msg.text).textSelection(.enabled) } }
                 }

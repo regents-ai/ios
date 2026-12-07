@@ -73,7 +73,7 @@ struct SignInView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(isSubmitting) } }
         }
         .regentFastSheet(isPresented: $showingQRScanner) {
-            RegentUniversalQRScannerSheet(title: "Scan QR Code", subtitle: "Pair Cloak on Mac, approve a regents.sh sign-in, connect an agent, or scan a Base address.") {
+            RegentUniversalQRScannerSheet(title: "Scan QR Code", subtitle: "Pair Cloak Desktop, approve a regents.sh sign-in, connect an agent, or scan a Base address.") {
                 handleScannedQR($0)
             }.environment(\.regentChapter, chapter)
         }
@@ -124,12 +124,12 @@ struct SignInView: View {
                     .frame(width: 44, height: 44).background(Color.regentTintFill(chapter.key), in: Circle()).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                     Text("Scan QR from Cloak or regents.sh").font(.regentSemiBold(15, relativeTo: .callout)).foregroundStyle(Color.regentChrome).fixedSize(horizontal: false, vertical: true)
-                    Text("Link a desktop session, Cloak Mac, or agent instantly").font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
+                    Text("Link a desktop session, Cloak Desktop, or agent instantly").font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right").font(.regentIconSmallBold).foregroundStyle(Color.regentTextMuted).accessibilityHidden(true)
             }.regentCard(padding: RegentSpacing.cardInset)
         }.buttonStyle(RegentPressScaleButtonStyle()).disabled(isSubmitting)
-            .accessibilityHint("Opens the camera to scan a Cloak Mac invite or regents.sh sign-in QR code.")
+            .accessibilityHint("Opens the camera to scan a Cloak Desktop invite or regents.sh sign-in QR code.")
     }
 
     private var orDivider: some View {

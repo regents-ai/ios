@@ -53,7 +53,7 @@ struct RegentApprovalSheet: View {
                     }.padding(.horizontal, RegentSpacing.md).padding(.top, RegentSpacing.sm).padding(.bottom, RegentSpacing.bottomClearance)
                 }.regentBackdrop(.plain)
             }
-            .navigationTitle(target.isCloak ? "Approve on Mac" : "Approve Sign-In").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(target.isCloak ? "Approve on Desktop" : "Approve Sign-In").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(slidePhase == .signing || isDenying) } }
         }
         .interactiveDismissDisabled(slidePhase == .signing || isDenying)
@@ -155,13 +155,13 @@ struct RegentApprovalSheet: View {
             } else {
                 if target.isCloak && expired {
                     calloutRow("clock.badge.exclamationmark", color: .regentWarning,
-                               text: "This approval request has expired. Re-initiate the action from Cloak on your Mac if you still want to proceed.", card: true)
+                               text: "This approval request has expired. Re-initiate the action from Cloak Desktop if you still want to proceed.", card: true)
                 }
                 RegentSlideToSignControl(label: target.isCloak ? "Slide to approve" : "Slide to Sign In",
                                          biometricEnabled: target.isCloak || preferences.requireBiometricForSigning,
                                          isDisabled: !canAct || isDenying, phase: slidePhase) { Task { await perform(approve: true) } }
                 if target.isCloak {
-                    RegentHoldToConfirmButton(title: "Hold to Reject on Mac", holdingTitle: "Keep Holding to Reject…", symbol: "xmark.circle",
+                    RegentHoldToConfirmButton(title: "Hold to Reject on Desktop", holdingTitle: "Keep Holding to Reject…", symbol: "xmark.circle",
                                               isWorking: isDenying, isDisabled: slidePhase != .ready || isDenying || expired) { Task { await perform(approve: false) } }
                 } else {
                     Button { Task { await perform(approve: false) } } label: {

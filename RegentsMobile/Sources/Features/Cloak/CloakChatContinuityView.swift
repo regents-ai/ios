@@ -31,13 +31,13 @@ struct CloakChatContinuityBar: View {
                     let buttonLayout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: RegentSpacing.xs)) : AnyLayout(HStackLayout(spacing: RegentSpacing.compact))
                     buttonLayout {
                         if let incoming = cloak.incomingTransfers.first {
-                            pillButton("Pull from Mac", symbol: "arrow.down.circle.fill", fg: .regentOnChrome, bg: .regentChrome) { await pullFromMac(incoming) }
+                            pillButton("Pull from \(transport.pairedPlatform.shortLabel)", symbol: "arrow.down.circle.fill", fg: .regentOnChrome, bg: .regentChrome) { await pullFromMac(incoming) }
                         } else {
                             pillButton("Pull", symbol: "arrow.down.circle", fg: .regentChrome, bg: .regentTrack) { await refreshOrPullFromMac() }
-                                .accessibilityLabel("Pull latest chat from Mac")
+                                .accessibilityLabel("Pull latest chat from Cloak Desktop")
                         }
                         if canPushActiveThread {
-                            pillButton("Continue on Mac", symbol: "laptopcomputer", fg: chapter.key, bg: Color.regentTintFill(chapter.key)) { await continueOnMac() }
+                            pillButton("Continue on \(transport.pairedPlatform.shortLabel)", symbol: transport.pairedPlatform.systemSymbol, fg: chapter.key, bg: Color.regentTintFill(chapter.key)) { await continueOnMac() }
                         }
                     }
                 }

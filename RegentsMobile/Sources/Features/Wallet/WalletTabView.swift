@@ -39,7 +39,7 @@ struct WalletTabView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { router.present(.qrScanner) } label: { Image(systemName: "qrcode.viewfinder") }
-                        .accessibilityLabel("Scan QR Code").accessibilityHint("Sign in to regents.sh, pair Cloak on Mac, connect an agent, or send Base USDC.")
+                        .accessibilityLabel("Scan QR Code").accessibilityHint("Sign in to regents.sh, pair Cloak Desktop, connect an agent, or send Base USDC.")
                 }
                 if wallet.isSignedIn {
                     ToolbarItem(placement: .topBarTrailing) {

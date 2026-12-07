@@ -35,8 +35,8 @@ struct SettingsView: View {
                     Text("Privacy Mode links Balance Shield, App Switcher Curtain, Widget masking, and Cloak Local-Only routing in one switch. Individual overrides stay preserved.")
                 }
 
-                RegentSection("Cloak on Mac") {
-                    statusButton("Vault Guardian (.cloakvault)", symbol: "lock.shield", badge: cloak.isPairedAndConfirmed ? cloak.activeRoute.label : "Not Paired", active: cloak.isPairedAndConfirmed) {
+                RegentSection("Cloak Desktop") {
+                    statusButton("Vault Guardian (.cloakvault)", symbol: "lock.shield", badge: cloak.isPairedAndConfirmed ? "\(cloak.pairedPlatform.shortLabel) · \(cloak.activeRoute.shortLabel)" : "Not Paired", active: cloak.isPairedAndConfirmed) {
                         dismiss(); router.present(.vaultGuardian)
                     }
                 }

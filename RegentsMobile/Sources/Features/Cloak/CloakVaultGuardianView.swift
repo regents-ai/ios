@@ -71,7 +71,7 @@ struct CloakVaultGuardianView: View {
                 }
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
             }
-            Text("Holds an encrypted, password-hardened recovery shard of your Cloak Mac wallets inside this iPhone’s hardware-backed Keychain. Plaintext keys never leave your Mac.")
+            Text("Holds an encrypted, password-hardened recovery shard of your Cloak Desktop wallets inside this iPhone’s hardware-backed Keychain. Plaintext keys never leave your desktop.")
                 .font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
             if let statusBanner {
                 Text(statusBanner).font(.regentMedium(13, relativeTo: .footnote)).foregroundStyle(Color.regentSuccess)
@@ -92,7 +92,7 @@ struct CloakVaultGuardianView: View {
             Button { Task { await syncFromMac() } } label: {
                 HStack(spacing: RegentSpacing.xs) {
                     if isSyncing { ProgressView().tint(Color.regentOnChrome) } else { Image(systemName: "arrow.triangle.2.circlepath").font(.regentIconMedium) }
-                    Text(hasUnloadedShard || storedBundle != nil ? "Refresh Shard from Mac" : "Sync Recovery Shard from Mac")
+                    Text(hasUnloadedShard || storedBundle != nil ? "Refresh Shard from Desktop" : "Sync Recovery Shard")
                 }
             }.buttonStyle(RegentPrimaryButtonStyle()).disabled(isSyncing || !transport.isPairedAndConfirmed)
 
@@ -123,7 +123,7 @@ struct CloakVaultGuardianView: View {
         VStack(alignment: .leading, spacing: RegentSpacing.sm) {
             Text("Shard details").regentEyebrowStyle(13)
             RegentHairlines {
-                RegentFactRow("Paired Mac", value: bundle.deviceName)
+                RegentFactRow("Paired Desktop", value: bundle.deviceName)
                 RegentFactRow("Protected wallets", value: bundle.walletKinds.map(\.capitalized).joined(separator: ", "))
                 RegentFactRow("Key derivation", value: "\(bundle.envelope.kdf) · \(bundle.envelope.rounds.formatted()) rounds", mono: true)
                 RegentFactRow(label: "SHA-256") { RegentCopyButton(bundle.envelopeSHA256, style: .labeled(bundle.shortChecksum)) }
@@ -184,7 +184,7 @@ struct CloakVaultGuardianView: View {
             let bundle: CloakVaultGuardianBundle
             if let existing = storedBundle { bundle = existing }
             else if let loaded = await CloakCompanionKeychain.loadGuardianBundleOffMain() { storedBundle = loaded; bundle = loaded }
-            else { errorMessage = "Sync a recovery shard from your Mac first."; return }
+            else { errorMessage = "Sync a recovery shard from your desktop first."; return }
             restoreQRPayload = try bundle.qrRestorePayloadString(); showingRestoreQR = true
         }
     }
@@ -197,7 +197,7 @@ private struct CloakVaultRestoreQRSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: RegentSpacing.stack) {
-                    Text("Scan this encrypted recovery shard in Cloak on a new Mac. Your Mac vault passphrase is still required to decrypt.")
+                    Text("Scan this encrypted recovery shard in Cloak on a new computer. Your desktop vault passphrase is still required to decrypt.")
                         .font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.regentTextMuted).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                     QRCodeView(payload: payload).frame(width: 240, height: 240).accessibilityLabel("Encrypted Cloak vault recovery QR code")
                     VStack(spacing: RegentSpacing.xxs) {

@@ -138,8 +138,8 @@ struct RegentCommandPaletteSheet: View {
             .init(id: "requests", title: "Review Agent Payment Requests", subtitle: waiting > 0 ? "\(waiting) awaiting signature" : "Open Requests tab",
                   symbol: "bell.badge.fill", shortcutBadge: "⌘4", keywords: ["approve", "sign", "agent", "requests", "pay"],
                   accent: RegentChapter.coral.key) { router.selectedTab = .requests },
-            .init(id: "screenshots", title: "Find Mac Screenshots", subtitle: "Search approved folders via paired Cloak",
-                  symbol: "photo.on.rectangle.angled", shortcutBadge: nil, keywords: ["cloak", "mac", "search", "screenshots", "photos"],
+            .init(id: "screenshots", title: "Find Paired Screenshots", subtitle: "Search approved folders via paired Cloak Desktop",
+                  symbol: "photo.on.rectangle.angled", shortcutBadge: nil, keywords: ["cloak", "desktop", "mac", "windows", "linux", "search", "screenshots", "photos"],
                   accent: RegentChapter.coral.key) { router.selectedTab = .agents; router.shouldOpenScreenshotSearch = true },
             .init(id: "toggle-privacy", title: prefs.hideBalances ? "Show Wallet Balances" : "Hide Wallet Balances",
                   subtitle: "Toggle Balance Privacy Shield across app & widgets", symbol: prefs.hideBalances ? "eye" : "eye.slash", shortcutBadge: "⌘⇧H",
@@ -151,6 +151,16 @@ struct RegentCommandPaletteSheet: View {
                   symbol: "gearshape.fill", shortcutBadge: "⌘,", keywords: ["preferences", "faceid", "security", "account"],
                   accent: Color.regentChrome) { router.present(.settings) },
         ]
+        if model.cloak.isPairedAndConfirmed, let control = model.cloak.controlStatus {
+            entries.insert(.init(
+                id: "toggle-cloak-apps",
+                title: control.appsPaused ? "Start CloakDoor Connected Apps" : "Stop CloakDoor Connected Apps",
+                subtitle: "\(model.cloak.pairedDeviceName) · \(control.appsPaused ? "Currently paused" : "Currently running")",
+                symbol: control.appsPaused ? "play.circle.fill" : "pause.circle.fill", shortcutBadge: nil,
+                keywords: ["cloak", "cloakdoor", "pause", "stop", "start", "kill", "agents", "desktop"],
+                accent: control.appsPaused ? Color.regentSuccess : Color.regentWarning
+            ) { Task { _ = try? await model.cloak.setAppsPaused(!control.appsPaused) } }, at: 3)
+        }
         entries += model.agentsStore.agents.prefix(3).map { agent in
             CommandEntry(id: "agent-\(agent.id)", title: "Open \(agent.name)",
                          subtitle: "Paired agent · \(EVMAddress(agent.walletAddress)?.shortDisplay ?? agent.walletAddress)",

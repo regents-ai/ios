@@ -20,6 +20,30 @@ public enum CloakTransportRoute: String, Codable, Sendable, Equatable, Hashable 
     public var systemSymbol: String { switch self { case .lan: "wifi"; case .tailscale: "network.badge.shield.half.filled"; case .offline: "wifi.slash" } }
 }
 
+public enum CloakDesktopPlatform: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    case macos, windows, linux, unknown
+
+    public var label: String {
+        switch self { case .macos: "macOS"; case .windows: "Windows"; case .linux: "Linux"; case .unknown: "Desktop" }
+    }
+    public var shortLabel: String {
+        switch self { case .macos: "Mac"; case .windows: "Win"; case .linux: "Linux"; case .unknown: "Desktop" }
+    }
+    public var systemSymbol: String {
+        switch self { case .macos: "laptopcomputer"; case .windows: "pc"; case .linux: "desktopcomputer"; case .unknown: "desktopcomputer" }
+    }
+    public static func parse(_ raw: String?) -> Self? {
+        guard let v = raw?.trimmedOrNil?.lowercased() else { return nil }
+        switch v {
+        case "macos", "darwin", "mac": return .macos
+        case "windows", "win", "win32": return .windows
+        case "linux": return .linux
+        case "unknown": return .unknown
+        default: return nil
+        }
+    }
+}
+
 public enum CloakCompanionValidationError: Error, LocalizedError, Sendable, Equatable {
     case invalidPairingPayload(String), invalidEndpoint(String), invalidSignature
     case biometricVerificationRequired, corruptedGuardianEnvelope(String), redactionViolation(String)
@@ -27,7 +51,7 @@ public enum CloakCompanionValidationError: Error, LocalizedError, Sendable, Equa
     public var errorDescription: String? {
         switch self {
         case .invalidPairingPayload(let reason), .invalidEndpoint(let reason): reason
-        case .invalidSignature: "Cloak Mac response signature could not be verified."
+        case .invalidSignature: "Cloak Desktop response signature could not be verified."
         case .biometricVerificationRequired: "Face ID or device passcode verification is required before approving this Cloak action."
         case .corruptedGuardianEnvelope(let reason): "Recovery guardian envelope failed verification: \(reason)"
         case .redactionViolation(let detail): "Blocked unexpected sensitive data from Cloak summary: \(detail)"
@@ -40,10 +64,11 @@ public struct CloakBonjourTXTRecord: Sendable, Equatable, Hashable {
     public let protocolName, deviceName, fingerprint: String
     public let tailscaleOrigin: URL?
     public let capabilities: Set<String>
+    public let platform: CloakDesktopPlatform?
 
-    public init(version: Int, protocolName: String, deviceName: String, fingerprint: String, tailscaleOrigin: URL? = nil, capabilities: Set<String> = []) {
+    public init(version: Int, protocolName: String, deviceName: String, fingerprint: String, tailscaleOrigin: URL? = nil, capabilities: Set<String> = [], platform: CloakDesktopPlatform? = nil) {
         self.version = version; self.protocolName = protocolName; self.deviceName = deviceName
-        self.fingerprint = fingerprint; self.tailscaleOrigin = tailscaleOrigin; self.capabilities = capabilities
+        self.fingerprint = fingerprint; self.tailscaleOrigin = tailscaleOrigin; self.capabilities = capabilities; self.platform = platform
     }
 
     public static func parse(_ dictionary: [String: String]) -> CloakBonjourTXTRecord? {
@@ -54,7 +79,8 @@ public struct CloakBonjourTXTRecord: Sendable, Equatable, Hashable {
         return CloakBonjourTXTRecord(
             version: dictionary["v"].flatMap(Int.init) ?? 2, protocolName: proto, deviceName: device, fingerprint: fp,
             tailscaleOrigin: dictionary["ts"]?.trimmedOrNil.flatMap(CloakEndpointValidator.validatedTailscaleOrigin),
-            capabilities: Set((dictionary["caps"] ?? "").split(separator: ",").compactMap { String($0).trimmedOrNil })
+            capabilities: Set((dictionary["caps"] ?? "").split(separator: ",").compactMap { String($0).trimmedOrNil }),
+            platform: CloakDesktopPlatform.parse(dictionary["os"] ?? dictionary["platform"])
         )
     }
 
@@ -115,10 +141,11 @@ public struct CloakPairingInvite: Codable, Sendable, Equatable, Hashable, Identi
     public let invite, deviceName: String
     public let lanOrigin, tailscaleOrigin: URL?
     public let bonjourServiceName, fingerprint: String?
+    public let platform: CloakDesktopPlatform?
 
     public init(
         version: Int = 2, invite: String, lanOrigin: URL?, tailscaleOrigin: URL?,
-        bonjourServiceName: String? = nil, deviceName: String, fingerprint: String? = nil
+        bonjourServiceName: String? = nil, deviceName: String, fingerprint: String? = nil, platform: CloakDesktopPlatform? = nil
     ) throws {
         guard CloakEndpointValidator.isValidInviteToken(invite) else { throw CloakCompanionValidationError.invalidPairingPayload("Invalid Cloak pairing token.") }
         guard lanOrigin != nil || tailscaleOrigin != nil else { throw CloakCompanionValidationError.invalidPairingPayload("Pairing invite must include a LAN or Tailscale address.") }
@@ -127,40 +154,41 @@ public struct CloakPairingInvite: Codable, Sendable, Equatable, Hashable, Identi
         }
         self.version = version; self.invite = invite; self.lanOrigin = lanOrigin; self.tailscaleOrigin = tailscaleOrigin
         self.bonjourServiceName = bonjourServiceName?.trimmedOrNil
-        self.deviceName = deviceName.trimmedOrNil ?? tailscaleOrigin?.host ?? lanOrigin?.host ?? "Cloak Mac"
+        self.deviceName = deviceName.trimmedOrNil ?? tailscaleOrigin?.host ?? lanOrigin?.host ?? "Cloak Desktop"
         self.fingerprint = fingerprint?.lowercased().trimmedOrNil
+        self.platform = platform
     }
 
     public static func parse(_ raw: String) throws -> CloakPairingInvite {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("{") { return try parseJSON(Data(trimmed.utf8)) }
         guard let url = URL(string: trimmed) else {
-            throw CloakCompanionValidationError.invalidPairingPayload("Use the pairing QR code shown in Cloak on your Mac.")
+            throw CloakCompanionValidationError.invalidPairingPayload("Use the pairing QR code shown in Cloak Desktop.")
         }
         return try parseURL(url)
     }
 
     public static func parseURL(_ url: URL) throws -> CloakPairingInvite {
-        let invalid = CloakCompanionValidationError.invalidPairingPayload("Use the pairing QR code shown in Cloak on your Mac.")
+        let invalid = CloakCompanionValidationError.invalidPairingPayload("Use the pairing QR code shown in Cloak Desktop.")
         guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
               c.scheme?.lowercased() == "regentsmobile", c.host?.lowercased() == "cloak-pair",
               c.user == nil, c.password == nil, c.path.isEmpty, c.fragment == nil, let items = c.queryItems else { throw invalid }
         func value(_ name: String) -> String? { items.first(where: { $0.name == name })?.value?.trimmedOrNil }
         guard let invite = value("invite") else { throw invalid }
-        return try buildValidated(version: value("v").flatMap(Int.init) ?? 1, invite: invite, rawLAN: value("lan"), rawServer: value("server"), bonjour: value("bonjour"), name: value("name"), fp: value("fp"))
+        return try buildValidated(version: value("v").flatMap(Int.init) ?? 1, invite: invite, rawLAN: value("lan"), rawServer: value("server"), bonjour: value("bonjour"), name: value("name"), fp: value("fp"), platform: CloakDesktopPlatform.parse(value("platform") ?? value("os")))
     }
 
     public static func parseJSON(_ data: Data) throws -> CloakPairingInvite {
-        struct RawJSON: Decodable { let v: Int?; let type: String?; let invite: String; let lan, server, bonjour, name, fp: String? }
+        struct RawJSON: Decodable { let v: Int?; let type: String?; let invite: String; let lan, server, bonjour, name, fp, platform, os: String? }
         let decoded: RawJSON
         do { decoded = try RegentsJSON.decode(RawJSON.self, from: data) } catch {
             throw CloakCompanionValidationError.invalidPairingPayload("Invalid Cloak pairing JSON.")
         }
         if let type = decoded.type, type != "cloak-pair" { throw CloakCompanionValidationError.invalidPairingPayload("Unsupported pairing QR payload type.") }
-        return try buildValidated(version: decoded.v ?? 2, invite: decoded.invite, rawLAN: decoded.lan?.trimmedOrNil, rawServer: decoded.server?.trimmedOrNil, bonjour: decoded.bonjour, name: decoded.name, fp: decoded.fp)
+        return try buildValidated(version: decoded.v ?? 2, invite: decoded.invite, rawLAN: decoded.lan?.trimmedOrNil, rawServer: decoded.server?.trimmedOrNil, bonjour: decoded.bonjour, name: decoded.name, fp: decoded.fp, platform: CloakDesktopPlatform.parse(decoded.platform ?? decoded.os))
     }
 
-    private static func buildValidated(version: Int, invite: String, rawLAN: String?, rawServer: String?, bonjour: String?, name: String?, fp: String?) throws -> CloakPairingInvite {
+    private static func buildValidated(version: Int, invite: String, rawLAN: String?, rawServer: String?, bonjour: String?, name: String?, fp: String?, platform: CloakDesktopPlatform? = nil) throws -> CloakPairingInvite {
         let lan = try rawLAN.map { raw -> URL in
             guard let url = CloakEndpointValidator.validatedLANOrigin(raw) else { throw CloakCompanionValidationError.invalidEndpoint("Cloak LAN address must be a local network host.") }
             return url
@@ -169,7 +197,7 @@ public struct CloakPairingInvite: Codable, Sendable, Equatable, Hashable, Identi
             guard let url = CloakEndpointValidator.validatedTailscaleOrigin(raw) else { throw CloakCompanionValidationError.invalidEndpoint("Cloak remote server must be an https://*.ts.net Tailscale address.") }
             return url
         }
-        return try CloakPairingInvite(version: version, invite: invite, lanOrigin: lan, tailscaleOrigin: tailscale, bonjourServiceName: bonjour, deviceName: name ?? tailscale?.host ?? lan?.host ?? "Cloak Mac", fingerprint: fp)
+        return try CloakPairingInvite(version: version, invite: invite, lanOrigin: lan, tailscaleOrigin: tailscale, bonjourServiceName: bonjour, deviceName: name ?? tailscale?.host ?? lan?.host ?? "Cloak Desktop", fingerprint: fp, platform: platform)
     }
 }
 
@@ -195,15 +223,18 @@ public struct CloakPairedMacEndpoint: Codable, Identifiable, Sendable, Equatable
     public var capabilities: [String]
     public var lastResolvedRoute: CloakTransportRoute?
     public var lastSeenAt: Date?
+    public var platform: CloakDesktopPlatform?
 
     public init(
         id: UUID = UUID(), deviceName: String, fingerprint: String? = nil, bonjourServiceName: String? = nil,
         lanOrigin: URL? = nil, tailscaleOrigin: URL? = nil, token: String, invitation: String? = nil,
-        confirmed: Bool = false, capabilities: [String] = [], lastResolvedRoute: CloakTransportRoute? = nil, lastSeenAt: Date? = nil
+        confirmed: Bool = false, capabilities: [String] = [], lastResolvedRoute: CloakTransportRoute? = nil, lastSeenAt: Date? = nil,
+        platform: CloakDesktopPlatform? = nil
     ) {
         self.id = id; self.deviceName = deviceName; self.fingerprint = fingerprint; self.bonjourServiceName = bonjourServiceName
         self.lanOrigin = lanOrigin; self.tailscaleOrigin = tailscaleOrigin; self.token = token; self.invitation = invitation
         self.confirmed = confirmed; self.capabilities = capabilities; self.lastResolvedRoute = lastResolvedRoute; self.lastSeenAt = lastSeenAt
+        self.platform = platform
     }
 
     public func resolvedCandidates(discoveredMacs: [CloakDiscoveredMac] = [], preferLAN: Bool = true) -> [CloakResolvedEndpoint] {
@@ -693,4 +724,89 @@ public struct CloakThreadHandoffState: Sendable, Equatable {
         self.isPaired = isPaired; self.macName = macName; self.activeRoute = activeRoute; self.canPushActiveThread = canPushActiveThread
         self.incomingCount = incomingCount; self.latestIncomingTitle = latestIncomingTitle; self.lastSyncedAt = lastSyncedAt
     }
+}
+
+// MARK: - Remote Desktop Control & Idle Earn (CloakDoor Pause, Darkbloom/Antseed, Emergency Lock)
+
+public struct CloakEarnProviderStatus: Codable, Identifiable, Sendable, Equatable {
+    public let id, name, status: String
+    public let canControl: Bool
+    public let activeModel: String?
+    public let pausedByQoS: Bool
+    public let requestsServed: Int
+    public let formattedEarnedUSD: String?
+    public let settlement, detail: String
+
+    public init(
+        id: String, name: String, status: String, canControl: Bool, activeModel: String? = nil,
+        pausedByQoS: Bool = false, requestsServed: Int = 0, formattedEarnedUSD: String? = nil,
+        settlement: String, detail: String
+    ) {
+        self.id = id; self.name = name; self.status = status; self.canControl = canControl
+        self.activeModel = activeModel; self.pausedByQoS = pausedByQoS; self.requestsServed = requestsServed
+        self.formattedEarnedUSD = formattedEarnedUSD; self.settlement = settlement; self.detail = detail
+    }
+
+    public var isServing: Bool { status == "serving" || status == "starting" }
+    public var statusLabel: String {
+        switch status {
+        case "serving": "Serving"; case "starting": "Starting"; case "stopping": "Stopping"
+        case "stopped": "Stopped"; case "paused_qos": "QoS Paused"; case "not_set_up": "Setup Needed"
+        case "coming_soon": "Coming Soon"; case "unavailable": "Unavailable"; case "error": "Attention"
+        default: status.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+}
+
+public struct CloakEarnStatus: Codable, Sendable, Equatable {
+    public let providers: [CloakEarnProviderStatus]
+    public init(providers: [CloakEarnProviderStatus]) { self.providers = providers }
+}
+
+public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
+    public let version: Int
+    public let platform: CloakDesktopPlatform
+    public let deviceName: String
+    public let securityProfile: CloakSecurityProfile
+    public let appsPaused: Bool
+    public let connectedAppCount: Int
+    public let earn: CloakEarnStatus
+    public let updatedAt: String
+
+    public init(
+        version: Int = 1, platform: CloakDesktopPlatform = .macos, deviceName: String,
+        securityProfile: CloakSecurityProfile, appsPaused: Bool, connectedAppCount: Int,
+        earn: CloakEarnStatus, updatedAt: String
+    ) {
+        self.version = version; self.platform = platform; self.deviceName = deviceName
+        self.securityProfile = securityProfile; self.appsPaused = appsPaused
+        self.connectedAppCount = connectedAppCount; self.earn = earn; self.updatedAt = updatedAt
+    }
+
+    public func validateRedaction() throws {
+        var fields = [deviceName]
+        for p in earn.providers { fields.append(contentsOf: [p.name, p.activeModel ?? "", p.formattedEarnedUSD ?? "", p.settlement, p.detail]) }
+        for field in fields {
+            if let first = SecretTripwire.scan(field).first { throw CloakCompanionValidationError.redactionViolation(first.kind) }
+            let lower = field.lowercased()
+            if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("c:\\users\\") || lower.contains("file://") {
+                throw CloakCompanionValidationError.redactionViolation("Local filesystem path")
+            }
+        }
+    }
+}
+
+public struct CloakControlAppsRequest: Codable, Sendable, Equatable {
+    public let paused: Bool
+    public init(paused: Bool) { self.paused = paused }
+}
+
+public struct CloakControlEarnRequest: Codable, Sendable, Equatable {
+    public let provider, action: String
+    public init(provider: String, action: String) { self.provider = provider; self.action = action }
+}
+
+public struct CloakControlSecurityProfileRequest: Codable, Sendable, Equatable {
+    public let securityProfile: String
+    public init(securityProfile: String) { self.securityProfile = securityProfile }
 }

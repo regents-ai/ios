@@ -76,7 +76,7 @@ struct WritingModelTrainingView: View {
             Button("Add writing examples") { openOrder(order) }.accessibilityIdentifier("training-continue")
         } else if order.stage == .ready, service.verifiedWebsiteURL(for: order) != nil {
             let shared = order.product == WritingModelOrder.tweetWriterProduct
-            if shared { Text("Open this order on your Mac to download the model for Cloak.").foregroundStyle(Color.regentTextMuted) }
+            if shared { Text("Open this order on your computer to download the model for Cloak.").foregroundStyle(Color.regentTextMuted) }
             Button(shared ? "View order" : "View results") { openOrder(order) }
                 .accessibilityHint("Opens your private Techtree order in your browser.").accessibilityIdentifier("training-continue")
         }

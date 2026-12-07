@@ -313,7 +313,7 @@ struct CloakCompanionTests {
     func cloakMacChatRouteAndTurnRequest() throws {
         let route = InferenceRoute.cloakMac(modelName: "Qwen 2.5 32B (Cloak)")
         #expect(route.isPairedMac)
-        #expect(route.shortProviderName == "Cloak on Mac")
+        #expect(route.shortProviderName == "Cloak Desktop")
         #expect(route.displayTitle == "Qwen 2.5 32B (Cloak)")
         #expect(route.privacyBoundary.leavesDevice == false)
 
@@ -356,5 +356,133 @@ struct CloakCompanionTests {
         #expect(decoded.answer == "Here is your local summary.")
         #expect(decoded.groundedFolderNames == ["Notes"])
         #expect(decoded.securityProfile == .localOnly)
+    }
+
+    @Test("CloakDesktopPlatform parses cross-platform TXT, invite URL, and JSON metadata")
+    func crossPlatformMetadataParsing() throws {
+        #expect(CloakDesktopPlatform.parse("macos") == .macos)
+        #expect(CloakDesktopPlatform.parse("darwin") == .macos)
+        #expect(CloakDesktopPlatform.parse("windows") == .windows)
+        #expect(CloakDesktopPlatform.parse("win32") == .windows)
+        #expect(CloakDesktopPlatform.parse("linux") == .linux)
+        #expect(CloakDesktopPlatform.parse("unknown") == .unknown)
+        #expect(CloakDesktopPlatform.parse("solaris") == nil)
+
+        let txt = try #require(CloakBonjourTXTRecord.parse([
+            "v": "2",
+            "proto": "cloak-handoff",
+            "device": "Linux GPU Rig",
+            "fp": "0123456789abcdef",
+            "os": "linux",
+            "caps": "control,earn",
+        ]))
+        #expect(txt.platform == .linux)
+        #expect(txt.capabilities.contains("control"))
+
+        let urlInvite = try CloakPairingInvite.parse(
+            "regentsmobile://cloak-pair?v=2&invite=token_win_123&lan=http://192.168.1.42:17654&name=Workstation&fp=0123456789abcdef&platform=windows"
+        )
+        #expect(urlInvite.platform == .windows)
+        #expect(urlInvite.deviceName == "Workstation")
+
+        let jsonInvite = try CloakPairingInvite.parse("""
+        {"v":2,"type":"cloak-pair","invite":"token_linux_456","lan":"http://10.0.0.18:17654","name":"Ubuntu Box","fp":"abcdef0123456789","os":"linux"}
+        """)
+        #expect(jsonInvite.platform == .linux)
+        #expect(jsonInvite.deviceName == "Ubuntu Box")
+    }
+
+    @Test("CloakRemoteControlStatus decodes CloakDoor + Darkbloom/Antseed JSON, verifies HMAC, and enforces cross-platform redaction")
+    func remoteControlStatusDecodingAndRedaction() throws {
+        let json = """
+        {
+          "version": 1,
+          "platform": "macos",
+          "deviceName": "Sean's Mac Studio",
+          "securityProfile": "privateCloud",
+          "appsPaused": false,
+          "connectedAppCount": 3,
+          "earn": {
+            "providers": [
+              {
+                "id": "darkbloom",
+                "name": "Darkbloom",
+                "status": "serving",
+                "canControl": true,
+                "activeModel": "Qwen 3.5 27B",
+                "pausedByQoS": false,
+                "requestsServed": 42,
+                "formattedEarnedUSD": "$3.85",
+                "settlement": "0% Regents fee",
+                "detail": "Serving idle Apple Silicon compute"
+              },
+              {
+                "id": "antseed",
+                "name": "Antseed",
+                "status": "coming_soon",
+                "canControl": false,
+                "pausedByQoS": false,
+                "requestsServed": 0,
+                "settlement": "USDC P2P",
+                "detail": "Peer-to-peer USDC inference marketplace"
+              }
+            ]
+          },
+          "updatedAt": "2026-12-07T18:30:00Z"
+        }
+        """
+        let body = Data(json.utf8)
+        let bearer = "companion-bearer-v3-secret"
+        let header = CloakCompanionSignatureVerifier.signHeaderValue(body: body, bearerToken: bearer)
+        #expect(CloakCompanionSignatureVerifier.verify(headerValue: header, body: body, bearerToken: bearer))
+
+        let status = try JSONDecoder().decode(CloakRemoteControlStatus.self, from: body)
+        try status.validateRedaction()
+        #expect(status.platform == .macos)
+        #expect(status.appsPaused == false)
+        #expect(status.connectedAppCount == 3)
+        #expect(status.earn.providers.count == 2)
+        #expect(status.earn.providers[0].isServing)
+        #expect(status.earn.providers[0].statusLabel == "Serving")
+        #expect(status.earn.providers[1].canControl == false)
+        #expect(status.earn.providers[1].statusLabel == "Coming Soon")
+
+        // Verify redaction blocks Windows, Linux, and macOS filesystem paths as well as API keys
+        for badDetail in [
+            "Serving from /Users/sean/models/qwen.gguf",
+            "Cache at /home/ubuntu/.cloak/models",
+            "Model in C:\\Users\\sean\\AppData\\cloak",
+            "Key sk-1234567890abcdef1234567890abcdef"
+        ] {
+            let leaked = CloakRemoteControlStatus(
+                platform: .windows,
+                deviceName: "Desktop",
+                securityProfile: .privateCloud,
+                appsPaused: false,
+                connectedAppCount: 1,
+                earn: CloakEarnStatus(providers: [
+                    CloakEarnProviderStatus(
+                        id: "darkbloom",
+                        name: "Darkbloom",
+                        status: "error",
+                        canControl: true,
+                        settlement: "0% Regents fee",
+                        detail: badDetail
+                    )
+                ]),
+                updatedAt: "2026-12-07T18:30:00Z"
+            )
+            #expect(throws: CloakCompanionValidationError.self) {
+                try leaked.validateRedaction()
+            }
+        }
+
+        // Control request wire format matches Go sidecar expectations
+        let appsData = try JSONEncoder().encode(CloakControlAppsRequest(paused: true))
+        let earnData = try JSONEncoder().encode(CloakControlEarnRequest(provider: "darkbloom", action: "stop"))
+        let lockData = try JSONEncoder().encode(CloakControlSecurityProfileRequest(securityProfile: "localOnly"))
+        #expect(String(data: appsData, encoding: .utf8)?.contains("\"paused\":true") == true)
+        #expect(String(data: earnData, encoding: .utf8)?.contains("\"provider\":\"darkbloom\"") == true)
+        #expect(String(data: lockData, encoding: .utf8)?.contains("\"securityProfile\":\"localOnly\"") == true)
     }
 }

@@ -20,11 +20,11 @@ struct ConnectedVaultsDrawer: View {
     private var connectedCount: Int { (transport.isPairedAndConfirmed ? 1 : 0) + agentsStore.agents.count + (chat.veniceCreditUSD != nil ? 1 : 0) }
     private var summarySubtitle: String {
         var parts: [String] = []
-        if let w = transport.walletsSummary { parts.append(maskedOr("Mac \(w.formattedTotalUSD)", mask: "Mac ••••")) }
+        if let w = transport.walletsSummary { parts.append(maskedOr("\(transport.pairedPlatform.shortLabel) \(w.formattedTotalUSD)", mask: "\(transport.pairedPlatform.shortLabel) ••••")) }
         else if transport.isPairedAndConfirmed { parts.append(transport.pairedDeviceName) }
         if !agentsStore.agents.isEmpty { parts.append(agentsStore.agents.count == 1 ? "1 agent" : "\(agentsStore.agents.count) agents") }
         if let v = chat.veniceCreditUSD { parts.append(maskedOr("Venice \(v.formatted(.currency(code: "USD")))", mask: "Venice ••••")) }
-        return parts.isEmpty ? "Cloak on Mac, Agents & Venice" : parts.joined(separator: " · ")
+        return parts.isEmpty ? "Cloak Desktop, Agents & Venice" : parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -52,15 +52,17 @@ struct ConnectedVaultsDrawer: View {
                 Image(systemName: "square.stack.3d.up.fill").font(.regentIconMedium).foregroundStyle(.regentAccent).frame(width: 34, height: 34)
                     .background(Color.regentTintFill(chapter.key), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                 VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                    HStack(spacing: RegentSpacing.xs) {
+                    RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xxs) {
                         Text("Connected vaults").font(.regentSemiBold(15, relativeTo: .callout)).foregroundStyle(Color.regentChrome)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } trailing: {
                         if !transport.pendingApprovals.isEmpty {
                             Text("\(transport.pendingApprovals.count)").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentOnChrome)
                                 .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs).background(Color.regentWarning, in: Capsule())
                         }
                     }
                     Text(summarySubtitle).font(.regentMono(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: RegentSpacing.xs)
                 Image(systemName: "chevron.down").font(.regentIconSmallBold).foregroundStyle(Color.regentTextMuted).rotationEffect(.degrees(isExpanded ? 180 : 0))
@@ -69,26 +71,48 @@ struct ConnectedVaultsDrawer: View {
         .buttonStyle(RegentPressScaleButtonStyle())
         .accessibilityLabel("Connected vaults, \(connectedCount) connected")
         .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-        .accessibilityHint("Shows Cloak on Mac local wallets, paired agents, and Venice credit.")
+        .accessibilityHint("Shows Cloak Desktop local wallets, paired agents, and Venice credit.")
     }
 
     private var cloakMacSection: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.sm) {
             RegentAdaptiveRow(horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xs) {
-                Label(transport.pairedDeviceName, systemImage: "laptopcomputer").font(.regentEyebrow(13, relativeTo: .footnote)).foregroundStyle(.regentText)
+                Label(transport.pairedDeviceName, systemImage: transport.pairedPlatform.systemSymbol).font(.regentEyebrow(13, relativeTo: .footnote)).foregroundStyle(.regentText)
             } trailing: { cloakRouteBadge }
 
             if !transport.isPairedAndConfirmed {
-                Text("Pair Cloak on your Mac to monitor local wallets, refill over Base USDC, and co-sign with Face ID.")
+                Text("Pair Cloak Desktop (macOS, Windows, or Linux) to monitor local wallets, control CloakDoor & idle earn, refill over Base USDC, and co-sign with Face ID.")
                     .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
-                Button("Pair Cloak on Mac", action: onOpenCloakHandoff).buttonStyle(RegentSecondaryButtonStyle())
+                Button("Pair Cloak Desktop", action: onOpenCloakHandoff).buttonStyle(RegentSecondaryButtonStyle())
             } else {
+                if let control = transport.controlStatus {
+                    RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xs) {
+                        let serving = control.earn.providers.first(where: \.isServing)
+                        HStack(spacing: RegentSpacing.xs) {
+                            Image(systemName: control.appsPaused ? "pause.circle.fill" : "bolt.shield.fill")
+                                .font(.regentIconSmallBold).foregroundStyle(control.appsPaused ? Color.regentWarning : Color.regentSuccess)
+                            Text(serving.map { "\(control.appsPaused ? "Apps Paused" : "CloakDoor On") · \($0.name) Serving" } ?? (control.appsPaused ? "CloakDoor Paused" : "CloakDoor Running"))
+                                .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentChrome).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        }
+                    } trailing: {
+                        Button {
+                            Task { _ = try? await transport.setAppsPaused(!control.appsPaused) }
+                            RegentHapticEngine.shared.playPrivacyToggle()
+                        } label: {
+                            Text(control.appsPaused ? "Start Apps" : "Stop Apps")
+                                .font(.regentSemiBold(12, relativeTo: .caption))
+                                .foregroundStyle(control.appsPaused ? Color.regentSuccess : Color.regentWarning)
+                                .padding(.horizontal, RegentSpacing.sm).frame(minHeight: 32)
+                                .background(Color.regentTintFill(control.appsPaused ? Color.regentSuccess : Color.regentWarning), in: Capsule())
+                        }.buttonStyle(RegentPressScaleButtonStyle()).disabled(!router.allowsLiveActions)
+                    }
+                }
                 if let firstApproval = transport.pendingApprovals.first {
                     Button { router.present(.cloakRemoteApproval(firstApproval)) } label: {
                         HStack(spacing: RegentSpacing.sm) {
                             Image(systemName: firstApproval.kind.systemSymbol).font(.regentIconMedium).foregroundStyle(Color.regentWarning)
                             VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                                Text("Approval waiting on Mac").font(.regentSemiBold(13, relativeTo: .footnote)).foregroundStyle(Color.regentWarning)
+                                Text("Approval waiting on \(transport.pairedPlatform.shortLabel)").font(.regentSemiBold(13, relativeTo: .footnote)).foregroundStyle(Color.regentWarning)
                                 Text("\(firstApproval.title) · \(firstApproval.formattedAmount)").font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentChrome).lineLimit(2)
                             }
                             Spacer(minLength: 0)
@@ -131,7 +155,7 @@ struct ConnectedVaultsDrawer: View {
                 } else {
                     HStack(spacing: RegentSpacing.sm) {
                         if transport.isRefreshing { ProgressView().controlSize(.small) }
-                        Text(transport.isRefreshing ? "Loading Mac local wallets…" : "Tap to refresh local wallet summary from \(transport.pairedDeviceName).")
+                        Text(transport.isRefreshing ? "Loading desktop local wallets…" : "Tap to refresh local wallet summary from \(transport.pairedDeviceName).")
                             .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
                         Spacer(minLength: 0)
                         Button("Refresh") { Task { await transport.refreshCompanionState() } }

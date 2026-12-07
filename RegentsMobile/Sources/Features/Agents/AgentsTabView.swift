@@ -22,7 +22,7 @@ struct AgentsTabView: View {
                         NavigationLink { writingTrainingDestination } label: { Label("Tweet Writer", systemImage: "pencil.and.list.clipboard") }.accessibilityIdentifier("writing-training-open")
                     }.unboxed()
                 }
-                RegentSection("On your Mac") {
+                RegentSection("Cloak Desktop") {
                     NavigationLink { ScreenshotSearchView().regentFastNavigation() } label: { Label("Find screenshots", systemImage: "photo.on.rectangle.angled") }.accessibilityIdentifier("screenshot-search-open")
                 }.unboxed()
 

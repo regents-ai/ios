@@ -7,7 +7,7 @@ public enum RegentFundingRail: String, Codable, Hashable, Sendable, CaseIterable
     public var displayName: String {
         switch self {
         case .baseSmartAccount: "Base Smart Account"; case .veniceSignerEOA: "Venice Signer"
-        case .cloakLocalVault: "Cloak on Mac"; case .agentWallet: "Agent Wallet"
+        case .cloakLocalVault: "Cloak Desktop"; case .agentWallet: "Agent Wallet"
         }
     }
 

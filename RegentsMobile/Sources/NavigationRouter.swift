@@ -106,7 +106,7 @@ final class NavigationRouter {
         case .cloakPairing(let c):
             selectedTab = .chat
             if let invite = try? CloakPairingInvite(version: c.version, invite: c.invite, lanOrigin: c.lanURL, tailscaleOrigin: c.tailscaleURL,
-                bonjourServiceName: c.bonjourServiceName, deviceName: c.deviceName ?? c.preferredURL?.host ?? "Cloak Mac", fingerprint: c.fingerprint) {
+                bonjourServiceName: c.bonjourServiceName, deviceName: c.deviceName ?? c.preferredURL?.host ?? "Cloak Desktop", fingerprint: c.fingerprint) {
                 Task { await cloak.pair(invite: invite, router: self) }
             } else {
                 if let legacy = c.legacyCloakPairURL { do { try cloak.reviewPairingURL(legacy) } catch { cloak.notice = error.localizedDescription } }

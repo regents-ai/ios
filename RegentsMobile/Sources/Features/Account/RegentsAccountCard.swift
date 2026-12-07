@@ -176,7 +176,7 @@ struct RegentsAccountDetailSheet: View {
 
                 if let onScanQR {
                     RegentSection {
-                        Button { dismiss(); onScanQR() } label: { Label("Sign in on regents.sh or Cloak Mac", systemImage: "qrcode.viewfinder") }
+                        Button { dismiss(); onScanQR() } label: { Label("Sign in on regents.sh or Cloak Desktop", systemImage: "qrcode.viewfinder") }
                             .buttonStyle(RegentPrimaryButtonStyle()).listRowInsets(RegentListInsets.buttonRow).listRowBackground(Color.clear)
                     }
                 }

@@ -19,12 +19,12 @@ enum CloakCompanionTransportError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .notPaired: "Pair Cloak on your Mac first to access local wallets and Mac models."
-        case .unreachable(let name): "Can’t reach \(name) over local Wi-Fi or Tailscale. Open Cloak on your Mac and try again."
-        case .unauthorized: "Cloak on your Mac disconnected this iPhone. Scan a fresh pairing QR to reconnect."
+        case .notPaired: "Pair Cloak Desktop first to access local wallets and desktop controls."
+        case .unreachable(let name): "Can’t reach \(name) over local Wi-Fi or Tailscale. Open Cloak Desktop and try again."
+        case .unauthorized: "Cloak Desktop disconnected this iPhone. Scan a fresh pairing QR to reconnect."
         case .conflict(let m), .expired(let m), .forbidden(let m), .notFound(let m): m
-        case .invalidSignature: "Rejected response from Cloak Mac because its HMAC signature could not be verified."
-        case .serverError(_, let detail): detail ?? "Cloak on your Mac could not complete this request."
+        case .invalidSignature: "Rejected response from Cloak Desktop because its HMAC signature could not be verified."
+        case .serverError(_, let detail): detail ?? "Cloak Desktop could not complete this request."
         }
     }
 }
@@ -96,6 +96,7 @@ final class CloakCompanionTransport {
     private(set) var discoveredMacs: [CloakDiscoveredMac] = []
     private(set) var activeRoute: CloakTransportRoute = .offline
     private(set) var walletsSummary: CloakLocalWalletsSummary?
+    private(set) var controlStatus: CloakRemoteControlStatus?
     private(set) var pendingApprovals: [CloakRemoteApprovalRequest] = []
     private(set) var isRefreshing = false
     private(set) var isBrowsingLAN = false
@@ -114,7 +115,8 @@ final class CloakCompanionTransport {
 
     init() {}
     var isPairedAndConfirmed: Bool { pairedMac?.confirmed == true }
-    var pairedDeviceName: String { pairedMac?.deviceName ?? "Cloak on Mac" }
+    var pairedDeviceName: String { pairedMac?.deviceName ?? "Cloak Desktop" }
+    var pairedPlatform: CloakDesktopPlatform { controlStatus?.platform ?? pairedMac?.platform ?? .unknown }
 
     func hydrate() async {
         guard !hasHydrated else { return }; hasHydrated = true
@@ -187,12 +189,13 @@ final class CloakCompanionTransport {
         if paired.lanOrigin != mac.lanOrigin { paired.lanOrigin = mac.lanOrigin; changed = true }
         if let ts = mac.txt.tailscaleOrigin, paired.tailscaleOrigin != ts { paired.tailscaleOrigin = ts; changed = true }
         if paired.bonjourServiceName != mac.serviceName { paired.bonjourServiceName = mac.serviceName; changed = true }
+        if let os = mac.txt.platform, paired.platform != os { paired.platform = os; changed = true }
         if changed { pairedMac = paired; CloakCompanionKeychain.savePairedEndpointAsync(paired) }
     }
 
     private nonisolated static func extractTXTDictionary(_ record: NWTXTRecord) -> [String: String] {
         var dict: [String: String] = [:]
-        for key in ["v", "proto", "device", "fp", "ts", "caps"] {
+        for key in ["v", "proto", "device", "fp", "ts", "caps", "os", "platform"] {
             switch record.getEntry(for: key) {
             case .string(let v): dict[key] = v
             case .data(let d): if let s = String(data: d, encoding: .utf8) { dict[key] = s }
@@ -220,7 +223,7 @@ final class CloakCompanionTransport {
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         let endpoint = CloakPairedMacEndpoint(
             deviceName: invite.deviceName, fingerprint: invite.fingerprint, bonjourServiceName: invite.bonjourServiceName,
-            lanOrigin: invite.lanOrigin, tailscaleOrigin: invite.tailscaleOrigin, token: token, invitation: invite.invite
+            lanOrigin: invite.lanOrigin, tailscaleOrigin: invite.tailscaleOrigin, token: token, invitation: invite.invite, platform: invite.platform
         )
         pairedMac = endpoint; CloakCompanionKeychain.savePairedEndpointAsync(endpoint)
         try await confirmDeviceStatus()
@@ -239,8 +242,11 @@ final class CloakCompanionTransport {
             if status == 401 { disconnectLocally(); throw CloakCompanionTransportError.unauthorized }
             throw CloakCompanionTransportError.serverError(status, nil)
         }
-        struct DevicePayload: Decodable { let name: String }
-        if let decoded = try? RegentsJSON.decode(DevicePayload.self, from: data) { mac.deviceName = decoded.name }
+        struct DevicePayload: Decodable { let name: String; let platform: String? }
+        if let decoded = try? RegentsJSON.decode(DevicePayload.self, from: data) {
+            mac.deviceName = decoded.name
+            if let p = CloakDesktopPlatform.parse(decoded.platform) { mac.platform = p }
+        }
         mac.confirmed = (status == 200); if mac.confirmed { mac.invitation = nil }
         mac.lastResolvedRoute = route; mac.lastSeenAt = Date()
         pairedMac = mac; activeRoute = route; CloakCompanionKeychain.savePairedEndpointAsync(mac)
@@ -254,7 +260,7 @@ final class CloakCompanionTransport {
     }
 
     func disconnectLocally() {
-        CloakCompanionKeychain.deletePairedEndpointAsync(); pairedMac = nil; walletsSummary = nil; pendingApprovals = []; activeRoute = .offline
+        CloakCompanionKeychain.deletePairedEndpointAsync(); pairedMac = nil; walletsSummary = nil; controlStatus = nil; pendingApprovals = []; activeRoute = .offline
     }
 
     // MARK: - Companion & Screenshot Endpoints
@@ -264,8 +270,37 @@ final class CloakCompanionTransport {
         isRefreshing = true; defer { isRefreshing = false }; lastError = nil
         async let s: CloakLocalWalletsSummary? = try? await fetchWalletsSummary()
         async let a: [CloakRemoteApprovalRequest]? = try? await fetchPendingApprovals()
+        async let c: CloakRemoteControlStatus? = try? await fetchControlStatus()
         if let summary = await s { walletsSummary = summary }
         if let approvals = await a { pendingApprovals = approvals.filter { $0.status == .pending && !$0.isExpired() } }
+        if let control = await c { controlStatus = control }
+    }
+
+    func fetchControlStatus() async throws -> CloakRemoteControlStatus {
+        let st: CloakRemoteControlStatus = try await requestJSON(method: "GET", path: "control/status", verifySignature: true)
+        try st.validateRedaction(); applyControlStatus(st); return st
+    }
+
+    func setAppsPaused(_ paused: Bool) async throws -> CloakRemoteControlStatus {
+        let st: CloakRemoteControlStatus = try await requestJSON(method: "POST", path: "control/apps", body: CloakControlAppsRequest(paused: paused), verifySignature: true)
+        try st.validateRedaction(); applyControlStatus(st); return st
+    }
+
+    func setEarnServing(provider: String, start: Bool) async throws -> CloakRemoteControlStatus {
+        let st: CloakRemoteControlStatus = try await requestJSON(method: "POST", path: "control/earn", body: CloakControlEarnRequest(provider: provider, action: start ? "start" : "stop"), verifySignature: true)
+        try st.validateRedaction(); applyControlStatus(st); return st
+    }
+
+    func lockDesktopToLocalOnly() async throws -> CloakRemoteControlStatus {
+        let st: CloakRemoteControlStatus = try await requestJSON(method: "POST", path: "control/security-profile", body: CloakControlSecurityProfileRequest(securityProfile: CloakSecurityProfile.localOnly.rawValue), verifySignature: true)
+        try st.validateRedaction(); applyControlStatus(st); return st
+    }
+
+    private func applyControlStatus(_ status: CloakRemoteControlStatus) {
+        controlStatus = status
+        if var mac = pairedMac, mac.platform != status.platform {
+            mac.platform = status.platform; pairedMac = mac; CloakCompanionKeychain.savePairedEndpointAsync(mac)
+        }
     }
 
     func fetchWalletsSummary() async throws -> CloakLocalWalletsSummary {
@@ -284,7 +319,7 @@ final class CloakCompanionTransport {
     }
 
     func fetchGuardianBundle() async throws -> CloakVaultGuardianBundle {
-        let b: CloakVaultGuardianBundle = try await requestJSON(method: "GET", path: "vault/guardian-bundle", verifySignature: true, notFoundMessage: "Stage a .cloakvault recovery shard in Cloak on your Mac first.")
+        let b: CloakVaultGuardianBundle = try await requestJSON(method: "GET", path: "vault/guardian-bundle", verifySignature: true, notFoundMessage: "Stage a .cloakvault recovery shard in Cloak Desktop first.")
         try b.verifyIntegrity(); return b
     }
     func sendChatTurn(_ request: CloakChatTurnRequest) async throws -> CloakChatTurnResponse { try await requestJSON(method: "POST", path: "chat/turn", body: request) }
@@ -293,7 +328,7 @@ final class CloakCompanionTransport {
     func acknowledgeTransfer(_ id: UUID) async throws { _ = try await requestRaw(method: "DELETE", path: "transfers/\(id.uuidString)", allow404: true) }
     func screenshotFolders(on deviceID: UUID? = nil) async throws -> [CloakScreenshotFolder] {
         struct Res: Decodable { let folders: [CloakScreenshotFolder] }
-        let res: Res = try await requestJSON(method: "GET", path: "screenshots/folders", deviceID: deviceID, notFoundMessage: "Update Cloak on your Mac to search screenshots.")
+        let res: Res = try await requestJSON(method: "GET", path: "screenshots/folders", deviceID: deviceID, notFoundMessage: "Update Cloak Desktop to search screenshots.")
         return res.folders
     }
 
@@ -412,7 +447,7 @@ final class CloakCompanionTransport {
         switch status {
         case 401: disconnectLocally(); throw CloakCompanionTransportError.unauthorized
         case 403: throw CloakCompanionTransportError.forbidden(detail ?? "Cloak rejected this request due to security checks.")
-        case 404: throw CloakCompanionTransportError.notFound(notFoundMessage ?? detail ?? "Resource not available on paired Cloak Mac.")
+        case 404: throw CloakCompanionTransportError.notFound(notFoundMessage ?? detail ?? "Resource not available on paired Cloak Desktop.")
         case 409: throw CloakCompanionTransportError.conflict(detail ?? "This request was already decided.")
         case 410: throw CloakCompanionTransportError.expired(detail ?? "This approval request has expired.")
         default: throw CloakCompanionTransportError.serverError(status, detail)
@@ -420,14 +455,22 @@ final class CloakCompanionTransport {
     }
 
     #if DEBUG
-    func seedPreviewCompanion(deviceName: String = "Sean’s Mac Studio", summary: CloakLocalWalletsSummary, approvals: [CloakRemoteApprovalRequest] = []) {
+    func seedPreviewCompanion(deviceName: String = "Sean’s Mac Studio", platform: CloakDesktopPlatform = .macos, summary: CloakLocalWalletsSummary, approvals: [CloakRemoteApprovalRequest] = [], control: CloakRemoteControlStatus? = nil) {
         hasHydrated = true
         pairedMac = CloakPairedMacEndpoint(
             id: UUID(uuidString: "C10AC000-0000-0000-0000-000000000001") ?? UUID(), deviceName: deviceName, fingerprint: "a1b2c3d4e5f60718",
             bonjourServiceName: "SeanMacStudio._cloak-handoff._tcp", lanOrigin: URL(string: "http://192.168.1.42:17654"),
-            tailscaleOrigin: URL(string: "https://sean-mac-studio.tail1234.ts.net:8443"), token: "preview-device-token", invitation: nil, confirmed: true, lastResolvedRoute: .lan
+            tailscaleOrigin: URL(string: "https://sean-mac-studio.tail1234.ts.net:8443"), token: "preview-device-token", invitation: nil, confirmed: true, lastResolvedRoute: .lan, platform: platform
         )
         activeRoute = .lan; walletsSummary = summary; pendingApprovals = approvals
+        controlStatus = control ?? CloakRemoteControlStatus(
+            platform: platform, deviceName: deviceName, securityProfile: summary.securityProfile, appsPaused: false, connectedAppCount: 2,
+            earn: .init(providers: [
+                .init(id: "darkbloom", name: "Darkbloom", status: "serving", canControl: true, activeModel: "Qwen 3.8 27B", requestsServed: 48, formattedEarnedUSD: "$3.40", settlement: "0% Regents cut · EigenLayer", detail: "Serving idle compute"),
+                .init(id: "antseed", name: "Antseed", status: "coming_soon", canControl: false, settlement: "P2P USDC on Base", detail: "Peer-to-peer AI inference marketplace"),
+            ]),
+            updatedAt: summary.generatedAt
+        )
     }
     #endif
 }

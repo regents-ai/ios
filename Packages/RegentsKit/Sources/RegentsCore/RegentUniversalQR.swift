@@ -8,7 +8,7 @@ public enum RegentUniversalQRError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .emptyPayload: "No QR code content was detected."
-        case .unrecognizedFormat: "This QR code isn’t a regents.sh sign-in, Cloak Mac invite, agent pairing code, or Base payment link."
+        case .unrecognizedFormat: "This QR code isn’t a regents.sh sign-in, Cloak Desktop invite, agent pairing code, or Base payment link."
         case .invalidChallengeID: "This sign-in QR code has an invalid or malformed challenge."
         case .untrustedOrigin(let host): "Refused sign-in QR from untrusted origin (\(host))."
         case .invalidCloakInvite: "This Cloak pairing QR is missing a valid invite token."
@@ -29,7 +29,7 @@ public enum RegentUniversalQR: Equatable, Hashable, Sendable {
     public var kindLabel: String {
         switch self {
         case .regentsAuth(let a): a.action == .deviceLink ? "Device Link" : "Web Sign-In"
-        case .cloakPairing: "Cloak on Mac"; case .agentPairing: "Agent Pairing"
+        case .cloakPairing: "Cloak Desktop"; case .agentPairing: "Agent Pairing"
         case .basePayment(let p): p.amountUSDC != nil ? "Base Payment Request" : "Base Address"
         }
     }
@@ -39,7 +39,7 @@ public enum RegentUniversalQR: Equatable, Hashable, Sendable {
         case .regentsAuth(let a):
             if let d = a.deviceName, !d.isEmpty { return a.action == .deviceLink ? "Link \(d)" : "Sign in on \(d)" }
             return a.action == .deviceLink ? "Link device to \(a.originHost)" : "Sign in to \(a.originHost)"
-        case .cloakPairing(let c): return c.deviceName.flatMap(\.trimmedOrNil).map { "Pair \($0)" } ?? "Pair Cloak on Mac"
+        case .cloakPairing(let c): return c.deviceName.flatMap(\.trimmedOrNil).map { "Pair \($0)" } ?? "Pair Cloak Desktop"
         case .agentPairing(let a): return a.agentName.flatMap(\.trimmedOrNil).map { "Pair \($0)" } ?? "Pair Agent · \(a.code)"
         case .basePayment(let p): return p.amountUSDC.map { "Send \($0.formattedUSD) USDC" } ?? "Send to \(p.recipient.shortDisplay)"
         }

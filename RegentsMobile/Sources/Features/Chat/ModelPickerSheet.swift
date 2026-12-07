@@ -42,22 +42,22 @@ struct ModelPickerSheet: View {
 
                 RegentSection {
                     if cloak.isPairedAndConfirmed {
-                        let macLabel = cloak.pairedDeviceName
+                        let desktopLabel = cloak.pairedDeviceName
                         let isSelected = { if case .cloakMac = currentRoute { return true }; return false }()
-                        modelRow(title: macLabel, subtitle: "Runs local models on your Mac via Cloak · respects approved folders & security profile",
-                                 badge: cloak.activeRoute.shortLabel, badgeTone: .regentSuccess, selected: isSelected, check: "checkmark.circle.fill") {
-                            selectRoute(.cloakMac(modelName: macLabel))
+                        modelRow(title: desktopLabel, subtitle: "Runs local models on your \(cloak.pairedPlatform.label) computer via Cloak · respects approved folders & security profile",
+                                 badge: "\(cloak.pairedPlatform.shortLabel) · \(cloak.activeRoute.shortLabel)", badgeTone: .regentSuccess, selected: isSelected, check: "checkmark.circle.fill") {
+                            selectRoute(.cloakMac(modelName: desktopLabel))
                         }
                     } else {
                         RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm) {
                             VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                                Text("Cloak on Mac").font(.regentDisplay(17, relativeTo: .headline)).foregroundStyle(.regentText)
-                                Text("Pair your Mac to run larger local models over LAN Wi-Fi or Tailscale.")
+                                Text("Cloak Desktop").font(.regentDisplay(17, relativeTo: .headline)).foregroundStyle(.regentText)
+                                Text("Pair Cloak on macOS, Windows, or Linux to run larger local models over LAN Wi-Fi or Tailscale.")
                                     .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
                             }
                         } trailing: { Button("Pair") { dismiss(); router.present(.controlDeck) }.buttonStyle(.bordered).controlSize(.small) }
                     }
-                } header: { Text("Cloak on Mac") }.unboxed()
+                } header: { Text("Cloak Desktop") }.unboxed()
 
                 RegentSection {
                     if !preferences.allowedConnections.allowsRemoteAI {

@@ -52,7 +52,7 @@ public struct RegentsPairedDevice: Codable, Sendable, Equatable, Identifiable {
         public static let fallbackCase: Self = .web
         private var meta: (label: String, symbol: String) {
             switch self {
-            case .iphone: ("iPhone", "iphone"); case .cloakMac: ("Cloak on Mac", "laptopcomputer")
+            case .iphone: ("iPhone", "iphone"); case .cloakMac: ("Cloak Desktop", "desktopcomputer")
             case .agent: ("Regent Agent", "cpu"); case .web: ("regents.sh Web", "globe")
             }
         }
@@ -133,7 +133,7 @@ public struct RegentSpendPolicy: Codable, Sendable, Equatable, Identifiable {
     public enum SubjectKind: String, Codable, Sendable, Equatable, FallbackRawDecodable {
         case agent, cloakMac = "cloak_mac"
         public static let fallbackCase: Self = .agent
-        public var displayLabel: String { self == .agent ? "Paired Agent" : "Cloak on Mac" }
+        public var displayLabel: String { self == .agent ? "Paired Agent" : "Cloak Desktop" }
         public var systemSymbol: String { self == .agent ? "cpu" : "laptopcomputer" }
     }
 
@@ -439,7 +439,7 @@ public struct RegentQRSignInChallenge: Codable, Sendable, Equatable, Identifiabl
     public enum Target: String, Codable, Sendable, Equatable, FallbackRawDecodable {
         case regentsWeb = "regents_web", cloakMac = "cloak_mac"
         public static let fallbackCase: Self = .regentsWeb
-        public var displayTitle: String { self == .regentsWeb ? "regents.sh Web Sign-In" : "Cloak on Mac Sign-In" }
+        public var displayTitle: String { self == .regentsWeb ? "regents.sh Web Sign-In" : "Cloak Desktop Sign-In" }
         public var systemSymbol: String { self == .regentsWeb ? "globe" : "laptopcomputer" }
     }
 

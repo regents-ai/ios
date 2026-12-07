@@ -14,14 +14,14 @@ struct ScreenshotSearchView: View {
                 PairedScreenshotSearch(transport: cloak.transport, mac: mac).id(mac.id)
             } else {
                 List {
-                    RegentSection("Your Mac") {
+                    RegentSection("Paired Desktop") {
                         if let mac = cloak.pairedEndpoint {
-                            Label(mac.deviceName, systemImage: "laptopcomputer")
-                            Text("Approve this iPhone in Cloak on your Mac.")
+                            Label(mac.deviceName, systemImage: (mac.platform ?? .unknown).systemSymbol)
+                            Text("Approve this iPhone in Cloak on your desktop.")
                         } else {
-                            Text("Pair with Cloak to search a screenshot folder on your Mac.")
+                            Text("Pair with Cloak Desktop to search a screenshot folder on your computer.")
                         }
-                        Button(cloak.pairedEndpoint == nil ? "Pair your Mac" : "Check pairing") { router.present(.controlDeck) }
+                        Button(cloak.pairedEndpoint == nil ? "Pair Cloak Desktop" : "Check pairing") { router.present(.controlDeck) }
                             .accessibilityIdentifier("screenshot-search-pair")
                     }
                 }.regentGroupedList(.plain)
@@ -52,10 +52,10 @@ private struct PairedScreenshotSearch: View {
     var body: some View {
         List {
             RegentSection {
-                LabeledContent("Mac", value: mac.deviceName).accessibilityIdentifier("screenshot-search-device")
+                LabeledContent((mac.platform ?? .unknown).label, value: mac.deviceName).accessibilityIdentifier("screenshot-search-device")
                 if let folderError { Text(folderError); Button("Try again") { reload = UUID() } }
                 else if let folders {
-                    if folders.isEmpty { Text("Choose a screenshot folder in Cloak on your Mac, then refresh.").accessibilityIdentifier("screenshot-search-no-folders") }
+                    if folders.isEmpty { Text("Choose a screenshot folder in Cloak on your desktop, then refresh.").accessibilityIdentifier("screenshot-search-no-folders") }
                     else { Picker("Folder", selection: $folderID) { ForEach(folders) { Text(verbatim: $0.name).tag($0.id) } }.pickerStyle(.menu).accessibilityIdentifier("screenshot-search-folder") }
                 } else { ProgressView("Loading approved folders…") }
             }
@@ -67,7 +67,7 @@ private struct PairedScreenshotSearch: View {
                     if phase.pending == nil {
                         Button("Search", systemImage: "magnifyingglass", action: startSearch).disabled(!canSearch).accessibilityIdentifier("screenshot-search-submit")
                     } else {
-                        HStack { ProgressView(); Text("Searching on your Mac…") }
+                        HStack { ProgressView(); Text("Searching on \(mac.deviceName)…") }
                         Button("Stop search") { phase = .idle }.accessibilityIdentifier("screenshot-search-cancel")
                     }
                 }

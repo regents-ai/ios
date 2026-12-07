@@ -91,7 +91,7 @@ public struct ActiveGuarantee: Identifiable, Sendable, Equatable {
             }
         case .cloakMac(let modelName):
             let resolved = modelName.trimmedOrNil
-            items.append(.init(id: "cloak-mac-exec", title: resolved.map { "Cloak on Mac · \($0)" } ?? "Cloak on Mac · Local Model", detail: "Routed directly to your paired Mac over LAN Bonjour or private Tailscale, honoring Cloak’s security profile and approved folders.", symbol: "laptopcomputer.and.iphone", isStrong: true))
+            items.append(.init(id: "cloak-mac-exec", title: resolved.map { "Cloak Desktop · \($0)" } ?? "Cloak Desktop · Local Model", detail: "Routed directly to your paired Cloak desktop over LAN Bonjour or private Tailscale, honoring Cloak’s security profile and approved folders.", symbol: "laptopcomputer.and.iphone", isStrong: true))
         case .venice(_, _, let tier):
             items.append(.init(id: "venice-tier", title: "Venice \(tier.label) · Zero retention", detail: tier == .tee ? "Hardware TEE enclave execution with zero prompt logging." : "Venice commits to zero prompt retention. Direct HTTPS exposes your IP (use Orbot/VPN to mask IP).", symbol: "lock.shield", isStrong: tier == .tee))
         case .boundless:

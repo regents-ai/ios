@@ -30,7 +30,7 @@ struct RegentUniversalQRScannerSheet: View {
 
     init(
         title: String = "Scan QR Code",
-        subtitle: String = "Sign in to regents.sh, pair Cloak on Mac, connect an agent, or send Base USDC.",
+        subtitle: String = "Sign in to regents.sh, pair Cloak Desktop, connect an agent, or send Base USDC.",
         autoConfirm: Bool = false,
         onScan: @escaping (RegentUniversalQR) -> Void
     ) {
@@ -129,7 +129,7 @@ struct RegentUniversalQRScannerSheet: View {
                     Text("Works with").regentEyebrowStyle(13)
                     RegentHairlines {
                         RegentFactRow("regents.sh", value: "Web sign-in & device link")
-                        RegentFactRow("Cloak on Mac", value: "LAN + Tailscale pairing invite")
+                        RegentFactRow("Cloak Desktop", value: "macOS, Windows & Linux pairing invite")
                         RegentFactRow("Agents", value: "One-time SIWA pairing code")
                         RegentFactRow("Base Wallet", value: "0x address or EIP-681 USDC request")
                     }
@@ -171,10 +171,10 @@ struct RegentUniversalQRScannerSheet: View {
     private var supportedKindsStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: RegentSpacing.compact) {
-                kindPill("regents.sh", symbol: "person.badge.key"); kindPill("Cloak Mac", symbol: "desktopcomputer")
+                kindPill("regents.sh", symbol: "person.badge.key"); kindPill("Cloak Desktop", symbol: "desktopcomputer")
                 kindPill("Agent", symbol: "cpu"); kindPill("Base USDC", symbol: "arrow.up.right.circle")
             }.padding(.horizontal, RegentSpacing.xxs)
-        }.accessibilityElement(children: .ignore).accessibilityLabel("Supports regents.sh sign-in, Cloak on Mac, agent pairing, and Base USDC payments.")
+        }.accessibilityElement(children: .ignore).accessibilityLabel("Supports regents.sh sign-in, Cloak Desktop, agent pairing, and Base USDC payments.")
     }
 
     private func kindPill(_ title: String, symbol: String) -> some View {
