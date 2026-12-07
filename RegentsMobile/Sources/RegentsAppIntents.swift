@@ -40,14 +40,14 @@ final class RegentsAppRouteRelay {
         guard let model else {
             return "Open Regents to view your Base Wallet balance."
         }
-        guard model.isSignedIn else {
+        guard model.wallet.isSignedIn else {
             return "You are not signed in to Regents Wallet yet."
         }
-        if model.hideBalances {
+        if model.preferences.hideBalances {
             return "Balance privacy mode is enabled in Regents."
         }
-        let smart = model.primaryHoldings?.usdcBalance ?? "0.00"
-        if let total = model.totalEcosystemUSDC {
+        let smart = model.wallet.primaryHoldings?.usdcBalance ?? "0.00"
+        if let total = model.wallet.totalEcosystemUSDC(agents: model.agentsStore.agents) {
             return "Your Base Smart Account holds $\(smart) USDC, with \(total.formattedUSD) USDC across your wallet and paired agents."
         }
         return "Your Base Smart Account holds $\(smart) USDC."
@@ -57,7 +57,7 @@ final class RegentsAppRouteRelay {
         guard let model else {
             return "Opening payment requests in Regents."
         }
-        let count = model.waitingPaymentRequestCount
+        let count = model.wallet.waitingPaymentRequestCount
         if count == 0 {
             return "You have no agent payment requests waiting for your signature."
         }
@@ -82,21 +82,7 @@ final class RegentsAppRouteRelay {
     }
 
     private func apply(_ route: RegentsAppRoute, on model: AppModel) {
-        switch route {
-        case .newPrivateChat:
-            model.selectedTab = .chat
-            if !Self.canReuseActiveThreadForPrivateChat(model.activeThread) {
-                _ = model.createNewThread(route: .onDeviceInkling(effort: .medium))
-            }
-        case .wallet:
-            model.selectedTab = .wallet
-        case .requests:
-            model.selectedTab = .requests
-            Task { await model.refreshPaymentRequests() }
-        case .pairedScreenshots:
-            model.selectedTab = .agents
-            model.shouldOpenScreenshotSearch = true
-        }
+        model.router.handleRoute(route, chat: model.chat, wallet: model.wallet)
     }
 }
 

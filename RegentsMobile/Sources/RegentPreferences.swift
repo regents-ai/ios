@@ -1,0 +1,75 @@
+import Foundation
+import Observation
+import RegentsCore
+import RegentsPrivateCloud
+
+@MainActor
+@Observable
+final class RegentPreferences {
+    let allowsLiveActions: Bool
+    @ObservationIgnored private var isHydratingKeychain = false
+    @ObservationIgnored var onHideBalancesChanged: (() -> Void)?
+    @ObservationIgnored var onAppLockDisabled: (() -> Void)?
+
+    var hideBalances: Bool { didSet { save("regents.privacy.hideBalances", hideBalances); onHideBalancesChanged?() } }
+    var requireBiometricForSigning: Bool { didSet { save("regents.security.requireBiometricForSigning", requireBiometricForSigning) } }
+    var requireBiometricAppLock: Bool { didSet { save("regents.security.requireBiometricAppLock", requireBiometricAppLock); if !requireBiometricAppLock { onAppLockDisabled?() } } }
+    var allowedConnections: AllowedConnectionsPolicy { didSet { save("regents.security.allowedConnections", allowedConnections.rawValue) } }
+    var privacyShieldPolicy: PrivacyShieldPolicy {
+        didSet { save("regents.shield.blockSecrets", privacyShieldPolicy.blockSecrets); save("regents.shield.maskEntities", privacyShieldPolicy.maskEntities) }
+    }
+    var privateTermsText: String {
+        didSet { privacyShieldPolicy.privateTerms = PrivacyShieldPolicy.parsePrivateTerms(privateTermsText); save("regents.shield.privateTerms", privateTermsText) }
+    }
+    var reviewBeforeCloudSend: Bool { didSet { save("regents.cloud.reviewBeforeSend", reviewBeforeCloudSend) } }
+    var useVeniceWalletX402: Bool { didSet { save("regents.venice.useX402", useVeniceWalletX402) } }
+    var chatHistoryID: String? { didSet { save("regents.chat.historyID", chatHistoryID) } }
+    var lastRampSubdivision: String { didSet { save("regents.ramp.lastSubdivision", lastRampSubdivision) } }
+    var hasCompletedExpressFunding: Bool { didSet { save("regents.funding.hasCompletedExpress", hasCompletedExpressFunding) } }
+    var selectedInferenceRouteData: Data? { didSet { save("regents.chat.selectedInferenceRoute", selectedInferenceRouteData) } }
+    var reasoningEffortRaw: String? { didSet { save("regents.chat.reasoningEffort", reasoningEffortRaw) } }
+    var cloakRelayURL: String { didSet { save("regents.cloak.relayURL", cloakRelayURL) } }
+    var veniceAPIKey: String { didSet { saveKeychain(veniceAPIKey, key: .veniceAPIKey) } }
+    var boundlessGatewayURL: String { didSet { saveKeychain(boundlessGatewayURL, key: .boundlessGatewayURL) } }
+    var boundlessGatewayKey: String { didSet { saveKeychain(boundlessGatewayKey, key: .boundlessGatewayKey) } }
+
+    init(isPreview: Bool) {
+        allowsLiveActions = !isPreview
+        let d = isPreview ? nil : UserDefaults.standard, terms = d?.string(forKey: "regents.shield.privateTerms") ?? ""
+        hideBalances = d?.bool(forKey: "regents.privacy.hideBalances") ?? false
+        requireBiometricForSigning = d?.object(forKey: "regents.security.requireBiometricForSigning") as? Bool ?? true
+        requireBiometricAppLock = d?.bool(forKey: "regents.security.requireBiometricAppLock") ?? false
+        allowedConnections = d?.string(forKey: "regents.security.allowedConnections").flatMap(AllowedConnectionsPolicy.init(rawValue:)) ?? .cloudAllowed
+        privateTermsText = terms
+        privacyShieldPolicy = PrivacyShieldPolicy(blockSecrets: d?.object(forKey: "regents.shield.blockSecrets") as? Bool ?? true,
+            maskEntities: d?.object(forKey: "regents.shield.maskEntities") as? Bool ?? true, privateTerms: PrivacyShieldPolicy.parsePrivateTerms(terms))
+        reviewBeforeCloudSend = d?.bool(forKey: "regents.cloud.reviewBeforeSend") ?? true
+        useVeniceWalletX402 = d?.bool(forKey: "regents.venice.useX402") ?? true
+        chatHistoryID = d?.string(forKey: "regents.chat.historyID")
+        lastRampSubdivision = d?.string(forKey: "regents.ramp.lastSubdivision") ?? ""
+        hasCompletedExpressFunding = d?.bool(forKey: "regents.funding.hasCompletedExpress") ?? false
+        selectedInferenceRouteData = d?.data(forKey: "regents.chat.selectedInferenceRoute")
+        reasoningEffortRaw = d?.string(forKey: "regents.chat.reasoningEffort")
+        cloakRelayURL = d?.string(forKey: "regents.cloak.relayURL") ?? ""
+        veniceAPIKey = ""; boundlessGatewayURL = ""; boundlessGatewayKey = ""
+    }
+
+    func applyHydratedKeychain(veniceAPIKey: String, boundlessGatewayURL: String, boundlessGatewayKey: String) {
+        isHydratingKeychain = true
+        if self.veniceAPIKey.isEmpty { self.veniceAPIKey = veniceAPIKey }
+        if self.boundlessGatewayURL.isEmpty { self.boundlessGatewayURL = boundlessGatewayURL }
+        if self.boundlessGatewayKey.isEmpty { self.boundlessGatewayKey = boundlessGatewayKey }
+        isHydratingKeychain = false
+    }
+
+    private func save<T>(_ key: String, _ value: T?) {
+        guard allowsLiveActions else { return }
+        if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
+    private func saveKeychain(_ value: String, key: PrivateCloudKeychain.SecretKey) {
+        guard allowsLiveActions, !isHydratingKeychain else { return }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task.detached(priority: .utility) { if trimmed.isEmpty { PrivateCloudKeychain.delete(key) } else { PrivateCloudKeychain.saveString(trimmed, for: key) } }
+    }
+}

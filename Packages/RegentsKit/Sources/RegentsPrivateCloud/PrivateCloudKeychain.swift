@@ -16,8 +16,7 @@ public enum PrivateCloudKeychain {
     }
 
     public static func loadString(for key: SecretKey) -> String? {
-        guard let data = loadData(for: key) else { return nil }
-        return String(data: data, encoding: .utf8)
+        loadData(for: key).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     @discardableResult
@@ -25,16 +24,13 @@ public enum PrivateCloudKeychain {
         saveData(Data(value.utf8), for: key)
     }
 
-    /// Keep the original device key whenever there is a saved history to open.
     public static func loadOrCreateChatKey(forHistoryAt fileURL: URL, allowCreation: Bool) throws -> SymmetricKey {
-        // The original threads.sealed file uses the account from earlier app versions.
         let account = UUID(uuidString: fileURL.deletingPathExtension().lastPathComponent)?.uuidString ?? "default"
         func existingKey() throws -> SymmetricKey? {
             guard let data = try readData(for: .chatEncryptionKey, account: account) else { return nil }
             guard data.count == 32 else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecDecode)) }
             return SymmetricKey(data: data)
         }
-
         if let key = try existingKey() { return key }
         guard allowCreation else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecItemNotFound)) }
         do {
@@ -49,18 +45,24 @@ public enum PrivateCloudKeychain {
         throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecItemNotFound))
     }
 
-    public static func loadData(for key: SecretKey) -> Data? {
-        try? readData(for: key)
+    public static func loadData(for key: SecretKey) -> Data? { try? readData(for: key) }
+
+    @discardableResult
+    public static func saveData(_ data: Data, for key: SecretKey) -> Bool {
+        delete(key)
+        return addData(data, for: key) == errSecSuccess
+    }
+
+    public static func delete(_ key: SecretKey) { SecItemDelete(baseQuery(key) as CFDictionary) }
+
+    private static func baseQuery(_ key: SecretKey, account: String = "default") -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: key.rawValue, kSecAttrAccount as String: account]
     }
 
     private static func readData(for key: SecretKey, account: String = "default") throws -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: key.rawValue,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
+        var query = baseQuery(key, account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
@@ -69,29 +71,10 @@ public enum PrivateCloudKeychain {
         return data
     }
 
-    @discardableResult
-    public static func saveData(_ data: Data, for key: SecretKey) -> Bool {
-        delete(key)
-        return addData(data, for: key) == errSecSuccess
-    }
-
     private static func addData(_ data: Data, for key: SecretKey, account: String = "default") -> OSStatus {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: key.rawValue,
-            kSecAttrAccount as String: account,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: data,
-        ]
+        var query = baseQuery(key, account: account)
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        query[kSecValueData as String] = data
         return SecItemAdd(query as CFDictionary, nil)
-    }
-
-    public static func delete(_ key: SecretKey) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: key.rawValue,
-            kSecAttrAccount as String: "default",
-        ]
-        SecItemDelete(query as CFDictionary)
     }
 }

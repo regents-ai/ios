@@ -57,7 +57,7 @@ enum CoinbaseAppCheckout {
 
     private static func registeredKey(receipt: UUID, project: String, api: RegentsAPIClient) async throws -> String {
         if let data = PrivateCloudKeychain.loadData(for: .coinbaseAppRegistration),
-           let cached = try? JSONDecoder().decode(Registration.self, from: data), cached.project == project {
+           let cached = try? RegentsJSON.decode(Registration.self, from: data), cached.project == project {
             return cached.keyID
         }
         let challenge = try await api.coinbaseAppAttestationChallenge(for: receipt)
@@ -67,7 +67,7 @@ enum CoinbaseAppCheckout {
         let attestation = try await service.attestKey(key, clientDataHash: hash)
         let registered = try await api.registerCoinbaseAppKey(for: receipt, challenge: challenge, keyID: key, attestation: attestation)
         guard registered == key else { throw RegentsAPIError.decoding("Coinbase could not confirm this device") }
-        let data = try JSONEncoder().encode(Registration(project: project, keyID: registered))
+        let data = try RegentsJSON.encode(Registration(project: project, keyID: registered))
         PrivateCloudKeychain.saveData(data, for: .coinbaseAppRegistration)
         return key
     }

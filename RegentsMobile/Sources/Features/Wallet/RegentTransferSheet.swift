@@ -1,0 +1,215 @@
+import RegentsCore
+import SwiftUI
+
+enum RegentTransferMode: Equatable, Hashable {
+    case directSend(initialRecipient: MobileAgent? = nil, initialPaymentQR: BasePaymentQR? = nil)
+    case veniceTopUp, cloakRefill(CloakRefillTarget), paymentRequest(MobilePaymentRequest)
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+        case (.directSend(let a1, let q1), .directSend(let a2, let q2)): a1 == a2 && q1 == q2
+        case (.veniceTopUp, .veniceTopUp): true
+        case (.cloakRefill(let a), .cloakRefill(let b)): a == b
+        case (.paymentRequest(let a), .paymentRequest(let b)): a == b
+        default: false
+        }
+    }
+    func hash(into hasher: inout Hasher) {
+        switch self {
+        case .directSend(let a, let q): hasher.combine(0); hasher.combine(a?.id); hasher.combine(q?.recipient.lowercased)
+        case .veniceTopUp: hasher.combine(1); case .cloakRefill(let t): hasher.combine(2); hasher.combine(t.id); case .paymentRequest(let r): hasher.combine(3); hasher.combine(r.id)
+        }
+    }
+}
+
+struct RegentTransferSheet: View {
+    let mode: RegentTransferMode; var onCompleted: (() -> Void)?
+
+    @Environment(NavigationRouter.self) private var router; @Environment(WalletStore.self) private var wallet
+    @Environment(ChatStore.self) private var chat; @Environment(AgentsStore.self) private var agentsStore; @Environment(RegentPreferences.self) private var preferences
+    @Environment(\.dismiss) private var dismiss; @Environment(\.locale) private var locale; @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var recipientAddress: String; @State private var amountText: String
+    @State private var slidePhase: RegentSlideToSignControl.Phase = .ready; @State private var isWorking = false
+    @State private var localError: String?; @State private var shortfallContext: RegentFundingShortfallContext?
+
+    init(mode: RegentTransferMode, onCompleted: (() -> Void)? = nil) {
+        self.mode = mode; self.onCompleted = onCompleted
+        switch mode {
+        case .directSend(let agent, let qr): _recipientAddress = State(initialValue: qr?.recipient.rawValue ?? agent?.walletAddress ?? ""); _amountText = State(initialValue: qr?.amountUSDC?.decimalString ?? "")
+        case .veniceTopUp: _recipientAddress = State(initialValue: ""); _amountText = State(initialValue: "5")
+        case .cloakRefill: _recipientAddress = State(initialValue: ""); _amountText = State(initialValue: "10")
+        case .paymentRequest: _recipientAddress = State(initialValue: ""); _amountText = State(initialValue: "")
+        }
+    }
+
+    private var enteredAmount: BaseUSDC? { BaseUSDC.parseUserAmount(amountText, locale: locale) }
+    private var smartUSDC: BaseUSDC { BaseUSDC.parse(wallet.primaryHoldings?.usdcBalance ?? "0", allowZero: true) ?? .zero }
+    private var ownerEOA: EVMAddress? { wallet.session?.ownerEOAAddress }
+    private var smartAccount: EVMAddress? { wallet.session?.smartAccountAddress }
+    private var ownerUSDC: BaseUSDC { BaseUSDC.parse(wallet.ownerEOAHoldings?.usdcBalance ?? "0", allowZero: true) ?? .zero }
+    private var separateSigner: Bool { ownerEOA != nil && smartAccount != nil && ownerEOA?.lowercased != smartAccount?.lowercased }
+    private var veniceShortfall: BaseUSDC? { enteredAmount.flatMap { $0.microUnits > ownerUSDC.microUnits ? BaseUSDC(microUnits: $0.microUnits - ownerUSDC.microUnits) : nil } }
+    private var availableMaxText: String? {
+        let sep = locale.decimalSeparator ?? "."
+        if case .veniceTopUp = mode { return ownerUSDC > .zero ? ownerUSDC.decimalString.replacingOccurrences(of: ".", with: sep) : nil }
+        return wallet.primaryHoldings.flatMap { BaseUSDC.parse($0.usdcBalance, allowZero: false)?.decimalString.replacingOccurrences(of: ".", with: sep) }
+    }
+    private var isPaymentRequest: Bool { if case .paymentRequest = mode { return true }; return false }
+    private var sheetTitle: String { switch mode { case .directSend: "Send Base USDC"; case .veniceTopUp: "Top Up Venice"; case .cloakRefill(let t): "Refill \(t.title)"; case .paymentRequest: "Payment Request" } }
+
+    var body: some View {
+        NavigationStack {
+            Group { if case .paymentRequest(let r) = mode { paymentRequestBody(r) } else { formBody } }
+                .navigationTitle(sheetTitle).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(isPaymentRequest ? "Close" : "Cancel") { dismiss() }.disabled(slidePhase == .signing || isWorking) } }
+        }.interactiveDismissDisabled(slidePhase == .signing || isWorking)
+        .regentFastSheet(item: $shortfallContext) { RegentFundingSheet(mode: .shortfall($0)) { Task { await wallet.refreshPortfolio() } } }
+        .overlay { RegentSettlementBurstView(active: slidePhase == .confirmed) }.regentSheet(detents: isPaymentRequest ? [.large] : [.medium, .large])
+        .onDisappear { if case .directSend = mode { router.pendingScannedPaymentQR = nil } }
+    }
+
+    private var formBody: some View {
+        Form {
+            switch mode { case .directSend: directSendSections; case .veniceTopUp: veniceSections; case .cloakRefill(let target): cloakRefillSections(target); case .paymentRequest: EmptyView() }
+            if let localError { RegentSection { Text(localError).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentError) } }
+            RegentSection {
+                RegentSlideToSignControl(label: slideLabel, biometricEnabled: preferences.requireBiometricForSigning, isDisabled: slideDisabled, phase: slidePhase) { Task { await submitFormTransfer() } }
+                    .listRowInsets(RegentListInsets.buttonRow).listRowBackground(Color.clear)
+            }
+        }.regentGroupedList(.plain)
+    }
+
+    @ViewBuilder private var directSendSections: some View {
+        if !agentsStore.agents.isEmpty {
+            RegentSection("Quick Pick · My Agents") {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: RegentSpacing.compact) {
+                        ForEach(agentsStore.agents) { agent in
+                            Button { recipientAddress = agent.walletAddress } label: {
+                                Label(agent.name, systemImage: agent.kind.systemSymbol).font(.regentSemiBold(13)).foregroundStyle(Color.regentChrome)
+                                    .padding(.horizontal, RegentSpacing.cardInset).frame(minHeight: 36).background(Color.regentTrack, in: Capsule())
+                            }.buttonStyle(RegentPressScaleButtonStyle())
+                        }
+                    }
+                }
+            }
+        }
+        RegentSection("Base USDC Transfer (Gasless Paymaster)") {
+            HStack {
+                TextField("0x… recipient on Base", text: $recipientAddress).font(.regentMono(13)).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("Recipient address")
+                PasteButton(payloadType: String.self) { if let a = $0.first { recipientAddress = a.trimmingCharacters(in: .whitespacesAndNewlines); localError = nil } }.accessibilityHint("Fills in the recipient address.")
+            }
+            if !recipientAddress.isEmpty && EVMAddress(recipientAddress) == nil { Text("A Base address starts with 0x followed by 40 hexadecimal characters.").font(.regentBody(12)).foregroundStyle(Color.regentTextMuted) }
+            amountEntryRow
+        }
+        if let target = enteredAmount, target.microUnits > smartUSDC.microUnits {
+            RegentSection { shortfallBanner(.smartAccountAction(title: "Send Base USDC", requiredAmount: target, smartAccountBalance: smartUSDC)).listRowInsets(RegentListInsets.buttonRow).listRowBackground(Color.clear) }
+        }
+    }
+
+    @ViewBuilder private var veniceSections: some View {
+        RegentSection("Base USDC x402 Top-Up") {
+            amountEntryRow
+            Text("Signs an EIP-3009 USDC authorization on Base mainnet (chain 8453) from your Venice signing wallet so credit appears immediately.").font(.regentBody(12)).foregroundStyle(Color.regentTextMuted)
+        }
+        if let ownerEOA {
+            RegentSection("Funding wallets") {
+                LabeledContent("Venice signer") { Text("\(ownerUSDC.formattedUSD) USDC").font(.regentMono(13, relativeTo: .footnote)).monospacedDigit().foregroundStyle(veniceShortfall == nil ? Color.regentSuccess : Color.regentWarning) }
+                if separateSigner { LabeledContent("Smart Account") { Text("\(smartUSDC.formattedUSD) USDC").font(.regentMono(13, relativeTo: .footnote)).monospacedDigit().foregroundStyle(Color.regentChrome) } }
+                HStack { RegentCopyButton(ownerEOA.rawValue, style: .labeled("Copy signer \(ownerEOA.shortDisplay)")); Spacer() }
+                if let needed = veniceShortfall, let target = enteredAmount {
+                    shortfallBanner(.veniceTopUp(requiredAmount: target, signerBalance: ownerUSDC, smartAccountBalance: smartUSDC, signerAddress: ownerEOA, smartAccountAddress: smartAccount)).listRowInsets(RegentListInsets.buttonRow).listRowBackground(Color.clear)
+                    if separateSigner && smartUSDC.microUnits >= needed.microUnits {
+                        Button { Task { await runBiometric("Move \(needed.description) to your Venice signing wallet") { _ = try await wallet.sendBaseUSDC(to: ownerEOA, amount: needed) } } } label: {
+                            if isWorking { ProgressView() } else { Text("Move \(needed.formattedUSD) USDC from Smart Account").frame(maxWidth: .infinity) }
+                        }.disabled(!router.allowsLiveActions || isWorking || slidePhase == .signing)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func cloakRefillSections(_ target: CloakRefillTarget) -> some View {
+        RegentSection("Destination") {
+            RegentFactRow("Vault", value: "\(target.title) (\(target.deviceName))"); RegentFactRow("Network", value: "\(target.network) · \(target.asset)")
+            RegentFactRow("Deposit address", value: target.depositAddress.shortDisplay, mono: true); RegentFactRow("Current balance", value: preferences.hideBalances ? "••••" : target.currentBalance.formattedUSD, mono: true)
+        }
+        RegentSection("Refill amount (Base USDC)") { amountEntryRow }
+    }
+
+    @ViewBuilder private var amountEntryRow: some View {
+        TextField("Amount (USDC)", text: $amountText).keyboardType(.decimalPad).font(.regentMono(16))
+        RegentQuickAmountBar(presets: ["5", "10", "25", "50"], maxAmountText: availableMaxText, amountText: $amountText)
+        if !amountText.isEmpty && enteredAmount == nil { Text("Enter a positive amount with up to six decimal places. Use \(locale.decimalSeparator ?? ".") for decimals and omit thousands separators.").font(.regentBody(12)).foregroundStyle(Color.regentTextMuted) }
+    }
+
+    private func shortfallBanner(_ context: RegentFundingShortfallContext) -> some View {
+        RegentFundingShortfallBanner(plan: context.plan(coinbaseAppInstalled: CapabilityCache.shared.canUseCoinbaseApp, applePayAvailable: CapabilityCache.shared.canMakeApplePayPayments)) { shortfallContext = context }
+    }
+
+    private func paymentRequestBody(_ request: MobilePaymentRequest) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: RegentSpacing.lg) {
+                VStack(spacing: RegentSpacing.sm) {
+                    Label("Base Mainnet", systemImage: "shield.lefthalf.filled").regentEyebrowStyle(14)
+                    HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
+                        Text("$\(request.amount)").font(.regentNumeral(64, relativeTo: .largeTitle)).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText()).lineLimit(1).minimumScaleFactor(0.3)
+                        Text("USDC").font(.regentNumeral(20, relativeTo: .title3)).fixedSize()
+                    }.foregroundStyle(.regentAccent).accessibilityElement(children: .combine)
+                    Text("Requested by \(request.agentName)").font(.regentBody(14)).foregroundStyle(Color.regentTextMuted).multilineTextAlignment(.center)
+                }.frame(maxWidth: .infinity).padding(.vertical, RegentSpacing.md)
+                RegentHairlines {
+                    RegentFactRow("Status", value: request.status.label); RegentFactRow("Recipient", value: request.to, mono: true); RegentFactRow("Agent Wallet", value: request.agentWallet, mono: true)
+                    if !request.note.isEmpty { RegentFactRow("Note", value: request.note) }; if let txHash = request.txHash { RegentFactRow("Transaction", value: txHash, mono: true) }
+                }
+                if request.status == .waiting, let needed = BaseUSDC.parse(request.amount), needed.microUnits > smartUSDC.microUnits {
+                    shortfallBanner(.smartAccountAction(title: "Pay \(request.agentName)", requiredAmount: needed, smartAccountBalance: smartUSDC))
+                }
+                if let localError { Text(localError).font(.regentBody(13)).foregroundStyle(Color.regentError) }
+                if request.status == .waiting {
+                    VStack(spacing: RegentSpacing.sm) {
+                        RegentSlideToSignControl(label: "Slide to Pay $\(request.amount) USDC", biometricEnabled: preferences.requireBiometricForSigning, isDisabled: isWorking || !router.allowsLiveActions, phase: slidePhase) {
+                            Task { await executeAuthorizedTransfer(reason: "Sign and pay $\(request.amount) USDC to \(request.agentName)") { _ = try await wallet.payPaymentRequest(request) } }
+                        }
+                        Button("Decline Request") { Task { await runAction { try await wallet.declinePaymentRequest(id: request.id); onCompleted?(); dismiss() } } }.buttonStyle(RegentSecondaryButtonStyle()).disabled(isWorking || slidePhase != .ready || !router.allowsLiveActions)
+                    }
+                }
+            }.padding(RegentSpacing.stack)
+        }.regentBackdrop(.glows)
+    }
+
+    private var slideLabel: String {
+        switch mode {
+        case .directSend: enteredAmount.map { "Slide to send \($0.formattedUSD)" } ?? "Slide to send USDC"
+        case .veniceTopUp: enteredAmount.map { "Slide to sign \($0.formattedUSD)" } ?? "Slide to sign top-up"
+        case .cloakRefill: enteredAmount.map { "Slide to refill \($0.formattedUSD)" } ?? "Slide to refill"
+        case .paymentRequest(let r): "Slide to Pay $\(r.amount) USDC"
+        }
+    }
+    private var slideDisabled: Bool {
+        guard router.allowsLiveActions, !isWorking else { return true }
+        switch mode { case .directSend: return EVMAddress(recipientAddress) == nil || enteredAmount == nil; case .veniceTopUp: return enteredAmount == nil; case .cloakRefill(let t): return enteredAmount == nil || !t.supportsDirectBaseUSDCRefill; case .paymentRequest: return false }
+    }
+    private func submitFormTransfer() async {
+        guard let amount = enteredAmount else { localError = "Enter a valid positive USDC amount (up to 6 decimals)."; slidePhase = .ready; return }
+        switch mode {
+        case .directSend:
+            guard let to = EVMAddress(recipientAddress) else { localError = "Enter a valid Base 0x address."; slidePhase = .ready; return }
+            await executeAuthorizedTransfer(reason: "Sign \(amount.description) transfer on Base Mainnet") { _ = try await wallet.sendBaseUSDC(to: to, amount: amount) }
+        case .veniceTopUp: await executeAuthorizedTransfer(reason: "Sign \(amount.description) Venice x402 top-up") { _ = try await chat.topUpVeniceWithBaseUSDC(amount: amount) }
+        case .cloakRefill(let t): guard t.supportsDirectBaseUSDCRefill else { slidePhase = .ready; return }; await executeAuthorizedTransfer(reason: "Refill \(t.title) with \(amount.description) on Base") { _ = try await wallet.sendBaseUSDC(to: t.depositAddress, amount: amount) }
+        case .paymentRequest: break
+        }
+    }
+    private func executeAuthorizedTransfer(reason: String, action: () async throws -> Void) async {
+        slidePhase = .signing; let ok = await runBiometric(reason) { try await action(); slidePhase = .confirmed; try? await Task.sleep(for: .milliseconds(550)); onCompleted?(); dismiss() }
+        if !ok { slidePhase = .ready }
+    }
+    @discardableResult private func runBiometric(_ reason: String, action: () async throws -> Void) async -> Bool {
+        await runAction { try await RegentBiometricGate.authorize(reason: reason, required: preferences.requireBiometricForSigning); try await action() }
+    }
+    @discardableResult private func runAction(_ action: () async throws -> Void) async -> Bool {
+        localError = nil; isWorking = true; defer { isWorking = false }
+        do { try await action(); return true } catch { localError = error.localizedDescription; return false }
+    }
+}

@@ -1,11 +1,9 @@
 import Foundation
 
-/// Exact Swift implementation of `chat_template.jinja` shipped with
-/// `shinmegamiboson/Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB`.
+/// Exact Swift implementation of `chat_template.jinja` shipped with Inkling-2-Mini.
 public enum InklingChatTemplate {
     public static let eosTokenID = 200_006
     public static let padTokenID = 199_999
-    /// A section's <|end_message|> can be followed by another section in the same response.
     public static let endOfTurnTokenIDs: Set<Int> = [eosTokenID, padTokenID]
 
     public static let systemToken = "<|message_system|>"
@@ -19,121 +17,55 @@ public enum InklingChatTemplate {
     public static let endMessage = "<|end_message|>"
     public static let endSampling = "<|content_model_end_sampling|>"
 
-    public static func renderPrompt(
-        messages: [ChatMessage],
-        reasoningEffort: ReasoningEffort,
-        tools: [RegentsToolSpec]
-    ) -> String {
+    public static func renderPrompt(messages: [ChatMessage], reasoningEffort: ReasoningEffort, tools: [RegentsToolSpec]) -> String {
         var output = ""
-
         if !tools.isEmpty {
-            let specsJSON = encodeToolsJSON(tools)
-            output += "\(systemToken)tool_declare\(contentXML)\(specsJSON)\(endMessage)"
+            let objects: [[String: Any]] = tools.map {
+                ["description": $0.description, "name": $0.name, "parameters": $0.parametersObject, "type": "function"]
+            }
+            output += "\(systemToken)tool_declare\(contentXML)\(RegentsJSON.encodeFoundation(objects, fallback: "[]"))\(endMessage)"
         }
 
         var effortEmitted = false
         let effortLine = "\(systemToken)\(contentText)Thinking effort level: \(reasoningEffort.templateValue)\(endMessage)"
 
         for message in messages {
-            if !effortEmitted && message.role != .system {
-                output += effortLine
-                effortEmitted = true
-            }
-
+            if !effortEmitted && message.role != .system { output += effortLine; effortEmitted = true }
             switch message.role {
-            case .system:
-                output += "\(systemToken)\(contentText)\(message.text)\(endMessage)"
-
-            case .user:
-                output += "\(userToken)\(contentText)\(message.effectivePromptText)\(endMessage)"
-
-            case .tool:
-                let name = message.toolName ?? ""
-                output += "\(toolToken)\(name)\(contentText)\(message.text)\(endMessage)"
-
+            case .system: output += "\(systemToken)\(contentText)\(message.text)\(endMessage)"
+            case .user: output += "\(userToken)\(contentText)\(message.effectivePromptText)\(endMessage)"
+            case .tool: output += "\(toolToken)\(message.toolName ?? "")\(contentText)\(message.text)\(endMessage)"
             case .assistant:
-                if let thinking = message.thinking, !thinking.isEmpty {
-                    output += "\(modelToken)\(contentThinking)\(thinking)\(endMessage)"
-                }
+                if let thinking = message.thinking, !thinking.isEmpty { output += "\(modelToken)\(contentThinking)\(thinking)\(endMessage)" }
                 if !message.text.isEmpty || (message.toolCalls.isEmpty && (message.thinking ?? "").isEmpty) {
                     output += "\(modelToken)\(contentText)\(message.text)\(endMessage)"
                 }
                 for call in message.toolCalls {
-                    let canonical = canonicalInvokePayload(name: call.name, argumentsJSON: call.argumentsJSON)
-                    output += "\(modelToken)\(call.name)\(contentInvokeToolJSON)\(canonical)\(endMessage)"
+                    let args = RegentsJSON.decodeFoundationDict(call.argumentsJSON) ?? [:]
+                    let payload = RegentsJSON.encodeFoundation(["name": call.name, "args": args], fallback: "{\"name\":\"\(call.name)\",\"args\":{}}")
+                    output += "\(modelToken)\(call.name)\(contentInvokeToolJSON)\(payload)\(endMessage)"
                 }
                 output += endSampling
             }
         }
-
-        if !effortEmitted {
-            output += effortLine
-        }
-
+        if !effortEmitted { output += effortLine }
         return output
-    }
-
-    private static func encodeToolsJSON(_ tools: [RegentsToolSpec]) -> String {
-        let objects: [[String: Any]] = tools.map { tool in
-            [
-                "description": tool.description,
-                "name": tool.name,
-                "parameters": tool.parametersObject,
-                "type": "function",
-            ]
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: objects, options: [.sortedKeys, .withoutEscapingSlashes]),
-              let json = String(data: data, encoding: .utf8)
-        else {
-            return "[]"
-        }
-        return json
-    }
-
-    private static func canonicalInvokePayload(name: String, argumentsJSON: String) -> String {
-        let parsedArgs: Any = (try? JSONSerialization.jsonObject(with: Data(argumentsJSON.utf8))) as? [String: Any] ?? [:]
-        let payload: [String: Any] = ["name": name, "args": parsedArgs]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes]),
-              let json = String(data: data, encoding: .utf8)
-        else {
-            return "{\"name\":\"\(name)\",\"args\":{}}"
-        }
-        return json
     }
 }
 
-/// Incremental streaming parser for Inkling-2-Mini output tokens.
-/// Separates `<|content_thinking|>`, `<|content_text|>`, and
-/// `<|content_invoke_tool_json|>` envelopes cleanly while preventing partial
-/// protocol tags from leaking into visible UI text.
 public struct InklingStreamParser: Sendable {
-    private enum Mode: Sendable {
-        case header
-        case thinking
-        case text
-        case toolJSON
-    }
-
+    private enum Mode: Sendable { case header, thinking, text, toolJSON }
     private var mode: Mode = .header
     private var buffer = ""
     private var toolPayload = ""
-
     private static let maxTagLength = 32
 
     public init() {}
-
-    public mutating func push(_ piece: String) -> [StreamEvent] {
-        buffer += piece
-        return drain(final: false)
-    }
-
-    public mutating func finish() -> [StreamEvent] {
-        drain(final: true)
-    }
+    public mutating func push(_ piece: String) -> [StreamEvent] { buffer += piece; return drain(final: false) }
+    public mutating func finish() -> [StreamEvent] { drain(final: true) }
 
     private mutating func drain(final: Bool) -> [StreamEvent] {
         var events: [StreamEvent] = []
-
         while !buffer.isEmpty {
             switch mode {
             case .header:
@@ -143,151 +75,78 @@ public struct InklingStreamParser: Sendable {
                     buffer.range(of: InklingChatTemplate.contentInvokeToolJSON).map { ($0, .toolJSON) },
                     buffer.range(of: InklingChatTemplate.endSampling).map { ($0, nil) },
                 ].compactMap { $0 }
-
                 if let earliest = candidates.min(by: { $0.0.lowerBound < $1.0.lowerBound }) {
                     buffer.removeSubrange(..<earliest.0.upperBound)
-                    if let nextMode = earliest.1 {
-                        if nextMode == .toolJSON { toolPayload = "" }
-                        mode = nextMode
-                    }
+                    if let next = earliest.1 { if next == .toolJSON { toolPayload = "" }; mode = next }
                 } else if final {
-                    // Fallback if a model omits protocol headers completely.
-                    let stripped = stripOrphanTags(buffer)
-                    buffer = ""
-                    if !stripped.isEmpty {
-                        events.append(.text(stripped))
-                    }
-                } else {
-                    // Wait for enough bytes to identify the opening content tag.
-                    return events
-                }
+                    let stripped = stripOrphanTags(buffer); buffer = ""
+                    if !stripped.isEmpty { events.append(.text(stripped)) }
+                } else { return events }
 
-            case .thinking:
-                if let range = buffer.range(of: InklingChatTemplate.endMessage) {
+            case .thinking, .text:
+                let isThinking = mode == .thinking
+                let closeRange = buffer.range(of: InklingChatTemplate.endMessage)
+                    ?? (isThinking ? nil : buffer.range(of: InklingChatTemplate.endSampling))
+                if let range = closeRange {
                     let chunk = String(buffer[..<range.lowerBound])
-                    if !chunk.isEmpty { events.append(.thinking(chunk)) }
+                    if !chunk.isEmpty { events.append(isThinking ? .thinking(chunk) : .text(chunk)) }
                     buffer.removeSubrange(..<range.upperBound)
                     mode = .header
                 } else if final {
-                    let chunk = stripOrphanTags(buffer)
-                    buffer = ""
-                    if !chunk.isEmpty { events.append(.thinking(chunk)) }
+                    let chunk = stripOrphanTags(buffer); buffer = ""
+                    if !chunk.isEmpty { events.append(isThinking ? .thinking(chunk) : .text(chunk)) }
                 } else {
-                    let safeCount = safeFlushLength(for: buffer)
-                    if safeCount > 0 {
-                        let splitIndex = buffer.index(buffer.startIndex, offsetBy: safeCount)
-                        events.append(.thinking(String(buffer[..<splitIndex])))
-                        buffer.removeSubrange(..<splitIndex)
-                    }
-                    return events
-                }
-
-            case .text:
-                if let range = buffer.range(of: InklingChatTemplate.endMessage) {
-                    let chunk = String(buffer[..<range.lowerBound])
-                    if !chunk.isEmpty { events.append(.text(chunk)) }
-                    buffer.removeSubrange(..<range.upperBound)
-                    mode = .header
-                } else if let range = buffer.range(of: InklingChatTemplate.endSampling) {
-                    let chunk = String(buffer[..<range.lowerBound])
-                    if !chunk.isEmpty { events.append(.text(chunk)) }
-                    buffer.removeSubrange(..<range.upperBound)
-                    mode = .header
-                } else if final {
-                    let chunk = stripOrphanTags(buffer)
-                    buffer = ""
-                    if !chunk.isEmpty { events.append(.text(chunk)) }
-                } else {
-                    let safeCount = safeFlushLength(for: buffer)
-                    if safeCount > 0 {
-                        let splitIndex = buffer.index(buffer.startIndex, offsetBy: safeCount)
-                        events.append(.text(String(buffer[..<splitIndex])))
-                        buffer.removeSubrange(..<splitIndex)
-                    }
+                    if let flushed = flushSafePrefix() { events.append(isThinking ? .thinking(flushed) : .text(flushed)) }
                     return events
                 }
 
             case .toolJSON:
                 if let range = buffer.range(of: InklingChatTemplate.endMessage) {
-                    toolPayload += buffer[..<range.lowerBound]
-                    buffer.removeSubrange(..<range.upperBound)
-                    if let call = Self.parseToolCall(toolPayload) {
-                        events.append(.toolCall(call))
-                    }
-                    toolPayload = ""
-                    mode = .header
+                    toolPayload += buffer[..<range.lowerBound]; buffer.removeSubrange(..<range.upperBound)
+                    if let call = Self.parseToolCall(toolPayload) { events.append(.toolCall(call)) }
+                    toolPayload = ""; mode = .header
                 } else if final {
-                    toolPayload += buffer
-                    buffer = ""
-                    if let call = Self.parseToolCall(toolPayload) {
-                        events.append(.toolCall(call))
-                    }
-                    toolPayload = ""
-                    mode = .header
+                    toolPayload += buffer; buffer = ""
+                    if let call = Self.parseToolCall(toolPayload) { events.append(.toolCall(call)) }
+                    toolPayload = ""; mode = .header
                 } else {
-                    let safeCount = safeFlushLength(for: buffer)
-                    if safeCount > 0 {
-                        let splitIndex = buffer.index(buffer.startIndex, offsetBy: safeCount)
-                        toolPayload += buffer[..<splitIndex]
-                        buffer.removeSubrange(..<splitIndex)
-                    }
+                    if let flushed = flushSafePrefix() { toolPayload += flushed }
                     return events
                 }
             }
         }
-
         return events
     }
 
-    private func safeFlushLength(for text: String) -> Int {
-        guard let marker = text.lastIndex(of: "<") else {
-            return text.count
+    private mutating func flushSafePrefix() -> String? {
+        let count: Int
+        if let marker = buffer.lastIndex(of: "<"), buffer.distance(from: marker, to: buffer.endIndex) <= Self.maxTagLength {
+            count = buffer.distance(from: buffer.startIndex, to: marker)
+        } else {
+            count = buffer.count
         }
-        let tailLen = text.distance(from: marker, to: text.endIndex)
-        if tailLen <= Self.maxTagLength {
-            return text.distance(from: text.startIndex, to: marker)
-        }
-        return text.count
+        guard count > 0 else { return nil }
+        let idx = buffer.index(buffer.startIndex, offsetBy: count)
+        let prefix = String(buffer[..<idx])
+        buffer.removeSubrange(..<idx)
+        return prefix
     }
 
     private func stripOrphanTags(_ raw: String) -> String {
-        let tags = [
-            InklingChatTemplate.modelToken,
-            InklingChatTemplate.contentText,
-            InklingChatTemplate.contentThinking,
-            InklingChatTemplate.endMessage,
-            InklingChatTemplate.endSampling,
-            "<|content_invoke_tool_text|>",
-            "<|content_tool_error|>",
-        ]
-        return tags.reduce(raw) { acc, tag in acc.replacingOccurrences(of: tag, with: "") }
+        [
+            InklingChatTemplate.modelToken, InklingChatTemplate.contentText, InklingChatTemplate.contentThinking,
+            InklingChatTemplate.endMessage, InklingChatTemplate.endSampling, "<|content_invoke_tool_text|>", "<|content_tool_error|>",
+        ].reduce(raw) { $0.replacingOccurrences(of: $1, with: "") }
     }
 
     public static func parseToolCall(_ raw: String) -> ChatToolCall? {
-        let cleaned = raw
-            .replacingOccurrences(of: InklingChatTemplate.contentInvokeToolJSON, with: "")
-            .replacingOccurrences(of: InklingChatTemplate.endMessage, with: "")
-            .replacingOccurrences(of: InklingChatTemplate.endSampling, with: "")
+        let cleaned = [InklingChatTemplate.contentInvokeToolJSON, InklingChatTemplate.endMessage, InklingChatTemplate.endSampling]
+            .reduce(raw) { $0.replacingOccurrences(of: $1, with: "") }
             .trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard let data = cleaned.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let name = object["name"] as? String, !name.isEmpty
-        else {
-            return nil
-        }
-
+        guard let object = RegentsJSON.decodeFoundationDict(cleaned),
+              let name = object["name"] as? String, !name.isEmpty else { return nil }
         let rawArgs = object["args"] ?? object["arguments"] ?? object["parameters"] ?? [:]
-        let argsJSON: String
-        if let str = rawArgs as? String {
-            argsJSON = str
-        } else if let encoded = try? JSONSerialization.data(withJSONObject: rawArgs, options: [.sortedKeys, .withoutEscapingSlashes]),
-                  let str = String(data: encoded, encoding: .utf8)
-        {
-            argsJSON = str
-        } else {
-            argsJSON = "{}"
-        }
+        let argsJSON = (rawArgs as? String) ?? RegentsJSON.encodeFoundation(rawArgs)
         return ChatToolCall(name: name, argumentsJSON: argsJSON)
     }
 }

@@ -13,19 +13,14 @@ public struct InklingLanguageModel: LanguageModel {
     public let executorConfiguration: URL
     public var capabilities: LanguageModelCapabilities { .init([.reasoning]) }
 
-    public init(engine: InklingEngine, modelDirectory: URL, threadID: UUID = UUID(),
-                effort: ReasoningEffort = .medium, parameters: InferenceParameters = .balanced) {
-        self.engine = engine
-        self.threadID = threadID
-        self.effort = effort
-        self.parameters = parameters
-        executorConfiguration = modelDirectory
-    }
-
-    // Session snapshots can coalesce text or omit a reasoning-only turn. The chat
-    // inspector needs every original event, including the final device measurements.
     private var generationID: UUID?
     private var onEvent: (@Sendable (StreamEvent) -> Void)?
+
+    public init(engine: InklingEngine, modelDirectory: URL, threadID: UUID = UUID(),
+                effort: ReasoningEffort = .medium, parameters: InferenceParameters = .balanced) {
+        self.engine = engine; self.threadID = threadID; self.effort = effort; self.parameters = parameters
+        executorConfiguration = modelDirectory
+    }
 
     public struct Executor: LanguageModelExecutor {
         public init(configuration: URL) {}
@@ -44,29 +39,19 @@ public struct InklingLanguageModel: LanguageModel {
             if let temperature = options.temperature { parameters.temperature = temperature }
             if let mode = options.samplingMode {
                 switch mode.kind {
-                case .greedy:
-                    parameters.temperature = 0
-                case .randomTopK(let k, seed: nil):
-                    parameters.topK = k
-                    parameters.topP = 1
-                    parameters.temperature = options.temperature ?? 1
-                case .randomProbabilityThreshold(let p, seed: nil):
-                    parameters.topP = p
-                    parameters.topK = 0
-                    parameters.temperature = options.temperature ?? 1
-                default:
-                    throw InklingSessionError.unsupportedSampling
+                case .greedy: parameters.temperature = 0
+                case .randomTopK(let k, seed: nil): parameters.topK = k; parameters.topP = 1; parameters.temperature = options.temperature ?? 1
+                case .randomProbabilityThreshold(let p, seed: nil): parameters.topP = p; parameters.topK = 0; parameters.temperature = options.temperature ?? 1
+                default: throw InklingSessionError.unsupportedSampling
                 }
             }
-            let effort: ReasoningEffort
-            switch request.contextOptions.reasoningLevel {
-            case nil: effort = model.effort
-            case .light: effort = .low
-            case .moderate: effort = .medium
-            case .deep: effort = .high
+            let effort: ReasoningEffort = switch request.contextOptions.reasoningLevel {
+            case nil: model.effort
+            case .light: .low
+            case .moderate: .medium
+            case .deep: .high
             case .custom(let name):
-                guard let requested = ReasoningEffort(rawValue: name) else { throw InklingSessionError.unsupportedReasoning }
-                effort = requested
+                if let requested = ReasoningEffort(rawValue: name) { requested } else { throw InklingSessionError.unsupportedReasoning }
             @unknown default: throw InklingSessionError.unsupportedReasoning
             }
             let messages = try InklingLanguageModel.messages(from: request.transcript)
@@ -77,13 +62,9 @@ public struct InklingLanguageModel: LanguageModel {
             var completion: GenerationMetrics?
             for try await event in events {
                 try Task.checkCancellation()
-                // Parsed text fragments may split or combine tokenizer outputs. The
-                // device's measured totals arrive with completion, never from text length.
                 switch event {
-                case .thinking(let text):
-                    await channel.send(.reasoning(action: .appendText(text, tokenCount: 0)))
-                case .text(let text):
-                    await channel.send(.response(action: .appendText(text, tokenCount: 0)))
+                case .thinking(let text): await channel.send(.reasoning(action: .appendText(text, tokenCount: 0)))
+                case .text(let text): await channel.send(.response(action: .appendText(text, tokenCount: 0)))
                 case .completed(let metrics):
                     completion = metrics
                     if let prompt = metrics.promptTokens, let generated = metrics.generatedTokens,
@@ -100,7 +81,6 @@ public struct InklingLanguageModel: LanguageModel {
                 model.onEvent?(event)
             }
             try Task.checkCancellation()
-            // The engine closes its stream after finishing the turn's cache cleanup.
             if let completion { model.onEvent?(.completed(completion)) }
         }
     }
@@ -117,23 +97,17 @@ public struct InklingLanguageModel: LanguageModel {
                     model.generationID = generationID
                     model.onEvent = { event in
                         continuation.yield(event)
-                        // A token limit can produce only reasoning. Native completion is valid
-                        // even when Foundation Models subsequently reports an empty answer.
                         if case .completed = event { continuation.finish() }
                     }
                     let session = LanguageModelSession(model: model, transcript: history)
-                    for try await _ in session.streamResponse(to: prompt.effectivePromptText) {
-                        try Task.checkCancellation()
-                    }
+                    for try await _ in session.streamResponse(to: prompt.effectivePromptText) { try Task.checkCancellation() }
                     try Task.checkCancellation()
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
                 }
             }
-            continuation.onTermination = { termination in
-                if case .cancelled = termination { task.cancel() }
-            }
+            continuation.onTermination = { if case .cancelled = $0 { task.cancel() } }
         }
     }
 
@@ -165,12 +139,9 @@ public struct InklingLanguageModel: LanguageModel {
                 }.joined()
             }
             switch entry {
-            case .instructions(let instructions):
-                messages.append(try ChatMessage(role: .system, text: text(instructions.segments)))
-            case .prompt(let prompt):
-                messages.append(try ChatMessage(role: .user, text: text(prompt.segments)))
-            case .reasoning(let reasoning):
-                messages.append(try ChatMessage(role: .assistant, text: "", thinking: text(reasoning.segments)))
+            case .instructions(let instructions): messages.append(try ChatMessage(role: .system, text: text(instructions.segments)))
+            case .prompt(let prompt): messages.append(try ChatMessage(role: .user, text: text(prompt.segments)))
+            case .reasoning(let reasoning): messages.append(try ChatMessage(role: .assistant, text: "", thinking: text(reasoning.segments)))
             case .response(let response):
                 let content = try text(response.segments)
                 if let last = messages.indices.last, messages[last].thinking != nil, messages[last].text.isEmpty {
@@ -187,8 +158,7 @@ public struct InklingLanguageModel: LanguageModel {
 }
 
 private enum InklingSessionError: LocalizedError {
-    case unsupportedSampling
-    case unsupportedReasoning
+    case unsupportedSampling, unsupportedReasoning
     var errorDescription: String? {
         switch self {
         case .unsupportedSampling: "Inkling supports greedy, top-k and top-p sampling without a fixed seed."

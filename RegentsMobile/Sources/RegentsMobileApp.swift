@@ -6,55 +6,13 @@ import UIKit
 import UserNotifications
 
 #if DEBUG
-enum UIPreviewMode: String {
-    case chatEmpty = "chat-empty"
-    case chatPopulated = "chat-populated"
-    case wallet, agents, requests, inspector, settings, signin
-    case requestDetail = "request-detail"
-    case controlDeck = "control-deck"
-    case extensionsShowcase = "extensions-showcase"
-    case commandPalette = "command-palette"
-    case appLock = "app-lock"
-    case modelPicker = "model-picker"
-    case writingTraining = "writing-training"
-    case writingTrainingOutsideUS = "writing-training-outside-us"
-    case v3UniversalQR = "v3-universal-qr"
-    case v3ExpressFunding = "v3-express-funding"
-    case v3Shortfall = "v3-shortfall"
-    case v3SpendPolicy = "v3-spend-policy"
-    case v3UnifiedActivity = "v3-unified-activity"
-    case v3QRSignIn = "v3-qr-signin"
-    case v3CloakApproval = "v3-cloak-approval"
-    case v3VaultGuardian = "v3-vault-guardian"
-
-    static let current: Self? = {
-        let arguments = ProcessInfo.processInfo.arguments
-        guard let flag = arguments.firstIndex(of: "-ui-preview"),
-              arguments.indices.contains(flag + 1) else { return nil }
-        return Self(rawValue: arguments[flag + 1])
-    }()
-}
-
-/// Sheet bindings can be consumed before UIKit attaches the first tab to its window.
 private struct PreviewPresentationHost: UIViewControllerRepresentable {
     let onAppear: () -> Void
-
     final class Controller: UIViewController {
         var onFirstAppearance: (() -> Void)?
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            onFirstAppearance?()
-            onFirstAppearance = nil
-        }
+        override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); onFirstAppearance?(); onFirstAppearance = nil }
     }
-
-    func makeUIViewController(context: Context) -> Controller {
-        let controller = Controller()
-        controller.onFirstAppearance = onAppear
-        return controller
-    }
-
+    func makeUIViewController(context: Context) -> Controller { let c = Controller(); c.onFirstAppearance = onAppear; return c }
     func updateUIViewController(_ controller: Controller, context: Context) {}
 }
 #endif
@@ -62,631 +20,290 @@ private struct PreviewPresentationHost: UIViewControllerRepresentable {
 @main
 struct RegentsMobileApp: App {
     @UIApplicationDelegateAdaptor(RegentsAppDelegate.self) private var appDelegate
-    @State private var model: AppModel
+    @State private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        // Inline titles sit between two buttons; the medium wide face at 14 fits every title in the app.
         guard let title = UIFont(name: "Archivo-ExpandedMedium", size: 14 * 1.05) else {
             preconditionFailure("Archivo-ExpandedMedium is missing from the app bundle")
         }
         UINavigationBar.appearance().titleTextAttributes = [
-            .font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: title),
-            .foregroundColor: UIColor(Color.regentChrome),
+            .font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: title), .foregroundColor: UIColor(Color.regentChrome),
         ]
-        _model = State(initialValue: AppModel())
     }
 
     var body: some Scene {
         WindowGroup {
-            RootTabView(model: model)
-                .environment(appDelegate.memoryTerminations)
-                .preferredColorScheme(.dark)
-                // System chrome inherits white; switches, sliders, progress and checks set the key colour.
-                .tint(Color.regentChrome)
+            RootTabView()
+                .environment(model).environment(model.router).environment(model.preferences)
+                .environment(model.wallet).environment(model.chat).environment(model.agentsStore)
+                .environment(model.cloak).environment(appDelegate.memoryTerminations)
+                .preferredColorScheme(.dark).tint(Color.regentChrome)
                 .task {
-                    guard model.allowsLiveActions else { return }
-                    // Wait for the first rendered frame commit before booting Privy/CDP SDKs.
+                    CapabilityCache.shared.warmUp(); guard model.allowsLiveActions else { return }
                     await FirstFrameCommitGate.waitForNextFrame()
-                    appDelegate.attach(model: model)
-                    RegentsAppRouteRelay.shared.attach(model: model)
+                    appDelegate.attach(model: model); RegentsAppRouteRelay.shared.attach(model: model)
                     model.networkMonitor.startIfNeeded()
-                    model.refreshHomeScreenQuickActions()
-                    await model.bootstrap()
-                    await model.ingestSharedInbox()
-                    model.liveActivityCoordinator.syncWidgetSnapshot(from: model)
+                    model.router.refreshHomeScreenQuickActions(waitingPaymentRequestCount: model.wallet.waitingPaymentRequestCount)
+                    await model.bootstrap(); await model.chat.ingestSharedInbox(); model.syncWidgets()
                 }
-                .onOpenURL { url in
-                    guard model.allowsLiveActions else { return }
-                    model.handleDeepLink(url)
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-                    Task { await model.handleMemoryWarning() }
-                }
+                .onOpenURL { if model.allowsLiveActions { model.router.handleIncomingURL($0, chat: model.chat, wallet: model.wallet, cloak: model.cloak) } }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in Task { await model.chat.handleMemoryWarning() } }
                 .onChange(of: scenePhase) { _, newPhase in
                     guard model.allowsLiveActions else { return }
-                    switch newPhase {
-                    case .background:
-                        Task { await model.handleBackgroundTransition() }
-                    case .active:
-                        model.evaluateAppLockOnForeground()
-                        model.cloakCompanion.startLANDiscovery()
-                        Task { await model.syncCloak() }
-                        Task {
-                            if model.cloakCompanion.isPairedAndConfirmed {
-                                await model.cloakCompanion.refreshCompanionState()
-                            }
-                        }
-                        Task { await model.ingestSharedInbox() }
-                        Task {
-                            _ = await model.modelManager.refreshLocalState()
-                            if model.isSignedIn {
-                                await model.refreshAllRegentsData()
-                            }
-                        }
-                    default:
-                        break
-                    }
+                    if newPhase == .background { Task { await model.handleBackgroundTransition() }; return }
+                    guard newPhase == .active else { return }
+                    CapabilityCache.shared.refresh(); model.evaluateAppLockOnForeground(); model.cloak.startLANDiscovery()
+                    Task { await model.cloak.syncCloak(chat: model.chat) }
+                    Task { if model.cloak.isPairedAndConfirmed { await model.cloak.refreshCompanionState() } }
+                    Task { await model.chat.ingestSharedInbox() }
+                    Task { _ = await model.chat.modelManager.refreshLocalState(); if model.wallet.isSignedIn { await model.wallet.refreshAllRegentsData() } }
                 }
                 .overlay {
-                    let showCurtain = model.isAppLocked
-                        || (model.allowsLiveActions && scenePhase != .active && (model.hideBalances || model.requireBiometricAppLock || model.universalPrivacy.appSwitcherCurtain))
+                    let showCurtain = model.isAppLocked || (model.allowsLiveActions && scenePhase != .active
+                        && (model.preferences.hideBalances || model.preferences.requireBiometricAppLock || model.universalPrivacy.appSwitcherCurtain))
                     if showCurtain {
-                        RegentPrivacyCurtainView(
-                            isLocked: model.isAppLocked,
-                            isAuthenticating: model.isAuthenticatingUnlock,
-                            authError: model.appLockError,
-                            onUnlock: {
-                                Task { await model.unlockAppWithBiometrics() }
-                            }
-                        )
-                        .transition(.opacity)
+                        RegentPrivacyCurtainView(isLocked: model.isAppLocked, isAuthenticating: model.isAuthenticatingUnlock,
+                                                 authError: model.appLockError) { Task { await model.unlockAppWithBiometrics() } }.transition(.opacity)
                     }
                 }
                 .animation(RegentMotion.fade, value: model.isAppLocked)
         }
         .commands {
             CommandGroup(after: .newItem) {
-                Button("New Private Chat") {
-                    model.selectedTab = .chat
-                    _ = model.createNewThread(route: .onDeviceInkling(effort: .medium))
-                }
-                .keyboardShortcut("n", modifiers: .command)
-
-                Button("Quick Actions") {
-                    var tx = Transaction()
-                    tx.disablesAnimations = true
-                    withTransaction(tx) {
-                        model.showingCommandPalette = true
-                    }
-                }
-                .keyboardShortcut("k", modifiers: .command)
+                Button("New Private Chat") { model.router.selectedTab = .chat; _ = model.chat.createNewThread(route: .onDeviceInkling(effort: .medium)) }.keyboardShortcut("n", modifiers: .command)
+                Button("Quick Actions") { var tx = Transaction(); tx.disablesAnimations = true; withTransaction(tx) { model.router.present(.commandPalette) } }.keyboardShortcut("k", modifiers: .command)
             }
             CommandMenu("Navigate") {
-                Button("Chat") { model.selectedTab = .chat }.keyboardShortcut("1", modifiers: .command)
-                Button("Base Wallet") { model.selectedTab = .wallet }.keyboardShortcut("2", modifiers: .command)
-                Button("Agents") { model.selectedTab = .agents }.keyboardShortcut("3", modifiers: .command)
-                Button("Requests") { model.selectedTab = .requests }.keyboardShortcut("4", modifiers: .command)
+                Button("Chat") { model.router.selectedTab = .chat }.keyboardShortcut("1", modifiers: .command)
+                Button("Base Wallet") { model.router.selectedTab = .wallet }.keyboardShortcut("2", modifiers: .command)
+                Button("Agents") { model.router.selectedTab = .agents }.keyboardShortcut("3", modifiers: .command)
+                Button("Requests") { model.router.selectedTab = .requests }.keyboardShortcut("4", modifiers: .command)
                 Divider()
-                Button(model.universalPrivacy.isPrivacyModeEnabled ? "Disable Privacy Mode" : "Enable Privacy Mode") {
-                    model.universalPrivacy.isPrivacyModeEnabled.toggle()
-                }
-                .keyboardShortcut("h", modifiers: [.command, .shift])
-                Button("Settings") {
-                    var tx = Transaction()
-                    tx.disablesAnimations = true
-                    withTransaction(tx) {
-                        model.showingSettingsSheet = true
-                    }
-                }
-                .keyboardShortcut(",", modifiers: .command)
+                Button(model.universalPrivacy.isPrivacyModeEnabled ? "Disable Privacy Mode" : "Enable Privacy Mode") { model.universalPrivacy.isPrivacyModeEnabled.toggle() }.keyboardShortcut("h", modifiers: [.command, .shift])
+                Button("Settings") { var tx = Transaction(); tx.disablesAnimations = true; withTransaction(tx) { model.router.present(.settings) } }.keyboardShortcut(",", modifiers: .command)
             }
         }
     }
 }
 
 struct RootTabView: View {
-    @Bindable var model: AppModel
+    @Environment(AppModel.self) private var model
+    @Environment(NavigationRouter.self) private var router
+    @Environment(WalletStore.self) private var wallet
+    @Environment(ChatStore.self) private var chat
+    @Environment(CloakCompanionStore.self) private var cloak
+    @Environment(RegentPreferences.self) private var preferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var activeChapter: RegentChapter {
-        switch model.selectedTab {
-        case .chat, .requests: .lilac
-        case .wallet: .lime
-        case .agents: .coral
-        }
-    }
-
-    private enum RootModalSheet: Identifiable {
-        case signIn
-        case settings
-        case commandPalette
-        case universalQR
-        case expressFunding
-        case qrSignIn(RegentQRSignInChallenge)
-        case cloakApproval(CloakRemoteApprovalRequest)
-        case unifiedActivity
-        case vaultGuardian
-        #if DEBUG
-        case previewShortfall(RegentFundingShortfallContext)
-        case previewSpendPolicy(RegentSpendPolicy)
-        case extensionsShowcase
-        #endif
-
-        var id: String {
-            switch self {
-            case .signIn: "signIn"
-            case .settings: "settings"
-            case .commandPalette: "commandPalette"
-            case .universalQR: "universalQR"
-            case .expressFunding: "expressFunding"
-            case .qrSignIn(let c): "qrSignIn-\(c.id)"
-            case .cloakApproval(let r): "cloakApproval-\(r.id.uuidString)"
-            case .unifiedActivity: "unifiedActivity"
-            case .vaultGuardian: "vaultGuardian"
-            #if DEBUG
-            case .previewShortfall(let ctx): "previewShortfall-\(ctx.id.uuidString)"
-            case .previewSpendPolicy(let p): "previewSpendPolicy-\(p.id)"
-            case .extensionsShowcase: "extensionsShowcase"
-            #endif
-            }
-        }
-    }
-
-    private var activeRootSheet: Binding<RootModalSheet?> {
-        Binding(
-            get: {
-                if let challenge = model.pendingQRSignInChallenge { return .qrSignIn(challenge) }
-                if let approval = model.pendingCloakApproval { return .cloakApproval(approval) }
-                if model.showingUniversalQRScanner { return .universalQR }
-                if model.showingExpressFundingSheet { return .expressFunding }
-                if model.showingUnifiedActivitySheet { return .unifiedActivity }
-                if model.showingVaultGuardianSheet { return .vaultGuardian }
-                if model.showingSignInSheet { return .signIn }
-                if model.showingSettingsSheet { return .settings }
-                if model.showingCommandPalette { return .commandPalette }
-                #if DEBUG
-                if let ctx = model.previewShortfallContext { return .previewShortfall(ctx) }
-                if let policy = model.previewSpendPolicy { return .previewSpendPolicy(policy) }
-                if model.showingExtensionsShowcase { return .extensionsShowcase }
-                #endif
-                return nil
-            },
-            set: { next in
-                guard next == nil else { return }
-                model.pendingQRSignInChallenge = nil
-                model.pendingCloakApproval = nil
-                model.showingUniversalQRScanner = false
-                model.showingExpressFundingSheet = false
-                model.showingUnifiedActivitySheet = false
-                model.showingVaultGuardianSheet = false
-                model.showingSignInSheet = false
-                model.showingSettingsSheet = false
-                model.showingCommandPalette = false
-                #if DEBUG
-                model.previewShortfallContext = nil
-                model.previewSpendPolicy = nil
-                model.showingExtensionsShowcase = false
-                #endif
-            }
-        )
+        switch router.selectedTab { case .chat, .requests: .lilac; case .wallet: .lime; case .agents: .coral }
     }
 
     var body: some View {
-        TabView(selection: $model.selectedTab) {
+        @Bindable var routerBindable = router
+        TabView(selection: $routerBindable.selectedTab) {
             Tab("Chat", systemImage: "bubble.left.and.text.bubble.right", value: AppTab.chat) {
-                ChatTabView(model: model)
-                    .environment(\.regentChapter, .lilac)
+                ChatTabView().environment(\.regentChapter, .lilac)
                     #if DEBUG
                     .background {
-                        if model.previewMode != nil {
+                        if router.previewMode != nil {
                             PreviewPresentationHost {
                                 Task { @MainActor in
                                     await FirstFrameCommitGate.waitForNextFrame()
-                                    model.presentInitialPreviewSheet()
+                                    PreviewFixtures.presentInitialPreviewSheet(router: router, wallet: wallet, cloak: cloak)
                                 }
-                            }
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
+                            }.allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
                     #endif
             }
-
-            Tab("Wallet", systemImage: "creditcard", value: AppTab.wallet) {
-                WalletTabView(model: model)
-                    .environment(\.regentChapter, .lime)
-            }
-
-            Tab("Agents", systemImage: "cpu", value: AppTab.agents) {
-                AgentsTabView(model: model)
-                    .environment(\.regentChapter, .coral)
-            }
-
-            Tab("Requests", systemImage: "bell.badge", value: AppTab.requests) {
-                RequestsTabView(model: model)
-                    .environment(\.regentChapter, .lilac)
-            }
-            .badge(model.waitingPaymentRequestCount)
+            Tab("Wallet", systemImage: "creditcard", value: AppTab.wallet) { WalletTabView().environment(\.regentChapter, .lime) }
+            Tab("Agents", systemImage: "cpu", value: AppTab.agents) { AgentsTabView().environment(\.regentChapter, .coral) }
+            Tab("Requests", systemImage: "bell.badge", value: AppTab.requests) { RequestsTabView().environment(\.regentChapter, .lilac) }
+                .badge(wallet.waitingPaymentRequestCount)
         }
-        .sheet(item: activeRootSheet) { sheet in
-            switch sheet {
-            case .signIn:
-                SignInView(model: model)
-                    .environment(\.regentChapter, activeChapter)
-            case .settings:
-                SettingsView(model: model)
-                    .environment(\.regentChapter, activeChapter)
-            case .commandPalette:
-                RegentCommandPaletteSheet(model: model)
-                    .environment(\.regentChapter, activeChapter)
-            case .universalQR:
-                RegentUniversalQRScannerSheet { qr in
-                    model.handleScannedQR(qr)
-                }
-                .environment(\.regentChapter, activeChapter)
-            case .expressFunding:
-                ExpressFundingOnboardingSheet(model: model) {
-                    model.showingExpressFundingSheet = false
-                }
-                .environment(\.regentChapter, .lime)
-            case .qrSignIn(let challenge):
-                QRSignInApprovalSheet(
-                    challenge: challenge,
-                    accountHandle: model.accountSummary?.formattedHandle,
-                    requireBiometrics: model.requireBiometricForSigning,
-                    onApprove: { verified in
-                        try await model.approveQRSignIn(challenge: challenge, biometricVerified: verified)
-                    },
-                    onDeny: {
-                        try await model.denyQRSignIn(challenge: challenge)
-                    }
-                )
-                .environment(\.regentChapter, activeChapter)
-            case .cloakApproval(let request):
-                CloakRemoteApprovalSheet(request: request, transport: model.cloakCompanion)
-                    .environment(\.regentChapter, activeChapter)
-            case .unifiedActivity:
-                NavigationStack {
-                    UnifiedActivityView(
-                        items: model.unifiedActivity.isEmpty
-                            ? UnifiedActivityItem.mergeLocal(ramps: model.rampActivity, requests: model.paymentRequests)
-                            : model.unifiedActivity,
-                        isLoading: model.isLoadingUnifiedActivity,
-                        hideBalances: model.hideBalances,
-                        hasMore: model.unifiedActivityNextCursor != nil,
-                        onRefresh: { await model.refreshUnifiedActivity(reset: true) },
-                        onLoadMore: { await model.refreshUnifiedActivity(reset: false) }
-                    )
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") { model.showingUnifiedActivitySheet = false }
-                        }
-                    }
-                }
-                .environment(\.regentChapter, .lime)
-                .regentSheet(detents: [.large])
-            case .vaultGuardian:
-                CloakVaultGuardianView(
-                    transport: model.cloakCompanion,
-                    requireBiometric: model.requireBiometricForSigning
-                )
-                .environment(\.regentChapter, activeChapter)
-            #if DEBUG
-            case .previewShortfall(let context):
-                RegentFundingShortfallSheet(model: model, context: context) {
-                    model.previewShortfallContext = nil
-                }
-                .environment(\.regentChapter, .lime)
-            case .previewSpendPolicy(let policy):
-                AgentSpendPolicySheet(policy: policy, hideBalances: model.hideBalances) { updated in
-                    try await model.saveSpendPolicy(updated)
-                }
-                .environment(\.regentChapter, .coral)
-            case .extensionsShowcase:
-                ExtensionsShowcaseSheet()
-                    .environment(\.regentChapter, .lilac)
-            #endif
-            }
-        }
-        .alert("Notice", isPresented: Binding(
-            get: { model.errorMessage != nil },
-            set: { if !$0 { model.errorMessage = nil } }
-        )) {
-            Button("OK", role: .cancel) { model.errorMessage = nil }
-        } message: {
-            Text(model.errorMessage ?? "")
-        }
+        .regentFastSheet(item: $routerBindable.activeModal) { modalContent(for: $0).regentFastNavigation() }
+        .alert("Notice", isPresented: Binding(get: { router.errorMessage != nil }, set: { if !$0 { router.errorMessage = nil } })) {
+            Button("OK", role: .cancel) { router.errorMessage = nil }
+        } message: { Text(router.errorMessage ?? "") }
         .overlay(alignment: .top) {
             ZStack {
-                if let toast = model.statusMessage {
-                    StatusToast(message: toast) {
-                        if model.statusMessage == toast { model.statusMessage = nil }
-                    }
-                    .id(toast)
-                    .padding(.top, RegentSpacing.compact)
-                    .padding(.horizontal, RegentSpacing.md)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .move(edge: .top).combined(with: .opacity),
-                                removal: .move(edge: .top).combined(with: .opacity)
-                            )
-                    )
+                if let toast = router.statusMessage {
+                    StatusToastView(message: toast) { if router.statusMessage == toast { router.statusMessage = nil } }
+                        .id(toast).padding(.top, RegentSpacing.compact).padding(.horizontal, RegentSpacing.md)
+                        .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .move(edge: .top).combined(with: .opacity)))
                 }
             }
-            .animation(
-                RegentMotion.animation(
-                    model.statusMessage != nil ? RegentMotion.standard : RegentMotion.exit,
-                    reduceMotion: reduceMotion
-                ),
-                value: model.statusMessage
-            )
+            .animation(RegentMotion.animation(router.statusMessage != nil ? RegentMotion.standard : RegentMotion.exit, reduceMotion: reduceMotion), value: router.statusMessage)
+        }
+    }
+
+    @ViewBuilder
+    private func modalContent(for modal: RootModal) -> some View {
+        switch modal {
+        case .signIn: SignInView().environment(\.regentChapter, activeChapter)
+        case .expressFunding: RegentFundingSheet(mode: .onboarding) { router.dismissModal() }.environment(\.regentChapter, .lime)
+        case .fundingShortfall(let ctx):
+            RegentFundingSheet(mode: .shortfall(ctx)) { if case .fundingShortfall = router.activeModal { router.dismissModal() } }.environment(\.regentChapter, .lime)
+        case .ramp(let dir): RegentFundingSheet(mode: .ramp(dir)).environment(\.regentChapter, .lime)
+        case .sendUSDC(let r, let q): RegentTransferSheet(mode: .directSend(initialRecipient: r, initialPaymentQR: q)).environment(\.regentChapter, .lime)
+        case .veniceTopUp: RegentTransferSheet(mode: .veniceTopUp).environment(\.regentChapter, .lime)
+        case .cloakRefill(let target): RegentTransferSheet(mode: .cloakRefill(target)).environment(\.regentChapter, .lime)
+        case .paymentRequest(let req): RegentTransferSheet(mode: .paymentRequest(req)).environment(\.regentChapter, .lilac)
+        case .unifiedActivity:
+            NavigationStack {
+                UnifiedActivityView(items: wallet.unifiedActivity.isEmpty ? UnifiedActivityItem.mergeLocal(ramps: wallet.rampActivity, requests: wallet.paymentRequests) : wallet.unifiedActivity,
+                                    isLoading: wallet.isLoadingUnifiedActivity, hideBalances: preferences.hideBalances, hasMore: wallet.unifiedActivityNextCursor != nil,
+                                    onRefresh: { await wallet.refreshUnifiedActivity(reset: true) }, onLoadMore: { await wallet.refreshUnifiedActivity(reset: false) })
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { router.dismissModal() } } }
+            }.environment(\.regentChapter, .lime).regentSheet(detents: [.large])
+        case .vaultGuardian:
+            CloakVaultGuardianView(transport: cloak.transport, requireBiometric: preferences.requireBiometricForSigning).environment(\.regentChapter, activeChapter)
+        case .spendPolicy(let policy):
+            AgentSpendPolicySheet(policy: policy, hideBalances: preferences.hideBalances) { try await wallet.saveSpendPolicy($0) }.environment(\.regentChapter, .coral)
+        case .qrScanner:
+            RegentUniversalQRScannerSheet { router.handleScannedQR($0, wallet: wallet, cloak: cloak) }.environment(\.regentChapter, activeChapter)
+        case .qrSignInApproval(let challenge): RegentApprovalSheet(target: .qrSignIn(challenge)).environment(\.regentChapter, activeChapter)
+        case .cloakRemoteApproval(let request): RegentApprovalSheet(target: .cloakRemote(request)).environment(\.regentChapter, activeChapter)
+        case .commandPalette: RegentCommandPaletteSheet(model: model).environment(\.regentChapter, activeChapter)
+        case .controlDeck: CloakControlDeckSheet().environment(\.regentChapter, .lilac)
+        case .modelPicker:
+            if let t = chat.activeThread { ModelPickerSheet(threadID: t.id, currentRoute: t.route).environment(\.regentChapter, .lilac) }
+        case .inferenceInspector:
+            if let t = chat.activeThread { InferenceInspectorSheet(thread: t).environment(\.regentChapter, .lilac) }
+        case .cloudInspector:
+            if let p = chat.pendingCloudReview {
+                CloudRequestReviewSheet(prepared: p, onSend: { chat.approvePendingCloudReview(); router.dismissModal() }, onCancel: { chat.cancelPendingCloudReview(); router.dismissModal() }).environment(\.regentChapter, .lilac)
+            }
+        case .connectedVaults:
+            NavigationStack {
+                ScrollView {
+                    ConnectedVaultsDrawer(onOpenVeniceTopUp: { router.present(.veniceTopUp) }, onOpenCloakHandoff: { router.selectedTab = .chat; router.present(.controlDeck) }).padding()
+                }.regentBackdrop(.plain).navigationTitle("Connected Vaults").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { router.dismissModal() } } }
+            }.environment(\.regentChapter, .lime).regentSheet()
+        case .settings: SettingsView().environment(\.regentChapter, activeChapter)
+        case .accountCard:
+            if let s = wallet.accountSummary { RegentsAccountDetailSheet(summary: s) { router.present(.qrScanner) }.environment(\.regentChapter, activeChapter) }
+        case .threadList: ThreadListSheet().environment(\.regentChapter, .lilac)
+        #if DEBUG
+        case .extensionsShowcase: ExtensionsShowcaseSheet().environment(\.regentChapter, .lilac)
+        #endif
         }
     }
 }
 
-private struct StatusToast: View {
+private struct StatusToastView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @GestureState(resetTransaction: Transaction(animation: RegentMotion.momentum))
-    private var translation: CGFloat?
-
-    let message: String
-    let dismiss: () -> Void
-
-    private var dampedTranslation: CGFloat {
-        guard let raw = translation else { return 0 }
-        // Rising friction when pulling downward past the top edge; 1:1 tracking when swiping up to dismiss.
-        return raw > 0 ? raw * 0.22 : raw
-    }
+    @GestureState(resetTransaction: Transaction(animation: RegentMotion.momentum)) private var translation: CGFloat?
+    let message: String; let dismiss: () -> Void
+    private var dampedTranslation: CGFloat { guard let raw = translation else { return 0 }; return raw > 0 ? raw * 0.22 : raw }
 
     var body: some View {
         HStack(spacing: RegentSpacing.sm) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(Color.regentSuccess)
-            Text(message)
-                .font(.regentMedium(13, relativeTo: .footnote))
-                .foregroundStyle(Color.regentChrome)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(action: dismiss) {
-                Image(systemName: "xmark")
-                    .font(.regentIconSmallBold)
-                    .foregroundStyle(Color.regentTextMuted)
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Dismiss message")
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.regentSuccess)
+            Text(message).font(.regentMedium(13, relativeTo: .footnote)).foregroundStyle(Color.regentChrome).fixedSize(horizontal: false, vertical: true)
+            Button(action: dismiss) { Image(systemName: "xmark").font(.regentIconSmallBold).foregroundStyle(Color.regentTextMuted).frame(width: 44, height: 44) }
+                .accessibilityLabel("Dismiss message")
         }
-        .padding(.leading, RegentSpacing.md)
-        .padding(.trailing, RegentSpacing.xxs)
-        .background(Color.regentScrim, in: Capsule())
+        .padding(.leading, RegentSpacing.md).padding(.trailing, RegentSpacing.xxs).background(Color.regentScrim, in: Capsule())
         .offset(y: reduceMotion ? 0 : dampedTranslation)
         .simultaneousGesture(
             DragGesture(minimumDistance: 5, coordinateSpace: .global)
-                .updating($translation) { value, offset, transaction in
-                    transaction.animation = nil
-                    transaction.tracksVelocity = true
-                    offset = value.translation.height
-                }
-                .onEnded { value in
-                    if value.translation.height < -48 || value.predictedEndTranslation.height < -70 {
-                        dismiss()
-                    }
-                }
+                .updating($translation) { v, o, tx in tx.animation = nil; tx.tracksVelocity = true; o = v.translation.height }
+                .onEnded { if $0.translation.height < -48 || $0.predictedEndTranslation.height < -70 { dismiss() } }
         )
         .task(id: voiceOver || translation != nil) {
-            guard !voiceOver, translation == nil else { return }
-            do { try await Task.sleep(for: .seconds(3.2)) } catch { return }
-            dismiss()
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityAction(.escape, dismiss)
+            guard !voiceOver, translation == nil else { return }; do { try await Task.sleep(for: .seconds(3.2)) } catch { return }; dismiss()
+        }.accessibilityElement(children: .contain).accessibilityAction(.escape, dismiss)
     }
 }
 
 @MainActor
 enum FirstFrameCommitGate {
     private final class Tick: NSObject {
-        var remaining: Int
-        var link: CADisplayLink?
-        var resume: (() -> Void)?
-        init(frames: Int, resume: @escaping () -> Void) {
-            self.remaining = frames
-            self.resume = resume
-        }
-        @objc func fired() {
-            remaining -= 1
-            if remaining <= 0 {
-                link?.invalidate()
-                link = nil
-                let fn = resume
-                resume = nil
-                fn?()
-            }
-        }
+        var remaining: Int; var link: CADisplayLink?; var resume: (() -> Void)?
+        init(frames: Int, resume: @escaping () -> Void) { self.remaining = frames; self.resume = resume }
+        @objc func fired() { remaining -= 1; if remaining <= 0 { link?.invalidate(); link = nil; let fn = resume; resume = nil; fn?() } }
     }
-
     static func waitForNextFrame() async {
-        await withCheckedContinuation { continuation in
-            let tick = Tick(frames: 2) {
-                continuation.resume()
-            }
-            let link = CADisplayLink(target: tick, selector: #selector(Tick.fired))
-            tick.link = link
-            link.add(to: .main, forMode: .common)
+        await withCheckedContinuation { cont in
+            let t = Tick(frames: 1) { cont.resume() }
+            let link = CADisplayLink(target: t, selector: #selector(Tick.fired)); t.link = link; link.add(to: .main, forMode: .common)
         }
     }
 }
-
-// MARK: - Native APNs & Background URLSession Delegate
 
 @MainActor
 final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     let memoryTerminations = MemoryTerminationHistory()
     private weak var appModel: AppModel?
-    private var pendingRampNotification: UUID?
-    private var pendingQuickActionType: String?
-    private var backgroundHandlers: [String: () -> Void] = [:]
+    private var pendingRampNotification: UUID?, pendingQuickActionType: String?, backgroundHandlers: [String: () -> Void] = [:]
 
     func attach(model: AppModel) {
         self.appModel = model
-        if let id = pendingRampNotification {
-            model.openRampReceipt(id: id)
-            pendingRampNotification = nil
-        }
-        if let shortcutType = pendingQuickActionType {
-            model.handleQuickAction(type: shortcutType)
-            pendingQuickActionType = nil
-        }
-        configureNotifications()
-    }
-
-    func routeQuickAction(_ shortcutItem: UIApplicationShortcutItem) {
-        if let model = appModel {
-            model.handleQuickAction(type: shortcutItem.type)
-        } else {
-            pendingQuickActionType = shortcutItem.type
-        }
-    }
-
-    func application(
-        _ application: UIApplication,
-        configurationForConnecting connectingSceneSession: UISceneSession,
-        options: UIScene.ConnectionOptions
-    ) -> UISceneConfiguration {
-        if let shortcut = options.shortcutItem {
-            pendingQuickActionType = shortcut.type
-        }
-        let config = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
-        config.delegateClass = RegentsSceneDelegate.self
-        return config
-    }
-
-    func application(
-        _ application: UIApplication,
-        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
-    ) -> Bool {
-        Task { await memoryTerminations.hydrate() }
-        if #available(iOS 27, *) {
-            Task { await memoryTerminations.collect() }
-        }
-        UNUserNotificationCenter.current().delegate = self
-        return true
-    }
-
-    func application(
-        _ application: UIApplication,
-        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
-    ) {
-        appModel?.registerDeviceToken(deviceToken)
-    }
-
-    func application(
-        _ application: UIApplication,
-        handleEventsForBackgroundURLSession identifier: String,
-        completionHandler: @escaping () -> Void
-    ) {
-        guard let model = appModel else {
-            completionHandler()
-            return
-        }
-        backgroundHandlers[identifier] = completionHandler
-        Task { [weak self] in
-            await model.modelManager.registerBackgroundEventsCompletionHandler(
-                identifier: identifier,
-                completionHandler: { [weak self] in
-                    Task { @MainActor [weak self] in
-                        self?.backgroundHandlers.removeValue(forKey: identifier)?()
-                    }
-                }
-            )
-        }
-    }
-
-    private func configureNotifications() {
-        let payAction = UNNotificationAction(
-            identifier: "PAY_REQUEST",
-            title: "Review & Pay",
-            options: [.foreground, .authenticationRequired]
-        )
-        let declineAction = UNNotificationAction(
-            identifier: "DECLINE_REQUEST",
-            title: "Decline",
-            options: [.destructive]
-        )
-        let category = UNNotificationCategory(
-            identifier: "payment_request",
-            actions: [payAction, declineAction],
-            intentIdentifiers: [],
-            options: []
-        )
+        if let id = pendingRampNotification { model.router.openRampReceipt(id: id); pendingRampNotification = nil }
+        if let t = pendingQuickActionType { model.router.handleQuickAction(type: t, chat: model.chat, wallet: model.wallet, cloak: model.cloak); pendingQuickActionType = nil }
+        let pay = UNNotificationAction(identifier: "PAY_REQUEST", title: "Review & Pay", options: [.foreground, .authenticationRequired])
+        let dec = UNNotificationAction(identifier: "DECLINE_REQUEST", title: "Decline", options: [.destructive])
         let center = UNUserNotificationCenter.current()
-        center.setNotificationCategories([category])
-        Task {
-            let status = await center.notificationSettings().authorizationStatus
-            if status == .authorized || status == .provisional || status == .ephemeral {
-                UIApplication.shared.registerForRemoteNotifications()
+        center.setNotificationCategories([UNNotificationCategory(identifier: "payment_request", actions: [pay, dec], intentIdentifiers: [], options: [])])
+        Task { if [.authorized, .provisional, .ephemeral].contains(await center.notificationSettings().authorizationStatus) { UIApplication.shared.registerForRemoteNotifications() } }
+    }
+
+    func routeQuickAction(_ item: UIApplicationShortcutItem) {
+        if let model = appModel { model.router.handleQuickAction(type: item.type, chat: model.chat, wallet: model.wallet, cloak: model.cloak) }
+        else { pendingQuickActionType = item.type }
+    }
+
+    func application(_ application: UIApplication, configurationForConnecting s: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if let shortcut = options.shortcutItem { pendingQuickActionType = shortcut.type }
+        let config = UISceneConfiguration(name: nil, sessionRole: s.role); config.delegateClass = RegentsSceneDelegate.self; return config
+    }
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        Task { await memoryTerminations.hydrate() }; if #available(iOS 27, *) { Task { await memoryTerminations.collect() } }
+        UNUserNotificationCenter.current().delegate = self; return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) { appModel?.wallet.registerDeviceToken(deviceToken) }
+
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        guard let model = appModel else { completionHandler(); return }; backgroundHandlers[identifier] = completionHandler
+        Task { [weak self] in
+            await model.chat.modelManager.registerBackgroundEventsCompletionHandler(identifier: identifier) { [weak self] in
+                Task { @MainActor [weak self] in self?.backgroundHandlers.removeValue(forKey: identifier)?() }
             }
         }
     }
 
     static func requestPaymentNotifications() async {
-        let center = UNUserNotificationCenter.current()
-        if (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) == true {
-            UIApplication.shared.registerForRemoteNotifications()
-        }
+        if (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) == true { UIApplication.shared.registerForRemoteNotifications() }
     }
 
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification,
-        withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
-    ) {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
         Task { @MainActor in completionHandler([.banner, .badge, .sound]) }
     }
 
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
-    ) {
-        let userInfo = response.notification.request.content.userInfo
-        let details = userInfo["body"] as? [String: Any] ?? [:]
-        let rampID = ((details["rampId"] ?? userInfo["rampId"]) as? String).flatMap(UUID.init(uuidString:))
-        let requestID = userInfo["requestId"] as? String ?? userInfo["request_id"] as? String ?? details["requestId"] as? String
-        let actionID = response.actionIdentifier
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        let info = response.notification.request.content.userInfo, details = info["body"] as? [String: Any] ?? [:]
+        let rampID = ((details["rampId"] ?? info["rampId"]) as? String).flatMap(UUID.init(uuidString:))
+        let requestID = info["requestId"] as? String ?? info["request_id"] as? String ?? details["requestId"] as? String
+        let decline = response.actionIdentifier == "DECLINE_REQUEST"
         Task { @MainActor in
-            // UIKit closes its notification launch transaction in this callback.
             defer { completionHandler() }
-            if let rampID {
-                if let model = self.appModel { model.openRampReceipt(id: rampID) }
-                else { self.pendingRampNotification = rampID }
-                return
-            }
-            guard let model = self.appModel, let requestID else { return }
-            Task {
-                await model.handleNotificationRoute(
-                    requestID: requestID,
-                    declineImmediately: actionID == "DECLINE_REQUEST"
-                )
-            }
+            if let rampID { if let m = self.appModel { m.router.openRampReceipt(id: rampID) } else { self.pendingRampNotification = rampID }; return }
+            guard let m = self.appModel, let requestID else { return }; Task { await m.handleNotificationRoute(requestID: requestID, declineImmediately: decline) }
         }
     }
 }
 
 @MainActor
 final class RegentsSceneDelegate: NSObject, UIWindowSceneDelegate {
-    func windowScene(
-        _ windowScene: UIWindowScene,
-        performActionFor shortcutItem: UIApplicationShortcutItem,
-        completionHandler: @escaping (Bool) -> Void
-    ) {
-        if let appDelegate = UIApplication.shared.delegate as? RegentsAppDelegate {
-            appDelegate.routeQuickAction(shortcutItem)
-            completionHandler(true)
-        } else {
-            completionHandler(false)
-        }
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
+        if let appDelegate = UIApplication.shared.delegate as? RegentsAppDelegate { appDelegate.routeQuickAction(shortcutItem); completionHandler(true) }
+        else { completionHandler(false) }
     }
 }

@@ -30,11 +30,8 @@ public struct SignedInWalletSession: Sendable, Equatable {
     public let ownerEOAAddress: EVMAddress?
 
     public init(
-        privyUserID: String,
-        linkedEmail: String?,
-        linkedPhone: String?,
-        smartAccountAddress: EVMAddress?,
-        ownerEOAAddress: EVMAddress?
+        privyUserID: String, linkedEmail: String?, linkedPhone: String?,
+        smartAccountAddress: EVMAddress?, ownerEOAAddress: EVMAddress?
     ) {
         self.privyUserID = privyUserID
         self.linkedEmail = linkedEmail
@@ -51,13 +48,8 @@ public struct TransferExecutionResult: Sendable, Equatable {
 }
 
 public enum RegentsWalletError: Error, LocalizedError, Sendable {
-    case notConfigured
-    case notSignedIn
-    case walletNotReady
-    case invalidPreparedAction
-    case userOperationFailed(String)
-    case signatureDeclined
-    case walletAccessTokenUnavailable
+    case notConfigured, notSignedIn, walletNotReady, invalidPreparedAction
+    case userOperationFailed(String), signatureDeclined, walletAccessTokenUnavailable
 
     public var errorDescription: String? {
         switch self {
@@ -82,19 +74,13 @@ public actor RegentsWalletController {
     private var activeUser: (any PrivyUser)?
     private var cdpUser: CDPCore.User?
 
-    public init(config: RegentsWalletConfig) {
-        self.config = config
-    }
+    public init(config: RegentsWalletConfig) { self.config = config }
 
     private func ensurePrivy() async -> any Privy {
         if let privyClient { return privyClient }
-        if let existing = privyInitTask {
-            return await existing.value
-        }
+        if let existing = privyInitTask { return await existing.value }
         let cfg = PrivyConfig(appId: config.privyAppID, appClientId: config.privyClientID)
-        let task = Task { @MainActor in
-            PrivySdk.initialize(config: cfg)
-        }
+        let task = Task { @MainActor in PrivySdk.initialize(config: cfg) }
         privyInitTask = task
         let created = await task.value
         privyClient = created
@@ -107,24 +93,19 @@ public actor RegentsWalletController {
     public func restoreSession() async throws -> SignedInWalletSession? {
         let privy = await ensurePrivy()
         let client = try await ensureCDPClient()
-        let state = await privy.getAuthState()
-        switch state {
+        switch await privy.getAuthState() {
         case .authenticated(let user):
             activeUser = user
             try await ensureCDPAuthenticated(client: client)
-            return makeSessionSnapshot(privyUser: user, cdpUser: cdpUser)
-        case .notReady, .authenticatedUnverified, .unauthenticated:
-            activeUser = nil
-            cdpUser = nil
-            return nil
-        @unknown default:
+            return makeSessionSnapshot(privyUser: user)
+        default:
             activeUser = nil
             cdpUser = nil
             return nil
         }
     }
 
-    // MARK: - Privy Email & SMS OTP Sign-In (No ChatGPT loopback spoof!)
+    // MARK: - Privy Email, SMS, Apple & Passkey Sign-In
 
     public func sendEmailCode(to email: String) async throws {
         try await ensurePrivy().email.sendCode(to: email.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -135,10 +116,7 @@ public actor RegentsWalletController {
             code.trimmingCharacters(in: .whitespacesAndNewlines),
             sentTo: email.trimmingCharacters(in: .whitespacesAndNewlines)
         )
-        activeUser = user
-        let client = try await ensureCDPClient()
-        try await ensureCDPAuthenticated(client: client)
-        return makeSessionSnapshot(privyUser: user, cdpUser: cdpUser)
+        return try await completeSignIn(user: user)
     }
 
     public func sendSMSCode(to phoneE164: String) async throws {
@@ -150,25 +128,13 @@ public actor RegentsWalletController {
             code.trimmingCharacters(in: .whitespacesAndNewlines),
             sentTo: phoneE164.trimmingCharacters(in: .whitespacesAndNewlines)
         )
-        activeUser = user
-        let client = try await ensureCDPClient()
-        try await ensureCDPAuthenticated(client: client)
-        return makeSessionSnapshot(privyUser: user, cdpUser: cdpUser)
+        return try await completeSignIn(user: user)
     }
 
-    // MARK: - Sign in with Apple & Passkey (Privy + ASAuthorization)
-
-    /// Authenticates via Sign in with Apple through Privy OAuth and opens the user's Base Smart Account.
     public func signInWithApple(appURLScheme: String = "regentsmobile") async throws -> SignedInWalletSession {
-        let user = try await ensurePrivy().oAuth.login(with: .apple, appUrlScheme: appURLScheme)
-        activeUser = user
-        let client = try await ensureCDPClient()
-        try await ensureCDPAuthenticated(client: client)
-        return makeSessionSnapshot(privyUser: user, cdpUser: cdpUser)
+        try await completeSignIn(user: try await ensurePrivy().oAuth.login(with: .apple, appUrlScheme: appURLScheme))
     }
 
-    /// Authenticates with an iCloud Keychain / Face ID Passkey via Privy + ASAuthorization.
-    /// When `createIfNeeded` is true and no existing credential is found, creates a new passkey cleanly.
     public func signInWithPasskey(
         relyingParty: String = "regents.sh",
         createIfNeeded: Bool = true,
@@ -179,15 +145,17 @@ public actor RegentsWalletController {
         do {
             user = try await privy.passkey.login(relyingParty: relyingParty)
         } catch {
-            guard createIfNeeded, isNoPasskeyCredentialsError(error) else {
-                throw error
-            }
+            guard createIfNeeded, isNoPasskeyCredentialsError(error) else { throw error }
             user = try await privy.passkey.signup(relyingParty: relyingParty, displayName: displayName)
         }
+        return try await completeSignIn(user: user)
+    }
+
+    private func completeSignIn(user: any PrivyUser) async throws -> SignedInWalletSession {
         activeUser = user
         let client = try await ensureCDPClient()
         try await ensureCDPAuthenticated(client: client)
-        return makeSessionSnapshot(privyUser: user, cdpUser: cdpUser)
+        return makeSessionSnapshot(privyUser: user)
     }
 
     private func isNoPasskeyCredentialsError(_ error: any Error) -> Bool {
@@ -196,12 +164,8 @@ public actor RegentsWalletController {
     }
 
     public func signOut() async {
-        if let user = activeUser {
-            await user.logout()
-        }
-        if let client = cdpClient {
-            try? await client.signOut()
-        }
+        if let user = activeUser { await user.logout() }
+        if let client = cdpClient { try? await client.signOut() }
         activeUser = nil
         cdpUser = nil
     }
@@ -210,23 +174,16 @@ public actor RegentsWalletController {
 
     public func privyAccessToken() async throws -> String? {
         let user: any PrivyUser
-        if let existing = activeUser {
-            user = existing
-        } else if let fetched = await ensurePrivy().getUser() {
-            activeUser = fetched
-            user = fetched
-        } else {
-            return nil
-        }
+        if let existing = activeUser { user = existing }
+        else if let fetched = await ensurePrivy().getUser() { activeUser = fetched; user = fetched }
+        else { return nil }
         return try await user.getAccessToken()
     }
 
     public func writingOrderTokens(for userID: String) async throws -> (access: String, identity: String) {
         if let user = activeUser, user.id == userID {
             let access = try await user.getAccessToken()
-            if activeUser?.id == userID, let identity = user.identityToken {
-                return (access, identity)
-            }
+            if activeUser?.id == userID, let identity = user.identityToken { return (access, identity) }
         }
         throw RegentsAPIError.unauthenticated
     }
@@ -240,14 +197,11 @@ public actor RegentsWalletController {
     }
 
     public nonisolated func makeAPIClient() -> RegentsAPIClient {
-        RegentsAPIClient(baseURL: config.apiBaseURL) { [self] in
-            try await self.privyAccessToken()
-        }
+        RegentsAPIClient(baseURL: config.apiBaseURL) { [self] in try await self.privyAccessToken() }
     }
 
     public func currentSession() -> SignedInWalletSession? {
-        guard let user = activeUser else { return nil }
-        return makeSessionSnapshot(privyUser: user, cdpUser: cdpUser)
+        activeUser.map { makeSessionSnapshot(privyUser: $0) }
     }
 
     // MARK: - Base USDC Transfers (Gasless CDP Smart Account)
@@ -258,38 +212,27 @@ public actor RegentsWalletController {
         idempotencyKey: String = UUID().uuidString
     ) async throws -> TransferExecutionResult {
         let client = try await ensureCDPClient()
-        guard let smartAccount = smartAccountAddress() else {
-            throw RegentsWalletError.walletNotReady
-        }
+        guard let smartAccount = smartAccountAddress() else { throw RegentsWalletError.walletNotReady }
 
-        let op = try await client.sendEvmSmartAccountUsdc(
-            SendEvmSmartAccountUsdcOptions(
-                evmSmartAccount: smartAccount.rawValue,
-                to: recipient.rawValue,
-                amount: amount.decimalString,
-                network: .base,
-                useCdpPaymaster: true,
-                idempotencyKey: idempotencyKey
-            )
-        )
-        return try await awaitUserOperation(
-            client: client,
-            userOpHash: op.userOperationHash,
-            smartAccount: smartAccount
-        )
+        let op = try await client.sendEvmSmartAccountUsdc(SendEvmSmartAccountUsdcOptions(
+            evmSmartAccount: smartAccount.rawValue, to: recipient.rawValue, amount: amount.decimalString,
+            network: .base, useCdpPaymaster: true, idempotencyKey: idempotencyKey
+        ))
+        return try await awaitUserOperation(client: client, userOpHash: op.userOperationHash, smartAccount: smartAccount)
     }
 
     /// Returns the operation reference immediately so the app can recover after interruption.
     public func submitRampTransfer(_ receipt: RampTransaction) async throws -> String {
         let client = try await ensureCDPClient()
-        guard let account = smartAccountAddress(), let transfer = receipt.transferForSigning(wallet: account, now: .now),
-              let amount = BaseUSDC.parse(transfer.amount) else { throw RegentsWalletError.invalidPreparedAction }
+        guard let account = smartAccountAddress(),
+              let transfer = receipt.transferForSigning(wallet: account, now: .now),
+              let amount = BaseUSDC.parse(transfer.amount)
+        else { throw RegentsWalletError.invalidPreparedAction }
         do {
-            let operation = try await client.sendEvmSmartAccountUsdc(
-                SendEvmSmartAccountUsdcOptions(evmSmartAccount: account.rawValue, to: transfer.address.rawValue,
-                                               amount: amount.decimalString, network: .base, useCdpPaymaster: true,
-                                               idempotencyKey: receipt.id.uuidString.lowercased())
-            )
+            let operation = try await client.sendEvmSmartAccountUsdc(SendEvmSmartAccountUsdcOptions(
+                evmSmartAccount: account.rawValue, to: transfer.address.rawValue, amount: amount.decimalString,
+                network: .base, useCdpPaymaster: true, idempotencyKey: receipt.id.uuidString.lowercased()
+            ))
             return operation.userOperationHash
         } catch CDPCoreError.mfa(.cancelled, _) {
             throw RegentsWalletError.signatureDeclined
@@ -302,8 +245,7 @@ public actor RegentsWalletController {
         let operation = try await client.getUserOperation(
             GetUserOperationOptions(userOperationHash: hash, evmSmartAccount: wallet.rawValue, network: .base)
         )
-        return TransferExecutionResult(userOperationHash: hash, transactionHash: operation.transactionHash,
-                                       status: operation.status.rawValue)
+        return TransferExecutionResult(userOperationHash: hash, transactionHash: operation.transactionHash, status: operation.status.rawValue)
     }
 
     /// Executes a server-prepared payment-request USDC transfer after strictly verifying
@@ -313,84 +255,51 @@ public actor RegentsWalletController {
         idempotencyKey: String = UUID().uuidString
     ) async throws -> TransferExecutionResult {
         let client = try await ensureCDPClient()
-        guard let smartAccount = smartAccountAddress() else {
-            throw RegentsWalletError.walletNotReady
-        }
-        guard prepared.validate(forSignedInWallet: smartAccount) else {
-            throw RegentsWalletError.invalidPreparedAction
-        }
+        guard let smartAccount = smartAccountAddress() else { throw RegentsWalletError.walletNotReady }
+        guard prepared.validate(forSignedInWallet: smartAccount) else { throw RegentsWalletError.invalidPreparedAction }
 
-        let call = EvmCall(to: prepared.to, value: prepared.value, data: prepared.data)
-        let op = try await client.sendUserOperation(
-            SendUserOperationOptions(
-                evmSmartAccount: smartAccount.rawValue,
-                network: .base,
-                calls: [call],
-                useCdpPaymaster: true,
-                idempotencyKey: idempotencyKey
-            )
-        )
-        return try await awaitUserOperation(
-            client: client,
-            userOpHash: op.userOperationHash,
-            smartAccount: smartAccount
-        )
+        let op = try await client.sendUserOperation(SendUserOperationOptions(
+            evmSmartAccount: smartAccount.rawValue, network: .base,
+            calls: [EvmCall(to: prepared.to, value: prepared.value, data: prepared.data)],
+            useCdpPaymaster: true, idempotencyKey: idempotencyKey
+        ))
+        return try await awaitUserOperation(client: client, userOpHash: op.userOperationHash, smartAccount: smartAccount)
     }
 
     // MARK: - Venice x402 Base Signer Bridge (Uses CDP EOA Owner Account)
 
-    /// Returns a `VeniceWalletSigner` backed by the user's CDP embedded EOA account
-    /// so Venice `SIGN-IN-WITH-X` and EIP-3009 Base USDC top-ups sign natively in hardware/CDP.
     public func makeVeniceWalletSigner() throws -> VeniceWalletSigner {
-        guard let eoa = ownerEOAAddress() else {
-            throw RegentsWalletError.walletNotReady
-        }
+        guard let eoa = ownerEOAAddress() else { throw RegentsWalletError.walletNotReady }
         return VeniceWalletSigner(
             address: eoa,
-            signPersonalMessage: { [self] message in
-                try await self.signEvmMessage(address: eoa, message: message)
-            },
-            signTypedData: { [self] typedDataJSON in
-                try await self.signEvmTypedData(address: eoa, typedDataJSON: typedDataJSON)
-            }
+            signPersonalMessage: { [self] message in try await self.signEvmMessage(address: eoa, message: message) },
+            signTypedData: { [self] typedDataJSON in try await self.signEvmTypedData(address: eoa, typedDataJSON: typedDataJSON) }
         )
     }
 
     private func signEvmMessage(address: EVMAddress, message: String) async throws -> String {
         let client = try await ensureCDPClient()
-        let result = try await client.signEvmMessage(
-            SignEvmMessageOptions(evmAccount: address.rawValue, message: message)
-        )
-        return result.signature
+        return try await client.signEvmMessage(SignEvmMessageOptions(evmAccount: address.rawValue, message: message)).signature
     }
 
     private func signEvmTypedData(address: EVMAddress, typedDataJSON: Data) async throws -> String {
         let client = try await ensureCDPClient()
-        let typedData = try JSONDecoder().decode(EIP712TypedData.self, from: typedDataJSON)
-        let result = try await client.signEvmTypedData(
-            SignEvmTypedDataOptions(evmAccount: address.rawValue, typedData: typedData)
-        )
-        return result.signature
+        let typedData = try RegentsJSON.decode(EIP712TypedData.self, from: typedDataJSON)
+        return try await client.signEvmTypedData(SignEvmTypedDataOptions(evmAccount: address.rawValue, typedData: typedData)).signature
     }
 
     // MARK: - Internal CDP Lifecycle
 
     private func ensureCDPClient() async throws -> WalletsClient {
-        if let existing = cdpClient {
-            return existing
-        }
+        if let existing = cdpClient { return existing }
         let apiClient = makeAPIClient()
         let cdpConfig = CDPCoreConfig(
             projectId: config.cdpProjectID,
-            customAuth: CustomAuth {
-                try await apiClient.createCDPToken()
-            },
-            useMock: false,
-            debugging: false,
+            customAuth: CustomAuth { try await apiClient.createCDPToken() },
+            useMock: false, debugging: false,
             basePath: "https://api.cdp.coinbase.com/platform",
             ethereum: EthereumConfig(createOnLogin: .smart, enableSpendPermissions: false),
-            solana: nil,
-            callbackURLScheme: "regentsmobile"
+            solana: nil, callbackURLScheme: "regentsmobile"
         )
         let client = try WalletsClient(config: cdpConfig)
         await client.start()
@@ -410,38 +319,22 @@ public actor RegentsWalletController {
     }
 
     private func awaitUserOperation(
-        client: WalletsClient,
-        userOpHash: String,
-        smartAccount: EVMAddress
+        client: WalletsClient, userOpHash: String, smartAccount: EVMAddress
     ) async throws -> TransferExecutionResult {
         for _ in 0..<30 {
             let status = try await client.getUserOperation(
-                GetUserOperationOptions(
-                    userOperationHash: userOpHash,
-                    evmSmartAccount: smartAccount.rawValue,
-                    network: .base
-                )
+                GetUserOperationOptions(userOperationHash: userOpHash, evmSmartAccount: smartAccount.rawValue, network: .base)
             )
             switch status.status {
             case .complete:
-                return TransferExecutionResult(
-                    userOperationHash: userOpHash,
-                    transactionHash: status.transactionHash,
-                    status: status.status.rawValue
-                )
+                return TransferExecutionResult(userOperationHash: userOpHash, transactionHash: status.transactionHash, status: status.status.rawValue)
             case .failed, .dropped:
                 throw RegentsWalletError.userOperationFailed(status.status.rawValue)
-            case .pending, .signed, .broadcast:
-                try await Task.sleep(for: .seconds(1))
-            @unknown default:
+            default:
                 try await Task.sleep(for: .seconds(1))
             }
         }
-        return TransferExecutionResult(
-            userOperationHash: userOpHash,
-            transactionHash: nil,
-            status: "pending"
-        )
+        return TransferExecutionResult(userOperationHash: userOpHash, transactionHash: nil, status: "pending")
     }
 
     private func smartAccountAddress() -> EVMAddress? {
@@ -452,7 +345,7 @@ public actor RegentsWalletController {
         cdpUser?.evmAccountObjects?.first.flatMap { EVMAddress($0.address) }
     }
 
-    private func makeSessionSnapshot(privyUser: any PrivyUser, cdpUser: CDPCore.User?) -> SignedInWalletSession {
+    private func makeSessionSnapshot(privyUser: any PrivyUser) -> SignedInWalletSession {
         var email: String?
         var phone: String?
         for account in privyUser.linkedAccounts {
@@ -464,11 +357,8 @@ public actor RegentsWalletController {
             }
         }
         return SignedInWalletSession(
-            privyUserID: privyUser.id,
-            linkedEmail: email,
-            linkedPhone: phone,
-            smartAccountAddress: cdpUser?.evmSmartAccountObjects?.first.flatMap { EVMAddress($0.address) },
-            ownerEOAAddress: cdpUser?.evmAccountObjects?.first.flatMap { EVMAddress($0.address) }
+            privyUserID: privyUser.id, linkedEmail: email, linkedPhone: phone,
+            smartAccountAddress: smartAccountAddress(), ownerEOAAddress: ownerEOAAddress()
         )
     }
 }

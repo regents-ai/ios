@@ -1,190 +1,104 @@
 import RegentsCore
 import SwiftUI
 
-/// Cloak-ported pre-send gate ("Review cloud request"):
-/// lets the user inspect the exact shielded wire payload and alias map before anything leaves the iPhone.
 struct CloudRequestReviewSheet: View {
     let prepared: PreparedCloudRequest
-    let onSend: () -> Void
-    let onCancel: () -> Void
-
-    @State private var showAliasMap = false
-    @State private var showWireMessages = false
+    let onSend: () -> Void, onCancel: () -> Void
 
     var body: some View {
         NavigationStack {
             List {
-                RegentSection("Destination") {
-                    LabeledContent("Provider", value: prepared.providerName)
-                    LabeledContent("Model", value: prepared.modelName)
-                    LabeledContent("Transport", value: prepared.transport)
-                }
-
-                RegentSection("Exact Outgoing Message") {
-                    Text(prepared.outgoingText)
-                        .font(.regentBody(14))
-                        .foregroundStyle(Color.regentProse)
-                        .textSelection(.enabled)
-                }
-
+                RegentSection("Destination") { CloudDestinationRows(provider: prepared.providerName, model: prepared.modelName, transport: prepared.transport) }
+                RegentSection("Exact Outgoing Message") { Text(prepared.outgoingText).font(.regentBody(14)).foregroundStyle(Color.regentProse).textSelection(.enabled) }
                 RegentSection("Privacy Shield") {
                     HStack {
                         Image(systemName: prepared.replacementCount > 0 ? "checkmark.shield.fill" : "shield")
                             .foregroundStyle(prepared.replacementCount > 0 ? Color.regentSuccess : Color.regentTextMuted)
-                        Text(prepared.replacementCount == 0
-                             ? "No personal details replaced"
-                             : "\(prepared.replacementCount) detail(s) shielded with reversible aliases")
-                            .font(.regentMedium(14))
+                        Text(prepared.replacementCount == 0 ? "No personal details replaced" : "\(prepared.replacementCount) detail(s) shielded with reversible aliases").font(.regentMedium(14))
                     }
-
-                    if !prepared.replacements.isEmpty {
-                        DisclosureGroup("Local alias map (\(prepared.replacements.count))", isExpanded: $showAliasMap) {
-                            ForEach(prepared.replacements) { item in
-                                HStack {
-                                    Text(item.alias)
-                                        .font(.regentMono(12))
-                                        .foregroundStyle(.regentAccent)
-                                    Text("→")
-                                        .foregroundStyle(Color.regentTextMuted)
-                                    Text(item.original)
-                                        .font(.regentBody(13))
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                    }
-
-                    Label(prepared.localContextExcludedNote, systemImage: "lock.iphone")
-                        .font(.regentBody(12))
-                        .foregroundStyle(Color.regentTextMuted)
+                    AliasMapDisclosure(replacements: prepared.replacements)
+                    Label(prepared.localContextExcludedNote, systemImage: "lock.iphone").font(.regentBody(12)).foregroundStyle(Color.regentTextMuted)
                 }
-
                 RegentSection("Included Context") {
-                    Text(prepared.priorTurnCount == 0
-                         ? "No earlier messages included."
-                         : "Includes \(prepared.priorTurnCount) earlier messages.")
-                    if prepared.wireMessages.contains(where: { $0.role == "system" }) {
-                        Text("Thread instructions are included.")
-                            .font(.regentBody(13))
-                    }
-
-                    if prepared.wireMessages.count > 1 {
-                        DisclosureGroup("Inspect all \(prepared.wireMessages.count) wire messages", isExpanded: $showWireMessages) {
-                            ForEach(prepared.wireMessages) { msg in
-                                VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
-                                    Text(msg.role.uppercased())
-                                        .font(.regentMono(10, relativeTo: .caption2))
-                                        .foregroundStyle(Color.regentTextMuted)
-                                    Text(msg.content)
-                                        .font(.regentBody(12))
-                                        .foregroundStyle(Color.regentProse)
-                                }
-                                .padding(.vertical, RegentSpacing.xxxs)
-                            }
-                        }
-                    }
+                    Text(prepared.priorTurnCount == 0 ? "No earlier messages included." : "Includes \(prepared.priorTurnCount) earlier messages.")
+                    if prepared.wireMessages.contains(where: { $0.role == "system" }) { Text("Thread instructions are included.").font(.regentBody(13)) }
+                    if prepared.wireMessages.count > 1 { WireMessagesDisclosure(title: "Inspect all \(prepared.wireMessages.count) wire messages", messages: prepared.wireMessages, selectable: false) }
                 }
-
                 RegentSection {
-                    Button("Send to \(prepared.providerName)") {
-                        onSend()
-                    }
-                    .buttonStyle(RegentPrimaryButtonStyle())
-                    .listRowInsets(RegentListInsets.buttonRow)
-                    .listRowBackground(Color.clear)
+                    Button("Send to \(prepared.providerName)", action: onSend).buttonStyle(RegentPrimaryButtonStyle())
+                        .listRowInsets(RegentListInsets.buttonRow).listRowBackground(Color.clear)
                 }
             }
-            .regentGroupedList(.plain)
-            .navigationTitle("Review Cloud Request")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: onCancel)
-                }
-            }
-        }
-        .regentSheet()
+            .regentGroupedList(.plain).navigationTitle("Review Cloud Request").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) } }
+        }.regentSheet()
     }
 }
 
-/// Cloak-ported immutable post-send receipt inspector ("What Regents Sent").
 struct SentCloudReceiptSheet: View {
     let receipt: SentCloudReceipt
     @Environment(\.dismiss) private var dismiss
-    @State private var showAliasMap = false
-    @State private var showWireMessages = false
 
     var body: some View {
         NavigationStack {
             List {
                 RegentSection("Request details") {
-                    if !receipt.hasConfirmedTransmission {
-                        Text("An earlier version recorded this request before checking whether it left your iPhone.")
-                    }
-                    LabeledContent("Provider", value: receipt.providerName)
-                    LabeledContent("Model", value: receipt.modelName)
-                    LabeledContent("Transport", value: receipt.transport)
+                    if !receipt.hasConfirmedTransmission { Text("An earlier version recorded this request before checking whether it left your iPhone.") }
+                    CloudDestinationRows(provider: receipt.providerName, model: receipt.modelName, transport: receipt.transport)
                     LabeledContent(receipt.hasConfirmedTransmission ? "Sent At" : "Prepared At", value: receipt.sentAt.formatted(date: .abbreviated, time: .shortened))
                 }
-
-                RegentSection(receipt.hasConfirmedTransmission ? "Text sent" : "Prepared text") {
-                    Text(receipt.outgoingText)
-                        .font(.regentBody(14))
-                        .foregroundStyle(Color.regentProse)
-                        .textSelection(.enabled)
-                }
-
+                RegentSection(receipt.hasConfirmedTransmission ? "Text sent" : "Prepared text") { Text(receipt.outgoingText).font(.regentBody(14)).foregroundStyle(Color.regentProse).textSelection(.enabled) }
                 RegentSection("Privacy Shield & Restoration") {
                     LabeledContent("Shielded Details", value: "\(receipt.replacementCount)")
                     LabeledContent("Restored in Reply", value: "\(receipt.restoredPlaceholderCount)")
-                    Label(receipt.localContextExcludedNote, systemImage: "lock.iphone")
-                        .font(.regentBody(12))
-                        .foregroundStyle(Color.regentTextMuted)
-
-                    if !receipt.replacements.isEmpty {
-                        DisclosureGroup("Local alias map (\(receipt.replacements.count))", isExpanded: $showAliasMap) {
-                            ForEach(receipt.replacements) { item in
-                                HStack {
-                                    Text(item.alias)
-                                        .font(.regentMono(12))
-                                        .foregroundStyle(.regentAccent)
-                                    Text("→")
-                                        .foregroundStyle(Color.regentTextMuted)
-                                    Text(item.original)
-                                        .font(.regentBody(13))
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                    }
+                    Label(receipt.localContextExcludedNote, systemImage: "lock.iphone").font(.regentBody(12)).foregroundStyle(Color.regentTextMuted)
+                    AliasMapDisclosure(replacements: receipt.replacements)
                 }
-
                 RegentSection(receipt.hasConfirmedTransmission ? "Sent messages (\(receipt.wireMessages.count))" : "Prepared messages (\(receipt.wireMessages.count))") {
-                    DisclosureGroup("View messages", isExpanded: $showWireMessages) {
-                        ForEach(receipt.wireMessages) { msg in
-                            VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
-                                Text(msg.role.uppercased())
-                                    .font(.regentMono(10, relativeTo: .caption2))
-                                    .foregroundStyle(Color.regentTextMuted)
-                                Text(msg.content)
-                                    .font(.regentBody(12))
-                                    .foregroundStyle(Color.regentProse)
-                                    .textSelection(.enabled)
-                            }
-                            .padding(.vertical, RegentSpacing.xxxs)
-                        }
-                    }
+                    WireMessagesDisclosure(title: "View messages", messages: receipt.wireMessages, selectable: true)
                 }
             }
-            .regentGroupedList(.plain)
-            .navigationTitle(receipt.hasConfirmedTransmission ? "What Regents Sent" : "Earlier Cloud Request")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+            .regentGroupedList(.plain).navigationTitle(receipt.hasConfirmedTransmission ? "What Regents Sent" : "Earlier Cloud Request").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }.regentSheet(detents: [.medium, .large])
+    }
+}
+
+private struct CloudDestinationRows: View {
+    let provider, model, transport: String
+    var body: some View { LabeledContent("Provider", value: provider); LabeledContent("Model", value: model); LabeledContent("Transport", value: transport) }
+}
+
+private struct AliasMapDisclosure: View {
+    let replacements: [CloudRequestReplacement]
+    @State private var isExpanded = false
+    var body: some View {
+        if !replacements.isEmpty {
+            DisclosureGroup("Local alias map (\(replacements.count))", isExpanded: $isExpanded) {
+                ForEach(replacements) { item in
+                    RegentAdaptiveRow(alignment: .firstTextBaseline, horizontalSpacing: RegentSpacing.compact) {
+                        Text(item.alias).font(.regentMono(12)).foregroundStyle(.regentAccent)
+                    } trailing: {
+                        HStack(spacing: RegentSpacing.xs) { Text("→").foregroundStyle(Color.regentTextMuted); Text(item.original).font(.regentBody(13)).fixedSize(horizontal: false, vertical: true) }
+                    }
                 }
             }
         }
-        .regentSheet(detents: [.medium, .large])
+    }
+}
+
+private struct WireMessagesDisclosure: View {
+    let title: String, messages: [CloudWireMessage], selectable: Bool
+    @State private var isExpanded = false
+    var body: some View {
+        DisclosureGroup(title, isExpanded: $isExpanded) {
+            ForEach(messages) { msg in
+                VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
+                    Text(msg.role.uppercased()).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                    if selectable { Text(msg.content).font(.regentBody(12)).foregroundStyle(Color.regentProse).textSelection(.enabled) }
+                    else { Text(msg.content).font(.regentBody(12)).foregroundStyle(Color.regentProse) }
+                }.padding(.vertical, RegentSpacing.xxxs)
+            }
+        }
     }
 }

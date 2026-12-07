@@ -1,0 +1,110 @@
+import Foundation
+import Observation
+import RegentsCore
+
+@MainActor
+@Observable
+final class CloakCompanionStore {
+    let transport = CloakCompanionTransport()
+    private(set) var incomingTransfers: [CloakTranscript] = []
+    private(set) var lastCloakDelivery: String?
+    private(set) var exchangingCloak = false
+    private(set) var guardianBundle: CloakVaultGuardianBundle?
+    private(set) var hasGuardianBundle = false
+    private(set) var screenshotFolders: [CloakScreenshotFolder] = []
+    private(set) var screenshotResults: [CloakScreenshotResult] = []
+    var pendingInvite: CloakPairingInvite?
+    var notice: String?
+
+    var pairedEndpoint: CloakPairedMacEndpoint? { transport.pairedMac }
+    var discoveredMacs: [CloakDiscoveredMac] { transport.discoveredMacs }
+    var walletsSummary: CloakLocalWalletsSummary? { transport.walletsSummary }
+    var pendingApprovals: [CloakRemoteApprovalRequest] { transport.pendingApprovals }
+    var isPairedAndConfirmed: Bool { transport.isPairedAndConfirmed }
+    var pairedDeviceName: String { transport.pairedDeviceName }
+    var activeRoute: CloakTransportRoute { transport.activeRoute }
+
+    func hydrate() async {
+        await transport.hydrate()
+        await refreshGuardianStatus()
+    }
+
+    func startLANDiscovery() { transport.startLANDiscovery() }
+    func stopLANDiscovery() { transport.stopLANDiscovery() }
+    func refreshCompanionState() async { await transport.refreshCompanionState() }
+    func refreshGuardianStatus() async { hasGuardianBundle = await CloakCompanionKeychain.hasStoredGuardianBundleOffMain() }
+
+    func reviewPairingURL(_ url: URL) throws {
+        guard pairedEndpoint == nil else {
+            throw CloakCompanionTransportError.conflict("Disconnect your current desktop before pairing another one.")
+        }
+        pendingInvite = try CloakPairingInvite.parseURL(url)
+        notice = nil
+    }
+
+    func reviewPairingInput(_ raw: String) throws {
+        guard pairedEndpoint == nil else {
+            throw CloakCompanionTransportError.conflict("Disconnect your current desktop before pairing another one.")
+        }
+        pendingInvite = try CloakPairingInvite.parse(raw)
+        notice = nil
+    }
+
+    func pair(invite: CloakPairingInvite, router: NavigationRouter) async {
+        do {
+            try await transport.pair(with: invite)
+            pendingInvite = nil
+            await transport.refreshCompanionState()
+            notice = nil
+            router.showToast("Paired \(transport.pairedDeviceName) over \(transport.activeRoute.label).")
+        } catch {
+            notice = error.localizedDescription
+            router.present(.controlDeck)
+        }
+    }
+
+    func disconnect() async throws {
+        try await transport.disconnect()
+        incomingTransfers = []
+        pendingInvite = nil
+        lastCloakDelivery = nil
+        notice = nil
+    }
+
+    func discardPendingPairing() {
+        transport.disconnectLocally()
+        pendingInvite = nil
+        notice = nil
+    }
+
+    func acknowledgeIncoming(_ id: UUID) async {
+        do {
+            try await transport.acknowledgeTransfer(id)
+            incomingTransfers.removeAll { $0.id == id }
+        } catch {
+            notice = "Saved on iPhone. Reopen the delivery to confirm receipt with Cloak."
+        }
+    }
+
+    func syncCloak(chat: ChatStore) async {
+        guard !exchangingCloak, let mac = pairedEndpoint else { return }
+        exchangingCloak = true
+        defer { exchangingCloak = false }
+        do {
+            try await transport.confirmDeviceStatus()
+            guard let confirmedMac = pairedEndpoint, confirmedMac.id == mac.id, confirmedMac.confirmed else { return }
+            incomingTransfers = try await transport.fetchIncomingTransfers()
+            for thread in chat.threads where thread.pendingCloakPeer == confirmedMac.id {
+                guard let snapshot = thread.pendingCloakTransfer else { continue }
+                try await transport.sendTranscript(snapshot)
+                if chat.threads.first(where: { $0.id == thread.id })?.pendingCloakTransfer?.id == snapshot.id {
+                    try chat.removeQueuedCloak(thread.id)
+                    lastCloakDelivery = "Sent “\(snapshot.title)” to \(confirmedMac.deviceName)."
+                }
+            }
+            notice = nil
+        } catch {
+            notice = error.localizedDescription
+        }
+    }
+}

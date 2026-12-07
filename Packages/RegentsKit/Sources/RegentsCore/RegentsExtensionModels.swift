@@ -1,25 +1,20 @@
 import Foundation
 
-// MARK: - App Group Shared Container (Host App + WidgetKit + Share Extension)
+// MARK: - App Group Shared Container
 
 public enum RegentsAppGroup {
     public static let identifier = "group.com.regentslabs.mobile"
-    private static let widgetSnapshotFileName = "widget-snapshot.json"
-    private static let inboxDirectoryName = "SharedInbox"
-
-    public static var containerURL: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)
-    }
+    public static var containerURL: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier) }
 
     public static func inboxDirectoryURL(base: URL? = nil) -> URL? {
         guard let root = base ?? containerURL else { return nil }
-        let dir = root.appending(path: inboxDirectoryName, directoryHint: .isDirectory)
+        let dir = root.appending(path: "SharedInbox", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
     public static func widgetSnapshotURL(base: URL? = nil) -> URL? {
-        (base ?? containerURL)?.appending(path: widgetSnapshotFileName, directoryHint: .notDirectory)
+        (base ?? containerURL)?.appending(path: "widget-snapshot.json", directoryHint: .notDirectory)
     }
 }
 
@@ -37,55 +32,31 @@ public struct RegentsWidgetSnapshot: Codable, Sendable, Equatable {
     public var inklingStatusLabel: String
 
     public init(
-        updatedAt: Date,
-        isSignedIn: Bool,
-        hideBalances: Bool,
-        smartAccountUSDC: String?,
-        totalEcosystemUSDC: String?,
-        waitingPaymentRequestCount: Int,
-        latestRequestSummary: String?,
-        inklingInstalled: Bool,
-        inklingStatusLabel: String
+        updatedAt: Date, isSignedIn: Bool, hideBalances: Bool, smartAccountUSDC: String?,
+        totalEcosystemUSDC: String?, waitingPaymentRequestCount: Int, latestRequestSummary: String?,
+        inklingInstalled: Bool, inklingStatusLabel: String
     ) {
-        self.updatedAt = updatedAt
-        self.isSignedIn = isSignedIn
-        self.hideBalances = hideBalances
-        self.smartAccountUSDC = smartAccountUSDC
-        self.totalEcosystemUSDC = totalEcosystemUSDC
-        self.waitingPaymentRequestCount = waitingPaymentRequestCount
-        self.latestRequestSummary = latestRequestSummary
-        self.inklingInstalled = inklingInstalled
-        self.inklingStatusLabel = inklingStatusLabel
+        self.updatedAt = updatedAt; self.isSignedIn = isSignedIn; self.hideBalances = hideBalances
+        self.smartAccountUSDC = smartAccountUSDC; self.totalEcosystemUSDC = totalEcosystemUSDC
+        self.waitingPaymentRequestCount = waitingPaymentRequestCount; self.latestRequestSummary = latestRequestSummary
+        self.inklingInstalled = inklingInstalled; self.inklingStatusLabel = inklingStatusLabel
     }
 
     public static let placeholder = RegentsWidgetSnapshot(
-        updatedAt: Date(),
-        isSignedIn: true,
-        hideBalances: false,
-        smartAccountUSDC: "1,248.50",
-        totalEcosystemUSDC: "$1,904.00",
-        waitingPaymentRequestCount: 1,
-        latestRequestSummary: "Treasury Sentinel · $45.00",
-        inklingInstalled: true,
-        inklingStatusLabel: "On-Device Ready"
+        updatedAt: Date(), isSignedIn: true, hideBalances: false, smartAccountUSDC: "1,248.50",
+        totalEcosystemUSDC: "$1,904.00", waitingPaymentRequestCount: 1,
+        latestRequestSummary: "Treasury Sentinel · $45.00", inklingInstalled: true, inklingStatusLabel: "On-Device Ready"
     )
 
     public static let signedOut = RegentsWidgetSnapshot(
-        updatedAt: Date(),
-        isSignedIn: false,
-        hideBalances: false,
-        smartAccountUSDC: nil,
-        totalEcosystemUSDC: nil,
-        waitingPaymentRequestCount: 0,
-        latestRequestSummary: nil,
-        inklingInstalled: false,
-        inklingStatusLabel: "Inkling 2 Mini"
+        updatedAt: Date(), isSignedIn: false, hideBalances: false, smartAccountUSDC: nil,
+        totalEcosystemUSDC: nil, waitingPaymentRequestCount: 0,
+        latestRequestSummary: nil, inklingInstalled: false, inklingStatusLabel: "Inkling 2 Mini"
     )
 
     public var displayBalanceText: String {
         guard isSignedIn else { return "Sign in" }
-        if hideBalances { return "••••" }
-        return smartAccountUSDC.map { "$\($0)" } ?? "$0.00"
+        return hideBalances ? "••••" : (smartAccountUSDC.map { "$\($0)" } ?? "$0.00")
     }
 
     public var displayTotalLine: String? {
@@ -98,28 +69,18 @@ public struct RegentsWidgetSnapshot: Codable, Sendable, Equatable {
     }
 
     public static func save(_ snapshot: RegentsWidgetSnapshot, in base: URL? = nil) {
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        guard let data = try? RegentsJSON.encode(snapshot) else { return }
         if let url = RegentsAppGroup.widgetSnapshotURL(base: base) {
             try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
-        if base == nil {
-            UserDefaults(suiteName: RegentsAppGroup.identifier)?.set(data, forKey: "regents.widget.snapshot.v1")
-        }
+        if base == nil { UserDefaults(suiteName: RegentsAppGroup.identifier)?.set(data, forKey: "regents.widget.snapshot.v1") }
     }
 
     public static func load(in base: URL? = nil) -> RegentsWidgetSnapshot {
-        if let url = RegentsAppGroup.widgetSnapshotURL(base: base),
-           let data = try? Data(contentsOf: url),
-           let decoded = try? JSONDecoder().decode(RegentsWidgetSnapshot.self, from: data)
-        {
-            return decoded
-        }
-        if base == nil,
-           let data = UserDefaults(suiteName: RegentsAppGroup.identifier)?.data(forKey: "regents.widget.snapshot.v1"),
-           let decoded = try? JSONDecoder().decode(RegentsWidgetSnapshot.self, from: data)
-        {
-            return decoded
-        }
+        if let url = RegentsAppGroup.widgetSnapshotURL(base: base), let data = try? Data(contentsOf: url),
+           let decoded = try? RegentsJSON.decode(RegentsWidgetSnapshot.self, from: data) { return decoded }
+        if base == nil, let data = UserDefaults(suiteName: RegentsAppGroup.identifier)?.data(forKey: "regents.widget.snapshot.v1"),
+           let decoded = try? RegentsJSON.decode(RegentsWidgetSnapshot.self, from: data) { return decoded }
         return .signedOut
     }
 }
@@ -127,11 +88,7 @@ public struct RegentsWidgetSnapshot: Codable, Sendable, Equatable {
 // MARK: - Share Extension -> Host App Private Inbox Payload
 
 public struct RegentsSharedInboxItem: Codable, Sendable, Identifiable, Equatable {
-    public enum AttachmentKind: String, Codable, Sendable {
-        case image
-        case pdf
-        case file
-    }
+    public enum AttachmentKind: String, Codable, Sendable { case image, pdf, file }
 
     public let id: UUID
     public let createdAt: Date
@@ -143,72 +100,44 @@ public struct RegentsSharedInboxItem: Codable, Sendable, Identifiable, Equatable
     public let attachmentKind: AttachmentKind?
 
     public init(
-        id: UUID,
-        createdAt: Date,
-        promptText: String,
-        sharedText: String?,
-        sharedURL: String?,
-        attachmentFilename: String?,
-        attachmentDisplayName: String?,
-        attachmentKind: AttachmentKind?
+        id: UUID, createdAt: Date, promptText: String, sharedText: String?, sharedURL: String?,
+        attachmentFilename: String?, attachmentDisplayName: String?, attachmentKind: AttachmentKind?
     ) {
-        self.id = id
-        self.createdAt = createdAt
-        self.promptText = promptText
-        self.sharedText = sharedText
-        self.sharedURL = sharedURL
-        self.attachmentFilename = attachmentFilename
-        self.attachmentDisplayName = attachmentDisplayName
-        self.attachmentKind = attachmentKind
+        self.id = id; self.createdAt = createdAt; self.promptText = promptText; self.sharedText = sharedText
+        self.sharedURL = sharedURL; self.attachmentFilename = attachmentFilename
+        self.attachmentDisplayName = attachmentDisplayName; self.attachmentKind = attachmentKind
     }
 
     public static func metadataURL(for id: UUID, in base: URL? = nil) -> URL? {
         RegentsAppGroup.inboxDirectoryURL(base: base)?.appending(path: "\(id.uuidString).json")
     }
 
-    /// Resolves a single-segment filename strictly inside `SharedInbox/`, rejecting any path traversal or hidden file.
     public static func attachmentURL(filename: String, in base: URL? = nil) -> URL? {
         let trimmed = filename.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              !trimmed.hasPrefix("."),
-              !trimmed.contains("/"),
-              !trimmed.contains("\\"),
-              !trimmed.contains("..")
-        else { return nil }
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("."), !trimmed.contains("/"),
+              !trimmed.contains("\\"), !trimmed.contains("..") else { return nil }
         return RegentsAppGroup.inboxDirectoryURL(base: base)?.appending(path: trimmed)
     }
 
     public static func save(_ item: RegentsSharedInboxItem, in base: URL? = nil) throws {
-        guard let url = metadataURL(for: item.id, in: base) else {
-            throw CocoaError(.fileWriteNoPermission)
-        }
-        let data = try JSONEncoder().encode(item)
-        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        guard let url = metadataURL(for: item.id, in: base) else { throw CocoaError(.fileWriteNoPermission) }
+        try RegentsJSON.encode(item).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     public static func load(id: UUID, in base: URL? = nil) -> RegentsSharedInboxItem? {
-        guard let url = metadataURL(for: id, in: base),
-              let data = try? Data(contentsOf: url)
-        else { return nil }
-        return try? JSONDecoder().decode(RegentsSharedInboxItem.self, from: data)
+        guard let url = metadataURL(for: id, in: base), let data = try? Data(contentsOf: url) else { return nil }
+        return try? RegentsJSON.decode(RegentsSharedInboxItem.self, from: data)
     }
 
     public static func pendingIDs(in base: URL? = nil) -> [UUID] {
         guard let dir = RegentsAppGroup.inboxDirectoryURL(base: base),
-              let entries = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-        else { return [] }
-        return entries
-            .filter { $0.pathExtension == "json" }
-            .compactMap { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) }
+              let entries = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return [] }
+        return entries.filter { $0.pathExtension == "json" }.compactMap { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) }
     }
 
     public static func remove(item: RegentsSharedInboxItem, in base: URL? = nil) {
-        if let url = metadataURL(for: item.id, in: base) {
-            try? FileManager.default.removeItem(at: url)
-        }
-        if let filename = item.attachmentFilename, let fileURL = attachmentURL(filename: filename, in: base) {
-            try? FileManager.default.removeItem(at: fileURL)
-        }
+        if let url = metadataURL(for: item.id, in: base) { try? FileManager.default.removeItem(at: url) }
+        if let name = item.attachmentFilename, let fileURL = attachmentURL(filename: name, in: base) { try? FileManager.default.removeItem(at: fileURL) }
     }
 }
 
@@ -223,60 +152,33 @@ public enum RegentsDeepLinkRoute: Equatable, Sendable {
     case shareInbox(itemID: UUID?)
 
     public static func parse(_ url: URL) -> RegentsDeepLinkRoute? {
-        let host: String
-        let parts: [String]
-        let scheme = url.scheme?.lowercased()
-        let urlHost = url.host?.lowercased()
+        let scheme = url.scheme?.lowercased(), urlHost = url.host?.lowercased()
         let isCleanHTTPS = scheme == "https" && url.user == nil && url.password == nil && (url.port == nil || url.port == 443)
         let rawParts = url.pathComponents.filter { $0 != "/" }
 
+        let (host, parts): (String, [String])
         if isCleanHTTPS, urlHost == "regents-mobile-server.fly.dev", url.path == "/onramp-return" {
-            host = "onramp-return"
-            parts = []
+            (host, parts) = ("onramp-return", [])
         } else if isCleanHTTPS, urlHost == "regents.sh" {
-            if rawParts.first == "techtree" {
-                host = "agents"
-                parts = Array(rawParts.dropFirst())
-            } else if rawParts.first == "mobile", let route = rawParts.dropFirst().first {
-                host = route.lowercased()
-                parts = Array(rawParts.dropFirst(2))
-            } else if let route = rawParts.first?.lowercased(),
-                      route == "onramp-return" || route == "offramp-return" {
-                host = route
-                parts = Array(rawParts.dropFirst())
-            } else {
-                return nil
-            }
+            if rawParts.first == "techtree" { (host, parts) = ("agents", Array(rawParts.dropFirst())) }
+            else if rawParts.first == "mobile", let route = rawParts.dropFirst().first { (host, parts) = (route.lowercased(), Array(rawParts.dropFirst(2))) }
+            else if let route = rawParts.first?.lowercased(), route == "onramp-return" || route == "offramp-return" { (host, parts) = (route, Array(rawParts.dropFirst())) }
+            else { return nil }
         } else if scheme == "regentsmobile" {
-            host = urlHost ?? ""
-            parts = rawParts
-        } else {
-            return nil
-        }
+            (host, parts) = (urlHost ?? "", rawParts)
+        } else { return nil }
 
-        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        func q(_ name: String) -> String? { items?.first(where: { $0.name == name })?.value }
         switch host {
-        case "requests":
-            return .requests(requestID: parts.first)
-        case "agents":
-            let openScreenshots = components?.queryItems?.first(where: { $0.name == "action" })?.value == "screenshots"
-            return .agents(openScreenshots: openScreenshots)
+        case "requests": return .requests(requestID: parts.first)
+        case "agents": return .agents(openScreenshots: q("action") == "screenshots")
         case "wallet", "onramp-return", "offramp-return":
-            let rampID = components?.queryItems?
-                .first(where: { $0.name == "rampId" })?
-                .value
-                .flatMap(UUID.init(uuidString:))
-            let openSend = components?.queryItems?.first(where: { $0.name == "action" })?.value == "send"
-            return .wallet(rampID: rampID, openSend: openSend)
-        case "cloak-pair":
-            return .cloakPair(url)
-        case "chat":
-            let isNew = components?.queryItems?.first(where: { $0.name == "new" })?.value == "1"
-            return .chat(newThread: isNew)
-        case "share-inbox":
-            return .shareInbox(itemID: parts.first.flatMap(UUID.init(uuidString:)))
-        default:
-            return nil
+            return .wallet(rampID: q("rampId").flatMap(UUID.init(uuidString:)), openSend: q("action") == "send")
+        case "cloak-pair": return .cloakPair(url)
+        case "chat": return .chat(newThread: q("new") == "1")
+        case "share-inbox": return .shareInbox(itemID: parts.first.flatMap(UUID.init(uuidString:)))
+        default: return nil
         }
     }
 }

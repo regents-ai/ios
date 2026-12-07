@@ -1,0 +1,441 @@
+import Foundation
+import Observation
+import OSLog
+import RegentsCore
+import RegentsInkling
+import RegentsPrivateCloud
+import RegentsWallet
+import Security
+
+struct PendingProviderSwitch: Identifiable, Equatable { let id = UUID(); let threadID: UUID; let from, to: InferenceRoute; let priorMessageCount: Int }
+
+@MainActor @Observable
+final class ChatStore {
+    private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "ChatStore")
+    struct RuntimeTelemetryPoint: Identifiable, Sendable { let id = UUID(); let timestamp: Date; let tokensPerSecond, footprintGB: Double }
+    private actor ChatStorePersistenceActor {
+        private var pendingTask: Task<Void, Never>?
+        func enqueue(store: EncryptedChatStore, snapshot: [ChatThread], onFailure: @escaping @Sendable (Error) -> Void) {
+            let prev = pendingTask; pendingTask = Task { await prev?.value; do { try store.save(snapshot) } catch { onFailure(error) } }
+        }
+        func flush() async { await pendingTask?.value }
+    }
+    private struct ProposedTurn { let thread: ChatThread; let sourceID: UUID; let clearsDraft: Bool }
+    private struct LocalHydrationResult: Sendable { let localMemory: LocalMemoryStore.Contents, veniceAPIKey, boundlessGatewayURL, boundlessGatewayKey: String; let historyResult: Result<(EncryptedChatStore, [ChatThread]), Error> }
+    private enum HistoryOpenMode { case initial, existing, separate }
+    private struct InternalState {
+        let persistenceActor = ChatStorePersistenceActor()
+        var hydrationTask: Task<Void, Never>?, chatStore: EncryptedChatStore?, hasUnsavedHistoryChanges = false
+        var pendingChatWalletApprovals = 0, streamingRedaction: RedactionMap?, streamingTask: Task<Void, Never>?
+        var pendingTurn: (proposed: ProposedTurn, source: ChatThread)?, drafts: [UUID: ChatDraft] = [:]
+        var draftSaveTask: Task<Void, Never>?, modelStateTask: Task<Void, Never>?, telemetryTask: Task<Void, Never>?
+    }
+
+    let preferences: RegentPreferences, hardwareStatus: InklingHardwareStatus, inklingEngine = InklingEngine(), modelManager: InklingModelManager
+    let localMemoryStore = LocalMemoryStore(), speechPlayer = LocalSpeechPlayer(), veniceClient = VeniceClient(), boundlessClient = BoundlessClient()
+    var localMemory: LocalMemoryStore.Contents = .init()
+    private(set) var modelInstallState: InklingModelInstallState = .notInstalled
+    private(set) var engineSnapshot: InklingRuntimeSnapshot = .initial()
+    private(set) var telemetryHistory: [RuntimeTelemetryPoint] = []
+    private(set) var veniceModels: [VeniceModel] = []
+    private(set) var boundlessModels: [BoundlessModel] = []
+    private(set) var isLoadingCloudCatalogs = false
+    private(set) var veniceBalance: VeniceAccountBalance?
+    var pendingCloudReview: PreparedCloudRequest?
+    var pendingProviderSwitch: PendingProviderSwitch?
+    private(set) var isHydratingHistory = false
+    private(set) var chatHistoryRecoveryMessage: String?
+    private(set) var chatHistoryURL = URL.applicationSupportDirectory.appending(path: "RegentsChat/threads.sealed")
+    private(set) var threads: [ChatThread] = []
+    var selectedThreadID: UUID?
+    private(set) var streamingThreadID: UUID?
+    private(set) var streamingMessageID: UUID?
+
+    @ObservationIgnored private var state = InternalState()
+    @ObservationIgnored weak var router: NavigationRouter?
+    @ObservationIgnored weak var wallet: WalletStore?
+    @ObservationIgnored weak var agentsStore: AgentsStore?
+    @ObservationIgnored weak var cloakStore: CloakCompanionStore?
+    @ObservationIgnored var onModelStateChanged: (@MainActor (InklingModelInstallState) -> Void)?
+    @ObservationIgnored var onRequestCloudReview: (@MainActor () -> Void)?
+
+    var isStreaming: Bool { streamingThreadID != nil }
+    var veniceCreditUSD: Decimal? {
+        #if DEBUG
+        if !preferences.allowsLiveActions, wallet?.isSignedIn == true { return Decimal(1840) / 100 }
+        #endif
+        return veniceBalance?.usd
+    }
+    var historySwitchUnavailableReason: String? { state.pendingChatWalletApprovals > 0 ? "Finish the pending wallet approval to switch histories." : (isStreaming ? "Stop the current reply to switch histories." : nil) }
+    var sortedThreads: [ChatThread] { threads.sorted { $0.isPinned != $1.isPinned ? $0.isPinned : $0.updatedAt > $1.updatedAt } }
+    var activeThread: ChatThread? {
+        get { selectedThreadID.flatMap { id in threads.first { $0.id == id } } ?? sortedThreads.first }
+        set { guard let u = newValue, let i = threadIndex(u.id) else { return }; threads[i] = u; persistThreads() }
+    }
+
+    init(preferences: RegentPreferences, isPreview: Bool) {
+        self.preferences = preferences
+        if isPreview {
+            hardwareStatus = InklingHardwareGate.evaluate(isSimulator: false, hasMetal: true, physicalMemoryBytes: 8_000_000_000)
+            modelManager = InklingModelManager(storage: .init(baseDirectory: FileManager.default.temporaryDirectory.appending(path: "RegentsShowcase")))
+        } else {
+            modelManager = InklingModelManager(); hardwareStatus = InklingHardwareGate.current(); let savedID = preferences.chatHistoryID
+            if let savedID, let id = UUID(uuidString: savedID) { chatHistoryURL = chatHistoryURL.deletingLastPathComponent().appending(path: "\(id.uuidString).sealed") }
+            if savedID == nil { let t = makeDefaultThread(); threads = [t]; selectedThreadID = t.id } else { isHydratingHistory = true }
+            let url = chatHistoryURL, first = savedID == nil, mem = localMemoryStore
+            state.hydrationTask = Task(priority: .userInitiated) { [weak self] in await self?.hydrateLocalState(historyURL: url, firstOpen: first, memoryStore: mem) }
+            startObservingStreams()
+        }
+    }
+
+    private func threadIndex(_ id: UUID?) -> Int? { id.flatMap { target in threads.firstIndex { $0.id == target } } }
+    private func messageIndices(threadID: UUID?, messageID: UUID?) -> (Int, Int)? { guard let t = threadIndex(threadID), let mID = messageID, let m = threads[t].messages.firstIndex(where: { $0.id == mID }) else { return nil }; return (t, m) }
+    private func insertAndSelect(_ thread: ChatThread, persist: Bool = true) { threads.insert(thread, at: 0); selectedThreadID = thread.id; if persist { persistThreads() } }
+    private func mutateThread(_ id: UUID, _ body: (inout ChatThread) -> Void) { guard let i = threadIndex(id) else { return }; body(&threads[i]); threads[i].updatedAt = Date(); persistThreads() }
+    private func requireRemoteAI(for route: InferenceRoute) -> Bool { guard !route.privacyBoundary.leavesDevice || preferences.allowedConnections.allowsRemoteAI else { router?.errorMessage = preferences.allowedConnections.refusalMessage(for: route.shortProviderName); return false }; return true }
+    private func runModelOp(preview: (() -> Void)? = nil, _ op: () async throws -> String) async {
+        #if DEBUG
+        if !preferences.allowsLiveActions { preview?(); return }
+        #endif
+        do { router?.showToast(try await op()) } catch { if !(error is CancellationError) { router?.errorMessage = error.localizedDescription } }
+    }
+    private func recordHistoryError(_ error: Error) { let m = Self.chatHistoryExplanation(for: error); if chatHistoryRecoveryMessage != nil { router?.errorMessage = m }; chatHistoryRecoveryMessage = m }
+    func awaitInitialHydration() async { await state.hydrationTask?.value }
+    func draft(for threadID: UUID) -> ChatDraft {
+        if let d = state.drafts[threadID] { return d }
+        let d = ChatDraft(text: threads.first { $0.id == threadID }?.draftText ?? "") { [weak self] in self?.scheduleDraftSave() }; state.drafts[threadID] = d; return d
+    }
+    private func makeDefaultThread() -> ChatThread { ChatThread(title: "New Chat", route: (hardwareStatus.canRunOnDevice || hardwareStatus.isSimulatorMock) ? .onDeviceInkling(effort: .medium) : .venice(modelID: "llama-3.3-70b", modelName: "Llama 3.3 70B", tier: .private), toolsEnabled: false) }
+
+    @concurrent private static func loadLocalStateOffMain(historyURL: URL, firstOpen: Bool, memoryStore: LocalMemoryStore) async -> LocalHydrationResult {
+        let mem = memoryStore.load(), v = PrivateCloudKeychain.loadString(for: .veniceAPIKey) ?? "", bURL = PrivateCloudKeychain.loadString(for: .boundlessGatewayURL) ?? "", bKey = PrivateCloudKeychain.loadString(for: .boundlessGatewayKey) ?? ""
+        let res: Result<(EncryptedChatStore, [ChatThread]), Error>
+        do { let s = EncryptedChatStore(fileURL: historyURL, key: try PrivateCloudKeychain.loadOrCreateChatKey(forHistoryAt: historyURL, allowCreation: firstOpen)); res = .success((s, try s.load(allowMissingFile: firstOpen))) }
+        catch { res = .failure(error) }
+        return LocalHydrationResult(localMemory: mem, veniceAPIKey: v, boundlessGatewayURL: bURL, boundlessGatewayKey: bKey, historyResult: res)
+    }
+
+    private func hydrateLocalState(historyURL: URL, firstOpen: Bool, memoryStore: LocalMemoryStore) async {
+        async let cloakLoad: Void = cloakStore?.hydrate() ?? ()
+        let result = await Self.loadLocalStateOffMain(historyURL: historyURL, firstOpen: firstOpen, memoryStore: memoryStore); _ = await cloakLoad
+        if localMemory.isEmpty { localMemory = result.localMemory }
+        preferences.applyHydratedKeychain(veniceAPIKey: result.veniceAPIKey, boundlessGatewayURL: result.boundlessGatewayURL, boundlessGatewayKey: result.boundlessGatewayKey)
+        defer { isHydratingHistory = false }; guard state.chatStore == nil else { return }
+        switch result.historyResult {
+        case .success(let (store, loaded)):
+            var merged = loaded
+            for local in threads where (!local.messages.isEmpty || !(state.drafts[local.id]?.text.isEmpty ?? true)) && !merged.contains(where: { $0.id == local.id }) { merged.insert(local, at: 0) }
+            if merged.isEmpty { merged = threads.isEmpty ? [makeDefaultThread()] : threads }
+            applyOpenedHistory(store: store, url: historyURL, loaded: merged, remember: !firstOpen || !loaded.isEmpty)
+        case .failure(let error): recordHistoryError(error)
+        }
+    }
+
+    func openChatHistory() { guard state.chatStore == nil else { return }; do { try openChatHistory(at: chatHistoryURL, mode: preferences.chatHistoryID == nil ? .initial : .existing) } catch { recordHistoryError(error) } }
+    func startSeparateChatHistory() {
+        guard state.chatStore == nil else { return }
+        do { try openChatHistory(at: chatHistoryURL.deletingLastPathComponent().appending(path: "\(UUID().uuidString).sealed"), mode: .separate) }
+        catch { router?.errorMessage = "The separate history couldn’t be saved. Your previous history is unchanged." }
+    }
+    func otherChatHistoryURLs() -> [URL] {
+        guard preferences.allowsLiveActions else { return [] }
+        let files = (try? FileManager.default.contentsOfDirectory(at: chatHistoryURL.deletingLastPathComponent(), includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)) ?? []
+        return files.filter { $0.lastPathComponent != chatHistoryURL.lastPathComponent && $0.pathExtension == "sealed" && ($0.lastPathComponent == "threads.sealed" || UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+    func reopenChatHistory(at url: URL) -> String? {
+        if let historySwitchUnavailableReason { return historySwitchUnavailableReason }
+        if state.hasUnsavedHistoryChanges, let store = state.chatStore { do { try saveCurrentHistory(in: store) } catch { return "Your latest chat changes couldn’t be saved. This history stays open." } }
+        do { try openChatHistory(at: url, mode: .existing); return nil } catch { return Self.chatHistoryExplanation(for: error) }
+    }
+    private func openChatHistory(at url: URL, mode: HistoryOpenMode) throws {
+        let store = EncryptedChatStore(fileURL: url, key: try PrivateCloudKeychain.loadOrCreateChatKey(forHistoryAt: url, allowCreation: mode != .existing))
+        var loaded = try store.load(allowMissingFile: mode != .existing); if loaded.isEmpty { loaded = [makeDefaultThread()] }
+        if mode == .separate { try store.save(loaded) }; state.draftSaveTask?.cancel(); state.drafts.removeAll()
+        applyOpenedHistory(store: store, url: url, loaded: loaded, remember: mode != .initial || !loaded.isEmpty)
+    }
+    private func applyOpenedHistory(store: EncryptedChatStore, url: URL, loaded: [ChatThread], remember: Bool) {
+        if remember { rememberSavedHistory(at: url) }
+        state.chatStore = store; chatHistoryURL = url; let sorted = loaded.sorted { $0.updatedAt > $1.updatedAt }
+        if threads != sorted { threads = sorted }
+        if selectedThreadID == nil || !threads.contains(where: { $0.id == selectedThreadID }) { selectedThreadID = sortedThreads.first?.id }
+        chatHistoryRecoveryMessage = nil
+    }
+    private func scheduleDraftSave() { guard state.chatStore != nil else { return }; state.hasUnsavedHistoryChanges = true; state.draftSaveTask?.cancel(); state.draftSaveTask = Task { do { try await Task.sleep(for: .milliseconds(300)) } catch { return }; persistThreads() } }
+    private func rememberSavedHistory(at url: URL) { let name = url.deletingPathExtension().lastPathComponent; if preferences.chatHistoryID != name { preferences.chatHistoryID = name } }
+    private static func chatHistoryExplanation(for error: Error) -> String {
+        let f = error as NSError
+        switch (f.domain, f.code) {
+        case (NSOSStatusErrorDomain, Int(errSecInteractionNotAllowed)), (NSCocoaErrorDomain, CocoaError.fileReadNoPermission.rawValue): return "Regents couldn’t access chat storage. If this iPhone just restarted, unlock it and retry. Any saved history is preserved."
+        case (NSCocoaErrorDomain, CocoaError.fileReadNoSuchFile.rawValue): return "The selected history file is unavailable. Retry when the original file is back on this iPhone."
+        case (NSOSStatusErrorDomain, Int(errSecItemNotFound)), (NSOSStatusErrorDomain, Int(errSecDecode)): return "The original device key is unavailable. Your encrypted history is preserved and needs that key to open."
+        default: return "Regents couldn’t read the encrypted history. Any saved file is preserved on this iPhone."
+        }
+    }
+
+    private func startObservingStreams() {
+        state.modelStateTask?.cancel(); state.modelStateTask = Task { [weak self] in guard let self else { return }
+            for await next in await self.modelManager.stateStream() where !Task.isCancelled { self.modelInstallState = next; self.onModelStateChanged?(next) }
+        }
+        state.telemetryTask?.cancel(); state.telemetryTask = Task { [weak self] in guard let self else { return }
+            for await snap in await self.inklingEngine.telemetryStream() where !Task.isCancelled {
+                self.engineSnapshot = snap
+                if let tps = snap.lastTokensPerSecond, tps > 0.05 { self.telemetryHistory.append(.init(timestamp: Date(), tokensPerSecond: tps, footprintGB: snap.footprintCurrentGB)); if self.telemetryHistory.count > 24 { self.telemetryHistory.removeFirst(self.telemetryHistory.count - 24) } }
+            }
+        }
+    }
+    func flushForBackground() async { stopStreaming(interruption: .background); if state.hasUnsavedHistoryChanges { persistThreads() }; await state.persistenceActor.flush(); speechPlayer.stop(); await inklingEngine.unload() }
+    func handleMemoryWarning() async {
+        Self.logger.warning("Received iOS memory warning — evicting on-device Inkling weights"); AnswerTextView.clearCache(); QRCodeView.clearCache()
+        if let a = threads.first(where: { $0.id == streamingThreadID }), case .onDeviceInkling = a.route { stopStreaming(interruption: .memoryPressure) }; await inklingEngine.unload()
+    }
+    func warmUpLocalModel() async { await runModelOp(preview: { self.engineSnapshot.phase = .ready; self.engineSnapshot.footprintCurrentGB = 4.28 }) { try await inklingEngine.prepare(modelDirectory: modelManager.storage.modelDirectory); return "Inkling 2 Mini loaded into RAM." } }
+    func ejectLocalModel() async { await runModelOp(preview: { self.engineSnapshot.phase = .unloaded; self.engineSnapshot.footprintCurrentGB = 0.21; self.engineSnapshot.kvCacheTokens = 0; self.engineSnapshot.lastTokensPerSecond = nil; self.engineSnapshot.coldExpertHitRate = nil }) { stopStreaming(); await inklingEngine.unload(); return "Ejected Inkling 2 Mini from RAM." } }
+    func clearLocalKVCache() async { await runModelOp(preview: { self.engineSnapshot.kvCacheTokens = 0 }) { await inklingEngine.clearKVCache(); return "Cleared KV prefix cache." } }
+    func importLocalCheckpointFolder(_ folderURL: URL) async { await runModelOp { try await modelManager.importLocalDirectory(from: folderURL); return "Imported Inkling 2 Mini checkpoint folder." } }
+    func verifyInstalledCheckpoint() async { await runModelOp { let n = try await modelManager.verifyInstalledCheckpoint(); return "Verified SHA-256 across all \(n) checkpoint files." } }
+    func saveLocalMemory(_ updated: LocalMemoryStore.Contents) { localMemory = updated; guard preferences.allowsLiveActions else { return }; do { try localMemoryStore.save(updated); router?.showToast("Saved local-only USER.md & MEMORY.md.") } catch { router?.errorMessage = error.localizedDescription } }
+
+    func refreshPrivateCloudCatalogs() async {
+        guard preferences.allowsLiveActions, preferences.allowedConnections.allowsRemoteAI else { return }; isLoadingCloudCatalogs = true; defer { isLoadingCloudCatalogs = false }
+        async let v: [VeniceModel]? = try? await veniceClient.fetchModels(includeAnonymous: false); async let b: [BoundlessModel]? = try? await boundlessClient.fetchModels()
+        if let f = await v { veniceModels = f }; if let f = await b { boundlessModels = f }; await refreshVeniceBalance()
+    }
+    func resolveVeniceAuth() async throws -> VeniceAuth {
+        let key = preferences.veniceAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !preferences.useVeniceWalletX402, !key.isEmpty { return .apiKey(key) }
+        if let c = wallet?.walletController, wallet?.isSignedIn == true { return .wallet(try await c.makeVeniceWalletSigner()) }
+        if !key.isEmpty { return .apiKey(key) }; throw VeniceError.invalidCredentials
+    }
+    func refreshVeniceBalance() async { guard preferences.allowedConnections.allowsRemoteAI, let auth = try? await resolveVeniceAuth() else { veniceBalance = nil; return }; veniceBalance = try? await veniceClient.fetchBalance(auth: auth) }
+    func topUpVeniceWithBaseUSDC(amount: BaseUSDC) async throws -> VeniceTopUpReceipt {
+        guard let c = wallet?.walletController else { throw RegentsWalletError.notConfigured }
+        let receipt = try await veniceClient.topUpWithBaseUSDC(amount: amount, terms: try await veniceClient.fetchTopUpTerms(), signer: try await c.makeVeniceWalletSigner())
+        await refreshVeniceBalance(); await wallet?.refreshPortfolio(); router?.showToast("Credited \(receipt.creditedUSD.formatted(.currency(code: "USD"))) to Venice via Base USDC x402."); return receipt
+    }
+    func clearCloudOnSignOut() { stopStreaming(); veniceBalance = nil }
+
+    func ingestSharedInbox(specificID: UUID? = nil) async {
+        guard preferences.allowsLiveActions else { return }
+        let items: [RegentsSharedInboxItem] = await Task.detached(priority: .userInitiated) {
+            specificID.flatMap { RegentsSharedInboxItem.load(id: $0).map { [$0] } } ?? RegentsSharedInboxItem.pendingIDs().compactMap { RegentsSharedInboxItem.load(id: $0) }.sorted { $0.createdAt < $1.createdAt }
+        }.value
+        guard let item = items.last else { return }
+        let target = (activeThread?.messages.isEmpty == true && activeThread?.route.privacyBoundary.leavesDevice == false) ? activeThread! : createNewThread(route: .onDeviceInkling(effort: .medium))
+        router?.selectedTab = .chat; selectedThreadID = target.id
+        let textParts = [item.promptText, item.sharedURL ?? "", item.sharedText ?? ""].filter { !$0.isEmpty }, d = draft(for: target.id)
+        if !textParts.isEmpty { let j = textParts.joined(separator: "\n\n"); d.text = d.text.isEmpty ? j : "\(d.text)\n\n\(j)" }
+        if let file = item.attachmentFilename, let fileURL = RegentsSharedInboxItem.attachmentURL(filename: file) {
+            d.isImporting = true; defer { d.isImporting = false }
+            do { d.attachments.append(item.attachmentKind == .image ? try await LocalDocumentExtractor.extractFromImageData(try await Self.readFileOffMain(at: fileURL), suggestedName: item.attachmentDisplayName ?? "Shared Photo") : try await LocalDocumentExtractor.extractFromFile(at: fileURL)) } catch { router?.errorMessage = "Shared attachment could not be extracted: \(error.localizedDescription)" }
+        }
+        for p in items { Task.detached(priority: .utility) { RegentsSharedInboxItem.remove(item: p) } }; router?.showToast("Loaded shared item into private on-device chat.")
+    }
+    @concurrent private static func readFileOffMain(at url: URL) async throws -> Data { let h = try FileHandle(forReadingFrom: url); defer { try? h.close() }; return try h.readToEnd() ?? Data() }
+
+    func createNewThread(route: InferenceRoute? = nil, toolsEnabled: Bool = false) -> ChatThread {
+        let fallback: InferenceRoute = preferences.allowedConnections.allowsRemoteAI ? (activeThread?.route ?? .onDeviceInkling(effort: .medium)) : .onDeviceInkling(effort: .medium)
+        let thread = ChatThread(title: "New Chat", route: route ?? fallback, toolsEnabled: toolsEnabled, parameters: activeThread?.parameters ?? .balanced)
+        insertAndSelect(thread); return thread
+    }
+    func deleteThread(id: UUID) { state.drafts[id] = nil; if state.pendingTurn?.proposed.sourceID == id { cancelPendingCloudReview() }; threads.removeAll { $0.id == id }; if threads.isEmpty { _ = createNewThread() } else if selectedThreadID == id { selectedThreadID = sortedThreads.first?.id }; persistThreads() }
+    func togglePinThread(id: UUID) { guard let i = threadIndex(id) else { return }; threads[i].isPinned.toggle(); persistThreads() }
+    func requestRouteChange(_ newRoute: InferenceRoute, for threadID: UUID) {
+        guard let i = threadIndex(threadID), requireRemoteAI(for: newRoute) else { return }; let cur = threads[i].route
+        if cur.shortProviderName != newRoute.shortProviderName && (!threads[i].messages.isEmpty || !threads[i].systemPrompt.isEmpty) && newRoute.privacyBoundary.leavesDevice {
+            pendingProviderSwitch = PendingProviderSwitch(threadID: threadID, from: cur, to: newRoute, priorMessageCount: threads[i].messages.filter { $0.role == .user || $0.role == .assistant }.count); return
+        }
+        updateRoute(newRoute, for: threadID)
+    }
+    func confirmProviderSwitchNewThread(_ p: PendingProviderSwitch) { pendingProviderSwitch = nil; _ = createNewThread(route: p.to, toolsEnabled: activeThread?.toolsEnabled ?? false) }
+    func confirmProviderSwitchSendContext(_ p: PendingProviderSwitch) { pendingProviderSwitch = nil; updateRoute(p.to, for: p.threadID) }
+    func cancelProviderSwitch() { pendingProviderSwitch = nil }
+    func updateRoute(_ route: InferenceRoute, for threadID: UUID) { guard requireRemoteAI(for: route) else { return }; mutateThread(threadID) { $0.route = route } }
+    func setToolsEnabled(_ enabled: Bool, for threadID: UUID) { mutateThread(threadID) { $0.toolsEnabled = enabled }; Task { await inklingEngine.clearKVCache() } }
+    func updateThreadParameters(_ parameters: InferenceParameters, systemPrompt: String, effortOverride: ReasoningEffort?, for threadID: UUID) {
+        guard let i = threadIndex(threadID) else { return }; let changed = threads[i].systemPrompt != systemPrompt
+        mutateThread(threadID) { $0.parameters = parameters; $0.systemPrompt = systemPrompt; if let effortOverride, case .onDeviceInkling = $0.route { $0.route = .onDeviceInkling(effort: effortOverride) } }
+        if changed { Task { await inklingEngine.clearKVCache() } }
+    }
+    func forkThread(atMessageID messageID: UUID, in threadID: UUID) { guard let src = threads.first(where: { $0.id == threadID }), let pos = src.messages.firstIndex(where: { $0.id == messageID }) else { return }; insertAndSelect(branch(of: src, messages: Array(src.messages[...pos]))); router?.showToast("Forked chat at selected message.") }
+    private func branch(of src: ChatThread, messages: [ChatMessage]) -> ChatThread { var fork = ChatThread(title: "\(src.title) (Fork)", route: src.route, toolsEnabled: src.toolsEnabled, systemPrompt: src.systemPrompt, parameters: src.parameters, messages: messages); fork.cloakThreadID = src.cloakThreadID ?? src.id; return fork }
+    func tryMessageInCloud(promptText: String, route: InferenceRoute) { guard requireRemoteAI(for: route) else { return }; sendUserMessage(promptText, attachments: [], in: createNewThread(route: route, toolsEnabled: false).id) }
+    func regenerateAssistantMessage(messageID: UUID, in threadID: UUID) {
+        guard let src = threads.first(where: { $0.id == threadID }), let pos = src.messages.firstIndex(where: { $0.id == messageID && $0.role == .assistant }) else { return }
+        var thread = src; let preceding = Array(src.messages[..<pos])
+        if pos + 1 < src.messages.count || src.route.privacyBoundary.leavesDevice || src.messages[pos].cloudReceipt != nil { thread = branch(of: src, messages: preceding) } else { thread.messages = preceding }
+        dispatch(ProposedTurn(thread: thread, sourceID: src.id, clearsDraft: false))
+    }
+    func editAndResendUserMessage(messageID: UUID, newText: String, in threadID: UUID) {
+        let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let src = threads.first(where: { $0.id == threadID }), let pos = src.messages.firstIndex(where: { $0.id == messageID && $0.role == .user }) else { return }
+        var thread = pos + 1 < src.messages.count ? branch(of: src, messages: Array(src.messages[...pos])) : src; thread.messages[pos].text = trimmed; dispatch(ProposedTurn(thread: thread, sourceID: src.id, clearsDraft: false))
+    }
+    func stopStreaming() { stopStreaming(interruption: nil) }
+    private func stopStreaming(interruption: ChatMessage.Interruption?) {
+        state.streamingTask?.cancel(); state.streamingTask = nil
+        if let t = threadIndex(streamingThreadID) {
+            if let (_, m) = messageIndices(threadID: streamingThreadID, messageID: streamingMessageID) { restoreCloudAliases(threadIndex: t, messageIndex: m); threads[t].messages[m].wasStopped = true; threads[t].messages[m].interruption = interruption }
+            else if streamingMessageID == nil { var r = ChatMessage(role: .assistant, text: ""); r.wasStopped = true; r.interruption = interruption; threads[t].messages.append(r) }
+            persistThreads()
+        }
+        streamingMessageID = nil; streamingThreadID = nil; state.streamingRedaction = nil
+    }
+    func sendUserMessage(_ text: String, attachments: [LocalAttachment] = [], in threadID: UUID) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines); guard (!trimmed.isEmpty || !attachments.isEmpty), var thread = threads.first(where: { $0.id == threadID }) else { return }
+        if thread.route.privacyBoundary.leavesDevice && !attachments.isEmpty { router?.errorMessage = "Attachments stay on this device. Remove them or choose Inkling to send."; return }
+        thread.messages.append(ChatMessage(role: .user, text: trimmed, attachments: attachments))
+        if thread.title == "New Chat" { thread.title = String((trimmed.isEmpty ? attachments.first?.name ?? "Attachment" : trimmed).prefix(42)) }
+        dispatch(ProposedTurn(thread: thread, sourceID: threadID, clearsDraft: true))
+    }
+    private func dispatch(_ turn: ProposedTurn) {
+        var prepared: PreparedCloudRequest?
+        if turn.thread.route.privacyBoundary.leavesDevice {
+            guard requireRemoteAI(for: turn.thread.route) else { return }
+            do { prepared = try prepareCloudRequest(for: turn.thread) } catch { router?.errorMessage = error.localizedDescription; return }
+            if preferences.reviewBeforeCloudSend, let source = threads.first(where: { $0.id == turn.sourceID }) { state.pendingTurn = (turn, source); pendingCloudReview = prepared; onRequestCloudReview?(); return }
+        }
+        commit(turn, cloudPrepared: prepared)
+    }
+    private func commit(_ turn: ProposedTurn, cloudPrepared: PreparedCloudRequest?) {
+        guard let idx = threadIndex(turn.sourceID), (cloudPrepared == nil || requireRemoteAI(for: turn.thread.route)) else { return }
+        stopStreaming(); var thread = turn.thread; thread.updatedAt = Date()
+        if thread.id == turn.sourceID { threads[idx].messages = thread.messages; threads[idx].updatedAt = thread.updatedAt; if threads[idx].title == "New Chat" { threads[idx].title = thread.title } } else { insertAndSelect(thread, persist: false) }
+        if turn.clearsDraft { state.drafts[turn.sourceID]?.text = ""; state.drafts[turn.sourceID]?.attachments = [] }
+        persistThreads(); if preferences.allowsLiveActions { startAssistantStreaming(threadID: thread.id, cloudPrepared: cloudPrepared) }
+    }
+    func approvePendingCloudReview() {
+        guard let prepared = pendingCloudReview, let pending = state.pendingTurn else { return }; cancelPendingCloudReview()
+        guard let cur = threads.first(where: { $0.id == pending.source.id }), cur.messages == pending.source.messages, cur.route == pending.source.route, cur.toolsEnabled == pending.source.toolsEnabled, cur.systemPrompt == pending.source.systemPrompt, cur.parameters == pending.source.parameters else { router?.errorMessage = "This conversation changed during review. Review your message again before sending."; return }
+        commit(pending.proposed, cloudPrepared: prepared)
+    }
+    func cancelPendingCloudReview() { pendingCloudReview = nil; state.pendingTurn = nil }
+
+    private func prepareCloudRequest(for thread: ChatThread) throws -> PreparedCloudRequest {
+        var redaction = RedactionMap(), totalReplacements = 0, wireMessages: [CloudWireMessage] = []; let policy = preferences.privacyShieldPolicy
+        func append(_ text: String, role: String) throws {
+            var content = text; if policy.blockSecrets { let f = SecretTripwire.scan(content); if !f.isEmpty { throw PrivacyShieldError.secretBlocked(f) } }
+            if policy.maskEntities { let (m, c) = redaction.mask(content, privateTerms: policy.privateTerms); content = m; totalReplacements += c }
+            wireMessages.append(CloudWireMessage(index: wireMessages.count, role: role, content: content))
+        }
+        let sys = buildSystemPrompt(for: thread, includeLocalMemory: false); if !sys.isEmpty { try append(sys, role: "system") }
+        let turns = thread.messages.filter { $0.role == .user || $0.role == .assistant }
+        for (i, msg) in turns.enumerated() where !((msg.role == .user && i + 1 < turns.count && turns[i + 1].role == .user) || (msg.wasStopped && msg.text.isEmpty)) { try append(msg.text, role: msg.role.rawValue) }
+        return PreparedCloudRequest(threadID: thread.id, route: thread.route, wireMessages: wireMessages, outgoingText: wireMessages.last(where: { $0.role == "user" })?.content ?? "",
+            redactionMap: redaction, replacementCount: totalReplacements, priorTurnCount: max(0, wireMessages.filter { $0.role == "user" || $0.role == "assistant" }.count - 1))
+    }
+    private func buildSystemPrompt(for thread: ChatThread, includeLocalMemory: Bool) -> String { [thread.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines), thread.toolsEnabled ? RegentsToolSpec.assistantSystemPrompt : "", includeLocalMemory ? (localMemory.localPromptBlock ?? "") : ""].filter { !$0.isEmpty }.joined(separator: "\n\n") }
+    private func startAssistantStreaming(threadID: UUID, cloudPrepared: PreparedCloudRequest?) {
+        let requestedAt = ProcessInfo.processInfo.systemUptime; streamingThreadID = threadID
+        state.streamingTask = Task { [weak self] in guard let self else { return }
+            await self.runAssistantLoop(threadID: threadID, initialCloudPrepared: cloudPrepared, maxToolRounds: 3, requestedAt: requestedAt)
+            guard !Task.isCancelled else { return }; self.streamingMessageID = nil; self.streamingThreadID = nil; self.state.streamingRedaction = nil; self.state.streamingTask = nil
+        }
+    }
+
+    private func runAssistantLoop(threadID: UUID, initialCloudPrepared: PreparedCloudRequest?, maxToolRounds: Int, requestedAt: TimeInterval) async {
+        var cloudPrepared = initialCloudPrepared
+        for round in 0 ..< maxToolRounds {
+            guard !Task.isCancelled, let idx = threadIndex(threadID) else { return }
+            let thread = threads[idx], isCloud = thread.route.privacyBoundary.leavesDevice, tools = thread.toolsEnabled ? RegentsToolSpec.assistantCatalog : []
+            let promptMessages: [ChatMessage]; let preparedRequest: PreparedCloudRequest?
+            if isCloud {
+                let p: PreparedCloudRequest; if round == 0, let initial = cloudPrepared { p = initial; cloudPrepared = nil } else { do { p = try prepareCloudRequest(for: thread) } catch { router?.errorMessage = error.localizedDescription; return } }
+                state.streamingRedaction = p.redactionMap; preparedRequest = p; promptMessages = p.wireMessages.map { ChatMessage(role: ChatRole(rawValue: $0.role) ?? .user, text: $0.content) }
+            } else {
+                preparedRequest = nil; var msgs = thread.messages.filter { !$0.wasStopped || !$0.text.isEmpty }; let sys = buildSystemPrompt(for: thread, includeLocalMemory: true); if !sys.isEmpty { msgs.insert(ChatMessage(role: .system, text: sys), at: 0) }; promptMessages = msgs
+            }
+            let assistantID = UUID(); streamingMessageID = assistantID; var reply = ChatMessage(id: assistantID, role: .assistant, text: ""); reply.answerModel = thread.route.displayTitle; threads[idx].messages.append(reply); var emittedToolCalls: [ChatToolCall] = []
+            do {
+                let stream = try await makeInferenceStream(threadID: threadID, messageID: assistantID, route: thread.route, messages: promptMessages, tools: tools, parameters: thread.parameters) { [weak self] in if let preparedRequest { await self?.recordSentRequest(preparedRequest, messageID: assistantID) } }
+                var pendingThinking = "", pendingText = "", lastFlush: TimeInterval = 0
+                func flush(force: Bool) {
+                    guard !pendingThinking.isEmpty || !pendingText.isEmpty else { return }; let now = ProcessInfo.processInfo.systemUptime; guard force || (now - lastFlush) >= (1.0 / 60.0) else { return }
+                    guard let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) else { pendingThinking.removeAll(keepingCapacity: true); pendingText.removeAll(keepingCapacity: true); return }
+                    if !pendingThinking.isEmpty { threads[t].messages[m].thinking = (threads[t].messages[m].thinking ?? "") + pendingThinking; pendingThinking.removeAll(keepingCapacity: true) }
+                    if !pendingText.isEmpty { threads[t].messages[m].text += pendingText; pendingText.removeAll(keepingCapacity: true) }; lastFlush = now
+                }
+                for try await event in stream {
+                    try Task.checkCancellation(); guard let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) else { break }
+                    switch event {
+                    case .thinking(let c): pendingThinking += c; flush(force: false)
+                    case .text(let c):
+                        let first = !isCloud && threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds == nil && !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        if first { var met = GenerationMetrics(); met.timeToFirstVisibleAnswerSeconds = ProcessInfo.processInfo.systemUptime - requestedAt; threads[t].messages[m].metrics = met }
+                        pendingText += c; flush(force: first)
+                    case .toolCall(let call): flush(force: true); emittedToolCalls.append(call); threads[t].messages[m].toolCalls.append(call)
+                    case .completed(var met): flush(force: true); met.timeToFirstVisibleAnswerSeconds = threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds; threads[t].messages[m].metrics = met
+                    }
+                }
+                flush(force: true); try Task.checkCancellation(); if isCloud, let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) { restoreCloudAliases(threadIndex: t, messageIndex: m) }
+            } catch {
+                if Task.isCancelled || error is CancellationError { return }
+                if let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) { restoreCloudAliases(threadIndex: t, messageIndex: m); if threads[t].messages[m].text.isEmpty { threads[t].messages[m].text = "Unable to complete response: \(error.localizedDescription)" } }
+                router?.errorMessage = error.localizedDescription; persistThreads(); return
+            }
+            persistThreads(); guard thread.toolsEnabled, !emittedToolCalls.isEmpty else { return }
+            let ctx = RegentsToolContext(walletAddress: wallet?.session?.smartAccountAddress?.rawValue, usdcBalance: wallet?.primaryHoldings?.usdcBalance, ethBalance: wallet?.primaryHoldings?.ethBalance, agents: agentsStore?.agents ?? [], paymentRequests: wallet?.paymentRequests ?? []); var needsApproval = false
+            for call in emittedToolCalls { let res = RegentsToolExecutor.execute(call, context: ctx); if res.walletApproval != nil { needsApproval = true }; if let t = threadIndex(threadID) { threads[t].messages.append(ChatMessage(role: .tool, text: res.outputJSON, toolName: call.name, toolCalls: [call], walletApproval: res.walletApproval)); threads[t].updatedAt = Date() } }
+            persistThreads(); if needsApproval { return }
+        }
+    }
+    private func restoreCloudAliases(threadIndex t: Int, messageIndex m: Int) { guard let map = state.streamingRedaction else { return }; let res = map.restore(threads[t].messages[m].text); threads[t].messages[m].text = res.restored; threads[t].messages[m].cloudReceipt?.restoredPlaceholderCount = res.restoredCount }
+    private func recordSentRequest(_ req: PreparedCloudRequest, messageID: UUID) { guard let (t, m) = messageIndices(threadID: req.threadID, messageID: messageID) else { return }; threads[t].messages[m].cloudReceipt = SentCloudReceipt(from: req); persistThreads() }
+    private func makeInferenceStream(threadID: UUID, messageID: UUID, route: InferenceRoute, messages: [ChatMessage], tools: [RegentsToolSpec], parameters: InferenceParameters, onRequestSent: @escaping @Sendable () async -> Void) async throws -> AsyncThrowingStream<StreamEvent, any Error> {
+        switch route {
+        case .onDeviceInkling(let effort):
+            let dir = modelManager.storage.modelDirectory
+            #if compiler(>=6.4) && canImport(FoundationModels)
+            if #available(iOS 27.0, *), tools.isEmpty, let s = InklingLanguageModel(engine: inklingEngine, modelDirectory: dir, threadID: threadID, effort: effort, parameters: parameters).chatStream(messages: messages, generationID: messageID) { return s }
+            #endif
+            return inklingEngine.streamChat(threadID: threadID, generationID: messageID, messages: messages, effort: effort, tools: tools, modelDirectory: dir, parameters: parameters)
+        case .cloakMac(let modelName):
+            guard let transport = cloakStore?.transport else { throw CloakCompanionTransportError.notPaired }
+            let prompt = messages.last(where: { $0.role == .user })?.effectivePromptText ?? "", prior = messages.dropLast().compactMap { m -> CloakChatHistoryEntry? in guard let role = CloakTranscript.Role(rawValue: m.role.rawValue) else { return nil }; let t = m.text.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : CloakChatHistoryEntry(role: role, text: t) }
+            let req = CloakChatTurnRequest(turnID: messageID, threadID: threads.first(where: { $0.id == threadID })?.cloakThreadID ?? threadID, prompt: prompt, history: prior, model: modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : modelName, maxTokens: parameters.maxTokens)
+            await onRequestSent(); return transport.streamChatTurn(req)
+        case .venice(let modelID, _, _):
+            guard preferences.allowedConnections.allowsRemoteAI else { throw RegentsAPIError.transport(preferences.allowedConnections.refusalMessage(for: "Venice")) }
+            return veniceClient.streamChat(modelID: modelID, messages: messages, tools: tools, auth: try await resolveVeniceAuth(), parameters: parameters, onRequestSent: onRequestSent)
+        case .boundless(let modelID, _):
+            guard preferences.allowedConnections.allowsRemoteAI else { throw RegentsAPIError.transport(preferences.allowedConnections.refusalMessage(for: "Boundless")) }
+            let raw = preferences.boundlessGatewayURL.trimmingCharacters(in: .whitespacesAndNewlines), key = preferences.boundlessGatewayKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let endpoint = URL(string: raw), !key.isEmpty else { throw BoundlessError.notConfigured }
+            return boundlessClient.streamChat(modelID: modelID, messages: messages, tools: tools, auth: .bearerGateway(endpointURL: endpoint, apiKey: key), parameters: parameters, onRequestSent: onRequestSent)
+        }
+    }
+
+    func approveWalletDraft(threadID: UUID, messageID: UUID) async {
+        guard let approval = threads.first(where: { $0.id == threadID })?.messages.first(where: { $0.id == messageID })?.walletApproval, approval.state == .awaitingUser, let wallet else { return }
+        guard let recipient = EVMAddress(approval.recipientAddress), let amount = BaseUSDC.parse(approval.amountUSDC) else { router?.errorMessage = "Draft transfer parameters are invalid."; return }
+        state.pendingChatWalletApprovals += 1; defer { state.pendingChatWalletApprovals -= 1 }
+        do { let res = try await wallet.sendBaseUSDC(to: recipient, amount: amount); guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID), threads[t].messages[m].walletApproval?.id == approval.id else { return }; threads[t].messages[m].walletApproval?.state = .signed; threads[t].messages[m].walletApproval?.txHash = res.transactionHash ?? res.userOperationHash; persistThreads() }
+        catch { router?.errorMessage = error.localizedDescription }
+    }
+    func dismissWalletDraft(threadID: UUID, messageID: UUID) { guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else { return }; threads[t].messages[m].walletApproval?.state = .dismissed; persistThreads() }
+    private func mutateAndSave(_ id: UUID, _ mutate: (inout ChatThread) -> Void) throws { guard let store = state.chatStore, let i = threadIndex(id) else { return }; let orig = threads[i]; mutate(&threads[i]); do { try saveCurrentHistory(in: store) } catch { threads[i] = orig; throw error } }
+    func queueCloak(_ snapshot: CloakTranscript, from id: UUID, to peer: UUID) throws {
+        guard let i = threadIndex(id), threads[i].pendingCloakTransfer == nil, cloakStore?.pairedEndpoint?.id == peer, cloakStore?.isPairedAndConfirmed == true else { throw CloakCompanionTransportError.conflict("Reopen the chat and review the current desktop before sending.") }
+        try snapshot.validate(); try mutateAndSave(id) { $0.pendingCloakPeer = peer; $0.pendingCloakTransfer = snapshot }
+    }
+    func removeQueuedCloak(_ id: UUID) throws { try mutateAndSave(id) { $0.pendingCloakTransfer = nil; $0.pendingCloakPeer = nil } }
+    func openCloak(_ snapshot: CloakTranscript, from peer: UUID) async throws {
+        guard let store = state.chatStore, let cloakStore, cloakStore.isPairedAndConfirmed, cloakStore.pairedEndpoint?.id == peer, cloakStore.incomingTransfers.contains(snapshot) else { throw CloakCompanionTransportError.conflict("Refresh to review this chat again.") }
+        try snapshot.validate(); let existing = threads.first { $0.cloakReceivedTransferID == snapshot.id && $0.cloakReceivedPeer == peer }
+        var thread = existing ?? snapshot.localThread(); thread.cloakReceivedPeer = peer
+        if existing == nil { threads.insert(thread, at: 0); do { try saveCurrentHistory(in: store) } catch { threads.removeAll { $0.id == thread.id }; throw error } }
+        selectedThreadID = thread.id; await cloakStore.acknowledgeIncoming(snapshot.id)
+    }
+    func importCloakCompanionThread(_ thread: ChatThread) { if let e = threads.first(where: { $0.cloakReceivedTransferID != nil && $0.cloakReceivedTransferID == thread.cloakReceivedTransferID }) { selectedThreadID = e.id; return }; insertAndSelect(thread) }
+    func answerCloakQuestion(_ thread: ChatThread) { guard !isStreaming, let cur = threads.first(where: { $0.id == thread.id }), cur.cloakReceivedTransferID != nil, cur.messages.last?.role == .user, case .onDeviceInkling = cur.route else { return }; dispatch(ProposedTurn(thread: cur, sourceID: cur.id, clearsDraft: false)) }
+    private func prepareSnapshot(in store: EncryptedChatStore) -> [ChatThread] { state.draftSaveTask?.cancel(); state.draftSaveTask = nil; rememberSavedHistory(at: store.fileURL); state.hasUnsavedHistoryChanges = false; return threads.map { var s = $0; if let t = state.drafts[$0.id]?.text { s.draftText = t.isEmpty ? nil : t }; return s } }
+    private func saveCurrentHistory(in store: EncryptedChatStore) throws { try store.save(prepareSnapshot(in: store)) }
+    private func persistThreads() {
+        guard let store = state.chatStore else { return }; let snapshot = prepareSnapshot(in: store), actor = state.persistenceActor, logger = Self.logger
+        Task { [weak self] in guard let self else { return }; await actor.enqueue(store: store, snapshot: snapshot) { [weak self] error in logger.error("Failed to persist encrypted chat store: \(error.localizedDescription, privacy: .public)"); Task { @MainActor [weak self] in self?.state.hasUnsavedHistoryChanges = true } } }
+    }
+    #if DEBUG
+    func seedPreviewChat(threads: [ChatThread], selectedThreadID: UUID, modelInstallState: InklingModelInstallState, engineSnapshot: InklingRuntimeSnapshot, telemetryHistory: [RuntimeTelemetryPoint], veniceModels: [VeniceModel], boundlessModels: [BoundlessModel], localMemory: LocalMemoryStore.Contents? = nil) {
+        self.threads = threads; self.selectedThreadID = selectedThreadID; self.modelInstallState = modelInstallState; self.engineSnapshot = engineSnapshot; self.telemetryHistory = telemetryHistory; self.veniceModels = veniceModels; self.boundlessModels = boundlessModels; if let localMemory { self.localMemory = localMemory }
+    }
+    #endif
+}

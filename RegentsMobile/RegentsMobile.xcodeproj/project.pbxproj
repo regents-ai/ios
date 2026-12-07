@@ -36,10 +36,10 @@
 		D01300000000000000000BA2 /* WritingModelTrainingPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01300000000000000000FA2 /* WritingModelTrainingPreview.swift */; };
 		F426668AB0E155D162A6B7A7 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */; };
 		F1800001000000000000BA01 /* RegentUniversalQRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800001000000000000FA01 /* RegentUniversalQRScanner.swift */; };
-		F1800002000000000000BA02 /* ExpressFundingOnboardingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800002000000000000FA02 /* ExpressFundingOnboardingSheet.swift */; };
-		F1800003000000000000BA03 /* RegentFundingShortfallSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800003000000000000FA03 /* RegentFundingShortfallSheet.swift */; };
+		F1800002000000000000BA02 /* RegentApprovalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800002000000000000FA02 /* RegentApprovalSheet.swift */; };
+		B2B00001000000000000BA01 /* RegentFundingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2B00001000000000000FA01 /* RegentFundingSheet.swift */; };
+		B2B00001000000000000BA02 /* RegentTransferSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2B00001000000000000FA02 /* RegentTransferSheet.swift */; };
 		E1800001000000000000BA01 /* RegentsAccountCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1800001000000000000FA01 /* RegentsAccountCard.swift */; };
-		E1800002000000000000BA02 /* QRSignInApprovalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1800002000000000000FA02 /* QRSignInApprovalSheet.swift */; };
 		E1800003000000000000BA03 /* AgentSpendPolicySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1800003000000000000FA03 /* AgentSpendPolicySheet.swift */; };
 		E1800004000000000000BA04 /* UnifiedActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1800004000000000000FA04 /* UnifiedActivityView.swift */; };
 		E1800005000000000000BA05 /* RegentUniversalPrivacyMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1800005000000000000FA05 /* RegentUniversalPrivacyMode.swift */; };
@@ -47,11 +47,8 @@
 		1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0138655FC703BEACF520FDDC /* ChatDetailView.swift */; };
 		67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A439831FBB07EB6756DDE /* ChatTabView.swift */; };
 		B996A30F87425EF55D5DFD04 /* CloakControlDeckSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */; };
-		D01100000000000000000BA1 /* CloakPeer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01100000000000000000FA1 /* CloakPeer.swift */; };
-		D01100000000000000000BA2 /* CloakHandoffSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01100000000000000000FA2 /* CloakHandoffSheet.swift */; };
 		D02C00000000000000000BA1 /* CloakCompanionTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA1 /* CloakCompanionTransport.swift */; };
 		D02C00000000000000000BA2 /* CloakVaultGuardianView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA2 /* CloakVaultGuardianView.swift */; };
-		D02C00000000000000000BA3 /* CloakRemoteApprovalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA3 /* CloakRemoteApprovalSheet.swift */; };
 		D02C00000000000000000BA4 /* CloakChatContinuityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA4 /* CloakChatContinuityView.swift */; };
 		D02C00000000000000000BA5 /* ConnectedVaultsDrawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA5 /* ConnectedVaultsDrawer.swift */; };
 		5BA28FF95C552E5048F01762 /* CloudInspectorSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */; };
@@ -62,7 +59,6 @@
 		5F493CC8AE298DD93BC71D37 /* RequestsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */; };
 		BDF01113F91D4A9D88731813 /* MemoryTerminationHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDF01113F91D4A9D88731814 /* MemoryTerminationHistory.swift */; };
 		2ADF547731E89E8B6CA358DA /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 619ABC5E44D96735E604CACA /* SettingsView.swift */; };
-		CE9DC0700000000000000001 /* RampCheckoutViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE9DC0700000000000000002 /* RampCheckoutViews.swift */; };
 		A73961A9A2F0A47F87A238AA /* WalletTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1D5B0B79C07E86F05978405 /* WalletTabView.swift */; };
 		8A90740AF11B1387B8D37D5E /* RegentsMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */; };
 		1029A0BE8FBD5986A9935B4D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5B15DB5AF2A709DD87F02198 /* Assets.xcassets */; };
@@ -78,6 +74,13 @@
 		7318705950ADFADB2B818DF0 /* RegentsPrivateCloud in Frameworks */ = {isa = PBXBuildFile; productRef = 61393E350A58F90B606C056D /* RegentsPrivateCloud */; };
 		989F97DC9327450E7AE8484A /* RegentsWallet in Frameworks */ = {isa = PBXBuildFile; productRef = 7129319F9E51D47947129BB5 /* RegentsWallet */; };
 		96A572775A56C6D68715C534 /* RegentsInkling in Frameworks */ = {isa = PBXBuildFile; productRef = E04276366D4FCA355DF4B07C /* RegentsInkling */; };
+		A2A00001000000000000BA01 /* NavigationRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A00001000000000000FA01 /* NavigationRouter.swift */; };
+		A2A00001000000000000BA02 /* WalletStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A00001000000000000FA02 /* WalletStore.swift */; };
+		A2A00001000000000000BA03 /* ChatStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A00001000000000000FA03 /* ChatStore.swift */; };
+		A2A00001000000000000BA04 /* AgentsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A00001000000000000FA04 /* AgentsStore.swift */; };
+		A2A00001000000000000BA05 /* CloakCompanionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A00001000000000000FA05 /* CloakCompanionStore.swift */; };
+		A2A00001000000000000BA06 /* RegentPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A00001000000000000FA06 /* RegentPreferences.swift */; };
+		A2A00001000000000000BA07 /* PreviewFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A00001000000000000FA07 /* PreviewFixtures.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -146,10 +149,10 @@
 		D01300000000000000000FA2 /* WritingModelTrainingPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Agents/WritingModelTrainingPreview.swift"; sourceTree = "<group>"; };
 		CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Auth/SignInView.swift"; sourceTree = "<group>"; };
 		F1800001000000000000FA01 /* RegentUniversalQRScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Shared/RegentUniversalQRScanner.swift"; sourceTree = "<group>"; };
-		F1800002000000000000FA02 /* ExpressFundingOnboardingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Auth/ExpressFundingOnboardingSheet.swift"; sourceTree = "<group>"; };
-		F1800003000000000000FA03 /* RegentFundingShortfallSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/RegentFundingShortfallSheet.swift"; sourceTree = "<group>"; };
+		F1800002000000000000FA02 /* RegentApprovalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Shared/RegentApprovalSheet.swift"; sourceTree = "<group>"; };
+		B2B00001000000000000FA01 /* RegentFundingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/RegentFundingSheet.swift"; sourceTree = "<group>"; };
+		B2B00001000000000000FA02 /* RegentTransferSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/RegentTransferSheet.swift"; sourceTree = "<group>"; };
 		E1800001000000000000FA01 /* RegentsAccountCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Account/RegentsAccountCard.swift"; sourceTree = "<group>"; };
-		E1800002000000000000FA02 /* QRSignInApprovalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Account/QRSignInApprovalSheet.swift"; sourceTree = "<group>"; };
 		E1800003000000000000FA03 /* AgentSpendPolicySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Agents/AgentSpendPolicySheet.swift"; sourceTree = "<group>"; };
 		E1800004000000000000FA04 /* UnifiedActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/UnifiedActivityView.swift"; sourceTree = "<group>"; };
 		E1800005000000000000FA05 /* RegentUniversalPrivacyMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Shared/RegentUniversalPrivacyMode.swift"; sourceTree = "<group>"; };
@@ -157,11 +160,8 @@
 		0138655FC703BEACF520FDDC /* ChatDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatDetailView.swift"; sourceTree = "<group>"; };
 		4C5A439831FBB07EB6756DDE /* ChatTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatTabView.swift"; sourceTree = "<group>"; };
 		6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloakControlDeckSheet.swift"; sourceTree = "<group>"; };
-		D01100000000000000000FA1 /* CloakPeer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloakPeer.swift"; sourceTree = "<group>"; };
-		D01100000000000000000FA2 /* CloakHandoffSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloakHandoffSheet.swift"; sourceTree = "<group>"; };
 		D02C00000000000000000FA1 /* CloakCompanionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakCompanionTransport.swift"; sourceTree = "<group>"; };
 		D02C00000000000000000FA2 /* CloakVaultGuardianView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakVaultGuardianView.swift"; sourceTree = "<group>"; };
-		D02C00000000000000000FA3 /* CloakRemoteApprovalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakRemoteApprovalSheet.swift"; sourceTree = "<group>"; };
 		D02C00000000000000000FA4 /* CloakChatContinuityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakChatContinuityView.swift"; sourceTree = "<group>"; };
 		D02C00000000000000000FA5 /* ConnectedVaultsDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/ConnectedVaultsDrawer.swift"; sourceTree = "<group>"; };
 		585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloudInspectorSheets.swift"; sourceTree = "<group>"; };
@@ -172,7 +172,6 @@
 		BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Requests/RequestsTabView.swift"; sourceTree = "<group>"; };
 		BDF01113F91D4A9D88731814 /* MemoryTerminationHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/MemoryTerminationHistory.swift"; sourceTree = "<group>"; };
 		619ABC5E44D96735E604CACA /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Settings/SettingsView.swift"; sourceTree = "<group>"; };
-		CE9DC0700000000000000002 /* RampCheckoutViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/RampCheckoutViews.swift"; sourceTree = "<group>"; };
 		F1D5B0B79C07E86F05978405 /* WalletTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/WalletTabView.swift"; sourceTree = "<group>"; };
 		1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/RegentsMobileApp.swift"; sourceTree = "<group>"; };
 		5B15DB5AF2A709DD87F02198 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Resources/Assets.xcassets"; sourceTree = "<group>"; };
@@ -184,6 +183,13 @@
 		B4CD0003000000000000FA03 /* Archivo-ExpandedBlack.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/Archivo-ExpandedBlack.ttf"; sourceTree = "<group>"; };
 		B4CD0004000000000000FA04 /* Archivo-ExpandedMedium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/Archivo-ExpandedMedium.ttf"; sourceTree = "<group>"; };
 		B4CD0005000000000000FA05 /* Archivo-NarrowBlack.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Resources/Fonts/Archivo-NarrowBlack.ttf"; sourceTree = "<group>"; };
+		A2A00001000000000000FA01 /* NavigationRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/NavigationRouter.swift; sourceTree = "<group>"; };
+		A2A00001000000000000FA02 /* WalletStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/WalletStore.swift; sourceTree = "<group>"; };
+		A2A00001000000000000FA03 /* ChatStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ChatStore.swift; sourceTree = "<group>"; };
+		A2A00001000000000000FA04 /* AgentsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/AgentsStore.swift; sourceTree = "<group>"; };
+		A2A00001000000000000FA05 /* CloakCompanionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CloakCompanionStore.swift; sourceTree = "<group>"; };
+		A2A00001000000000000FA06 /* RegentPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/RegentPreferences.swift; sourceTree = "<group>"; };
+		A2A00001000000000000FA07 /* PreviewFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/PreviewFixtures.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -259,7 +265,14 @@
 			isa = PBXGroup;
 			children = (
 				100AC53164E0491E5848643A /* AppModel.swift */,
+				A2A00001000000000000FA04 /* AgentsStore.swift */,
+				A2A00001000000000000FA03 /* ChatStore.swift */,
+				A2A00001000000000000FA05 /* CloakCompanionStore.swift */,
 				E405F68467772FDE26443DE8 /* DesignSystem.swift */,
+				A2A00001000000000000FA01 /* NavigationRouter.swift */,
+				A2A00001000000000000FA07 /* PreviewFixtures.swift */,
+				A2A00001000000000000FA06 /* RegentPreferences.swift */,
+				A2A00001000000000000FA02 /* WalletStore.swift */,
 				B4CD0001000000000000FA01 /* RegentBackdrop.swift */,
 				B4CD0002000000000000FA02 /* RegentBackdrop.metal */,
 				F15A0001000000000000FA01 /* RegentTactileEngine.swift */,
@@ -276,10 +289,10 @@
 				D01300000000000000000FA2 /* WritingModelTrainingPreview.swift */,
 				CD0F3E5DAA8403EB5935EE0B /* SignInView.swift */,
 				F1800001000000000000FA01 /* RegentUniversalQRScanner.swift */,
-				F1800002000000000000FA02 /* ExpressFundingOnboardingSheet.swift */,
-				F1800003000000000000FA03 /* RegentFundingShortfallSheet.swift */,
+				F1800002000000000000FA02 /* RegentApprovalSheet.swift */,
+				B2B00001000000000000FA01 /* RegentFundingSheet.swift */,
+				B2B00001000000000000FA02 /* RegentTransferSheet.swift */,
 				E1800001000000000000FA01 /* RegentsAccountCard.swift */,
-				E1800002000000000000FA02 /* QRSignInApprovalSheet.swift */,
 				E1800003000000000000FA03 /* AgentSpendPolicySheet.swift */,
 				E1800004000000000000FA04 /* UnifiedActivityView.swift */,
 				E1800005000000000000FA05 /* RegentUniversalPrivacyMode.swift */,
@@ -287,11 +300,8 @@
 				0138655FC703BEACF520FDDC /* ChatDetailView.swift */,
 				4C5A439831FBB07EB6756DDE /* ChatTabView.swift */,
 				6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */,
-				D01100000000000000000FA1 /* CloakPeer.swift */,
-				D01100000000000000000FA2 /* CloakHandoffSheet.swift */,
 				D02C00000000000000000FA1 /* CloakCompanionTransport.swift */,
 				D02C00000000000000000FA2 /* CloakVaultGuardianView.swift */,
-				D02C00000000000000000FA3 /* CloakRemoteApprovalSheet.swift */,
 				D02C00000000000000000FA4 /* CloakChatContinuityView.swift */,
 				D02C00000000000000000FA5 /* ConnectedVaultsDrawer.swift */,
 				585B1AFF99136E4F2A4F2DBD /* CloudInspectorSheets.swift */,
@@ -302,7 +312,6 @@
 				BCCA1857FE713F15D8F0064E /* RequestsTabView.swift */,
 				BDF01113F91D4A9D88731814 /* MemoryTerminationHistory.swift */,
 				619ABC5E44D96735E604CACA /* SettingsView.swift */,
-				CE9DC0700000000000000002 /* RampCheckoutViews.swift */,
 				F1D5B0B79C07E86F05978405 /* WalletTabView.swift */,
 				1FEC635E024782364BF6CE54 /* RegentsMobileApp.swift */,
 			);
@@ -510,7 +519,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				1349F6B1D4EA3F50A38F6CB3 /* AppModel.swift in Sources */,
+				A2A00001000000000000BA04 /* AgentsStore.swift in Sources */,
+				A2A00001000000000000BA03 /* ChatStore.swift in Sources */,
+				A2A00001000000000000BA05 /* CloakCompanionStore.swift in Sources */,
 				686EB26B9E27B1B2CB115AA7 /* DesignSystem.swift in Sources */,
+				A2A00001000000000000BA01 /* NavigationRouter.swift in Sources */,
+				A2A00001000000000000BA07 /* PreviewFixtures.swift in Sources */,
+				A2A00001000000000000BA06 /* RegentPreferences.swift in Sources */,
+				A2A00001000000000000BA02 /* WalletStore.swift in Sources */,
 				B4CD0001000000000000BA01 /* RegentBackdrop.swift in Sources */,
 				B4CD0002000000000000BA02 /* RegentBackdrop.metal in Sources */,
 				F15A0001000000000000BA01 /* RegentTactileEngine.swift in Sources */,
@@ -527,10 +543,10 @@
 				D01300000000000000000BA2 /* WritingModelTrainingPreview.swift in Sources */,
 				F426668AB0E155D162A6B7A7 /* SignInView.swift in Sources */,
 				F1800001000000000000BA01 /* RegentUniversalQRScanner.swift in Sources */,
-				F1800002000000000000BA02 /* ExpressFundingOnboardingSheet.swift in Sources */,
-				F1800003000000000000BA03 /* RegentFundingShortfallSheet.swift in Sources */,
+				F1800002000000000000BA02 /* RegentApprovalSheet.swift in Sources */,
+				B2B00001000000000000BA01 /* RegentFundingSheet.swift in Sources */,
+				B2B00001000000000000BA02 /* RegentTransferSheet.swift in Sources */,
 				E1800001000000000000BA01 /* RegentsAccountCard.swift in Sources */,
-				E1800002000000000000BA02 /* QRSignInApprovalSheet.swift in Sources */,
 				E1800003000000000000BA03 /* AgentSpendPolicySheet.swift in Sources */,
 				E1800004000000000000BA04 /* UnifiedActivityView.swift in Sources */,
 				E1800005000000000000BA05 /* RegentUniversalPrivacyMode.swift in Sources */,
@@ -538,11 +554,8 @@
 				1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */,
 				67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */,
 				B996A30F87425EF55D5DFD04 /* CloakControlDeckSheet.swift in Sources */,
-				D01100000000000000000BA1 /* CloakPeer.swift in Sources */,
-				D01100000000000000000BA2 /* CloakHandoffSheet.swift in Sources */,
 				D02C00000000000000000BA1 /* CloakCompanionTransport.swift in Sources */,
 				D02C00000000000000000BA2 /* CloakVaultGuardianView.swift in Sources */,
-				D02C00000000000000000BA3 /* CloakRemoteApprovalSheet.swift in Sources */,
 				D02C00000000000000000BA4 /* CloakChatContinuityView.swift in Sources */,
 				D02C00000000000000000BA5 /* ConnectedVaultsDrawer.swift in Sources */,
 				5BA28FF95C552E5048F01762 /* CloudInspectorSheets.swift in Sources */,
@@ -553,7 +566,6 @@
 				5F493CC8AE298DD93BC71D37 /* RequestsTabView.swift in Sources */,
 				BDF01113F91D4A9D88731813 /* MemoryTerminationHistory.swift in Sources */,
 				2ADF547731E89E8B6CA358DA /* SettingsView.swift in Sources */,
-				CE9DC0700000000000000001 /* RampCheckoutViews.swift in Sources */,
 				A73961A9A2F0A47F87A238AA /* WalletTabView.swift in Sources */,
 				8A90740AF11B1387B8D37D5E /* RegentsMobileApp.swift in Sources */,
 			);
@@ -642,7 +654,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = RegentsMobile.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				ENABLE_PREVIEWS = YES;
@@ -672,7 +684,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = RegentsMobile.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -700,7 +712,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsWidgets/RegentsWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Extensions/RegentsWidgets/Info.plist;
@@ -729,7 +741,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsWidgets/RegentsWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Extensions/RegentsWidgets/Info.plist;
@@ -758,7 +770,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsShare/RegentsShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Extensions/RegentsShare/Info.plist;
@@ -787,7 +799,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Extensions/RegentsShare/RegentsShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = 367G3Z7G3J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Extensions/RegentsShare/Info.plist;

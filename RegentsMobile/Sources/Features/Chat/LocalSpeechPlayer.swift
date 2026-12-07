@@ -2,17 +2,12 @@ import AVFoundation
 import Foundation
 import Observation
 
-/// 100% offline assistant read-aloud powered by Apple's on-device `AVSpeechSynthesizer`.
-/// Zero network bytes; clean mutually-exclusive single-message playback.
+/// 100% offline assistant read-aloud powered by on-device `AVSpeechSynthesizer`.
 @Observable
 @MainActor
 final class LocalSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate {
     private(set) var speakingMessageID: UUID?
     @ObservationIgnored private var synthesizer: AVSpeechSynthesizer?
-
-    override init() {
-        super.init()
-    }
 
     private func ensureSynthesizer() -> AVSpeechSynthesizer {
         if let synthesizer { return synthesizer }
@@ -23,16 +18,10 @@ final class LocalSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func toggle(messageID: UUID, text: String) {
-        if speakingMessageID == messageID {
-            stop()
-            return
-        }
+        if speakingMessageID == messageID { stop(); return }
         stop()
-        let cleaned = text
-            .replacingOccurrences(of: "```", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = text.replacingOccurrences(of: "```", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
-
         let utterance = AVSpeechUtterance(string: cleaned)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
         speakingMessageID = messageID
@@ -40,21 +29,15 @@ final class LocalSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() {
-        if let synthesizer, synthesizer.isSpeaking {
-            synthesizer.stopSpeaking(at: .immediate)
-        }
+        if let synthesizer, synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         speakingMessageID = nil
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in
-            self.speakingMessageID = nil
-        }
+        Task { @MainActor in self.speakingMessageID = nil }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in
-            self.speakingMessageID = nil
-        }
+        Task { @MainActor in self.speakingMessageID = nil }
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
+import ImageIO
 import PDFKit
 import RegentsCore
-import UIKit
 import Vision
 
 enum LocalAttachmentError: Error, LocalizedError {
@@ -42,13 +42,17 @@ enum LocalDocumentExtractor {
         }
 
         if ["png", "jpg", "jpeg", "heic", "webp", "tiff"].contains(ext) {
-            let data = try Data(contentsOf: url)
+            let data = try await Self.readFileOffMain(at: url)
             return try await extractFromImageData(data, suggestedName: name)
         }
 
-        guard let data = try? Data(contentsOf: url),
-              let rawText = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
-        else {
+        let data: Data
+        do {
+            data = try await Self.readFileOffMain(at: url)
+        } catch {
+            throw LocalAttachmentError.unreadableFile
+        }
+        guard let rawText = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
             throw LocalAttachmentError.unreadableFile
         }
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -63,11 +67,12 @@ enum LocalDocumentExtractor {
     }
 
     static func extractFromImageData(_ data: Data, suggestedName: String = "Photo.png") async throws -> LocalAttachment {
-        guard let image = UIImage(data: data), let cgImage = image.cgImage else {
-            throw LocalAttachmentError.unsupportedImage
-        }
         let recognized = try await Task.detached(priority: .userInitiated) {
-            try recognizeText(in: cgImage)
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                throw LocalAttachmentError.unsupportedImage
+            }
+            return try recognizeText(in: cgImage)
         }.value
         let trimmed = recognized.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw LocalAttachmentError.emptyContent }
@@ -78,6 +83,13 @@ enum LocalDocumentExtractor {
             byteCount: data.count,
             coverageNotice: trimmed.count > maxExtractedCharacters ? "Only the first 16,000 characters are included." : nil
         )
+    }
+
+    @concurrent
+    private static func readFileOffMain(at url: URL) async throws -> Data {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        return try handle.readToEnd() ?? Data()
     }
 
     private static func extractPDF(at url: URL, byteCount: Int) throws -> LocalAttachment {

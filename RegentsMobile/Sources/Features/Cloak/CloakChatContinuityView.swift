@@ -1,216 +1,106 @@
 import RegentsCore
 import SwiftUI
 
-/// Compact 1-tap "Continue on Mac / Pull from Mac" continuity strip for Chat.
-/// Works seamlessly over zero-config LAN Bonjour or private Tailscale failover.
 struct CloakChatContinuityBar: View {
-    @Bindable var model: AppModel
+    @Environment(ChatStore.self) private var chat
+    @Environment(CloakCompanionStore.self) private var cloak
     @Bindable var transport: CloakCompanionTransport
 
     @Environment(\.regentChapter) private var chapter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isBusy = false
     @State private var feedbackText: String?
     @State private var feedbackIsError = false
 
     private var canPushActiveThread: Bool {
-        guard let thread = model.activeThread, !thread.messages.isEmpty else { return false }
-        return model.cloakPeer.connection?.confirmed == true || transport.isPairedAndConfirmed
-    }
-
-    private var incomingTransfer: CloakTranscript? {
-        model.cloakPeer.incoming.first
+        guard let thread = chat.activeThread, !thread.messages.isEmpty else { return false }
+        return transport.isPairedAndConfirmed
     }
 
     var body: some View {
-        if model.cloakPeer.connection?.confirmed == true || transport.isPairedAndConfirmed {
+        if transport.isPairedAndConfirmed {
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: RegentSpacing.compact) {
-                        deviceLabel
-                        Spacer(minLength: RegentSpacing.xs)
-                        continuityButtons
+                RegentAdaptiveRow(horizontalSpacing: RegentSpacing.compact, verticalSpacing: RegentSpacing.xs) {
+                    HStack(spacing: RegentSpacing.xs) {
+                        Image(systemName: transport.activeRoute.systemSymbol).font(.regentIconSmallBold)
+                            .foregroundStyle(transport.activeRoute == .lan ? Color.regentSuccess : chapter.key)
+                        Text(transport.pairedDeviceName).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentChrome).lineLimit(1)
                     }
-                    VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                        deviceLabel
-                        HStack(spacing: RegentSpacing.compact) {
-                            continuityButtons
-                            Spacer(minLength: 0)
+                } trailing: {
+                    let buttonLayout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: RegentSpacing.xs)) : AnyLayout(HStackLayout(spacing: RegentSpacing.compact))
+                    buttonLayout {
+                        if let incoming = cloak.incomingTransfers.first {
+                            pillButton("Pull from Mac", symbol: "arrow.down.circle.fill", fg: .regentOnChrome, bg: .regentChrome) { await pullFromMac(incoming) }
+                        } else {
+                            pillButton("Pull", symbol: "arrow.down.circle", fg: .regentChrome, bg: .regentTrack) { await refreshOrPullFromMac() }
+                                .accessibilityLabel("Pull latest chat from Mac")
+                        }
+                        if canPushActiveThread {
+                            pillButton("Continue on Mac", symbol: "laptopcomputer", fg: chapter.key, bg: Color.regentTintFill(chapter.key)) { await continueOnMac() }
                         }
                     }
                 }
-
                 if let feedbackText {
-                    Text(feedbackText)
-                        .font(.regentMono(11, relativeTo: .caption2))
+                    Text(feedbackText).font(.regentMono(11, relativeTo: .caption2))
                         .foregroundStyle(feedbackIsError ? Color.regentError : Color.regentSuccess)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .transition(RegentMotion.transition(reduceMotion: reduceMotion))
+                        .fixedSize(horizontal: false, vertical: true).transition(RegentMotion.transition(reduceMotion: reduceMotion))
                 }
             }
-            .padding(.horizontal, RegentSpacing.cardInset)
-            .padding(.vertical, RegentSpacing.compact)
+            .padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.compact)
             .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
         }
     }
 
-    private var deviceLabel: some View {
-        HStack(spacing: RegentSpacing.xs) {
-            Image(systemName: transport.activeRoute.systemSymbol)
-                .font(.regentIconSmallBold)
-                .foregroundStyle(transport.activeRoute == .lan ? Color.regentSuccess : chapter.key)
-            Text(transport.pairedDeviceName)
-                .font(.regentMono(11, relativeTo: .caption2))
-                .foregroundStyle(Color.regentChrome)
-                .lineLimit(1)
-        }
+    private func pillButton(_ title: String, symbol: String, fg: Color, bg: Color, action: @escaping () async -> Void) -> some View {
+        Button { Task { await action() } } label: {
+            Label(title, systemImage: symbol).font(.regentSemiBold(12, relativeTo: .caption)).foregroundStyle(fg)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1).fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+                .padding(.horizontal, RegentSpacing.sm).padding(.vertical, typeSize.isAccessibilitySize ? RegentSpacing.xs : 0).frame(minHeight: 34).background(bg, in: Capsule())
+        }.buttonStyle(RegentPressScaleButtonStyle()).disabled(isBusy)
     }
 
-    @ViewBuilder
-    private var continuityButtons: some View {
-        if let incoming = incomingTransfer {
-            Button {
-                Task { await pullFromMac(incoming) }
-            } label: {
-                Label("Pull from Mac", systemImage: "arrow.down.circle.fill")
-                    .font(.regentSemiBold(12, relativeTo: .caption))
-                    .foregroundStyle(Color.regentOnChrome)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, RegentSpacing.sm)
-                    .frame(minHeight: 34)
-                    .background(Color.regentChrome, in: Capsule())
-            }
-            .buttonStyle(RegentPressScaleButtonStyle())
-            .disabled(isBusy)
-        } else {
-            Button {
-                Task { await refreshOrPullFromMac() }
-            } label: {
-                Label("Pull", systemImage: "arrow.down.circle")
-                    .font(.regentSemiBold(12, relativeTo: .caption))
-                    .foregroundStyle(Color.regentChrome)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, RegentSpacing.sm)
-                    .frame(minHeight: 34)
-                    .background(Color.regentTrack, in: Capsule())
-            }
-            .buttonStyle(RegentPressScaleButtonStyle())
-            .disabled(isBusy)
-            .accessibilityLabel("Pull latest chat from Mac")
-        }
-
-        if canPushActiveThread {
-            Button {
-                Task { await continueOnMac() }
-            } label: {
-                Label("Continue on Mac", systemImage: "laptopcomputer")
-                    .font(.regentSemiBold(12, relativeTo: .caption))
-                    .foregroundStyle(.regentAccent)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, RegentSpacing.sm)
-                    .frame(minHeight: 34)
-                    .background(Color.regentTintFill(chapter.key), in: Capsule())
-            }
-            .buttonStyle(RegentPressScaleButtonStyle())
-            .disabled(isBusy)
-        }
+    private func runBusy(_ work: () async throws -> String) async {
+        guard !isBusy else { return }; isBusy = true; feedbackText = nil; defer { isBusy = false }
+        do { let msg = try await work(); RegentHapticEngine.shared.playPrivacyToggle(); feedbackIsError = false; feedbackText = msg }
+        catch { feedbackIsError = true; feedbackText = error.localizedDescription }
     }
 
     private func continueOnMac() async {
-        guard !isBusy, let thread = model.activeThread else { return }
-        isBusy = true
-        feedbackText = nil
-        defer { isBusy = false }
-
-        do {
-            let snapshot = CloakTranscript(
-                reviewing: thread,
-                excluding: model.streamingMessageID,
-                throughLastQuestion: false
-            )
+        guard let thread = chat.activeThread else { return }
+        await runBusy {
+            let snapshot = CloakTranscript(reviewing: thread, excluding: chat.streamingMessageID, throughLastQuestion: false)
             try snapshot.validate()
-            if transport.isPairedAndConfirmed {
-                try await transport.sendTranscript(snapshot)
-            } else if let peerID = model.cloakPeer.connection?.id {
-                try model.queueCloak(snapshot, from: thread.id, to: peerID)
-                await model.syncCloak()
-            } else {
-                throw CloakCompanionTransportError.notPaired
-            }
-            RegentHapticEngine.shared.playPrivacyToggle()
-            feedbackIsError = false
-            feedbackText = "Sent “\(snapshot.title)” to \(transport.pairedDeviceName)."
-        } catch {
-            feedbackIsError = true
-            feedbackText = error.localizedDescription
+            guard transport.isPairedAndConfirmed else { throw CloakCompanionTransportError.notPaired }
+            try await transport.sendTranscript(snapshot)
+            return "Sent “\(snapshot.title)” to \(transport.pairedDeviceName)."
         }
     }
 
     private func pullFromMac(_ transfer: CloakTranscript) async {
-        guard !isBusy else { return }
-        isBusy = true
-        feedbackText = nil
-        defer { isBusy = false }
-
-        do {
-            if let peerID = model.cloakPeer.connection?.id, model.cloakPeer.incoming.contains(transfer) {
-                try await model.openCloak(transfer, from: peerID)
+        await runBusy {
+            if let macID = cloak.pairedEndpoint?.id, cloak.incomingTransfers.contains(transfer) {
+                try await chat.openCloak(transfer, from: macID)
             } else {
-                try transfer.validate()
-                let thread = transfer.localThread()
-                model.importCloakCompanionThread(thread)
+                try transfer.validate(); chat.importCloakCompanionThread(transfer.localThread())
                 try? await transport.acknowledgeTransfer(transfer.id)
             }
-            RegentHapticEngine.shared.playPrivacyToggle()
-            feedbackIsError = false
-            feedbackText = "Pulled “\(transfer.title)” from \(transport.pairedDeviceName)."
-        } catch {
-            feedbackIsError = true
-            feedbackText = error.localizedDescription
+            return "Pulled “\(transfer.title)” from \(transport.pairedDeviceName)."
         }
     }
 
     private func refreshOrPullFromMac() async {
-        guard !isBusy else { return }
-        isBusy = true
-        feedbackText = nil
-        defer { isBusy = false }
-
-        if transport.isPairedAndConfirmed {
-            do {
-                let incoming = try await transport.fetchIncomingTransfers()
-                if let latest = incoming.first {
-                    let thread = latest.localThread()
-                    model.importCloakCompanionThread(thread)
-                    try? await transport.acknowledgeTransfer(latest.id)
-                    RegentHapticEngine.shared.playPrivacyToggle()
-                    feedbackIsError = false
-                    feedbackText = "Pulled “\(latest.title)” from \(transport.pairedDeviceName)."
-                    return
-                }
-            } catch {
-                // Fall through to legacy peer sync below
+        await runBusy {
+            if transport.isPairedAndConfirmed, let latest = (try? await transport.fetchIncomingTransfers())?.first {
+                chat.importCloakCompanionThread(latest.localThread()); try? await transport.acknowledgeTransfer(latest.id)
+                return "Pulled “\(latest.title)” from \(transport.pairedDeviceName)."
             }
-        }
-
-        await model.syncCloak()
-        if let latest = model.cloakPeer.incoming.first, let peerID = model.cloakPeer.connection?.id {
-            do {
-                try await model.openCloak(latest, from: peerID)
-                RegentHapticEngine.shared.playPrivacyToggle()
-                feedbackIsError = false
-                feedbackText = "Pulled “\(latest.title)” from \(transport.pairedDeviceName)."
-            } catch {
-                feedbackIsError = true
-                feedbackText = error.localizedDescription
+            await cloak.syncCloak(chat: chat)
+            if let latest = cloak.incomingTransfers.first, let macID = cloak.pairedEndpoint?.id {
+                try await chat.openCloak(latest, from: macID)
+                return "Pulled “\(latest.title)” from \(transport.pairedDeviceName)."
             }
-        } else {
-            feedbackIsError = false
-            feedbackText = "No new chats waiting on \(transport.pairedDeviceName)."
+            return "No new chats waiting on \(transport.pairedDeviceName)."
         }
     }
 }

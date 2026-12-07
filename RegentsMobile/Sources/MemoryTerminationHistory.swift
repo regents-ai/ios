@@ -1,6 +1,7 @@
 import Foundation
 import MetricKit
 import Observation
+import RegentsCore
 
 /// The small, user-visible portion of an iOS memory diagnostic retained on this device.
 struct MemoryTermination: Codable, Hashable {
@@ -53,10 +54,32 @@ final class MemoryTerminationHistory {
     @concurrent
     private static func loadOffMain(from url: URL) async throws -> [MemoryTermination] {
         do {
-            return try JSONDecoder().decode([MemoryTermination].self, from: Data(contentsOf: url))
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let data = try handle.readToEnd() ?? Data()
+            guard !data.isEmpty else { return [] }
+            return try RegentsJSON.decode([MemoryTermination].self, from: data)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return []
+        } catch let error as POSIXError where error.code == .ENOENT {
+            return []
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == CocoaError.fileReadNoSuchFile.rawValue {
+            return []
+        } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+            return []
         }
+    }
+
+    @concurrent
+    private static func saveOffMain(_ recent: [MemoryTermination], to fileURL: URL) async throws {
+        var folder = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        try RegentsJSON.encode(recent).write(
+            to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        )
     }
 
     @available(iOS 27, *)
@@ -78,34 +101,22 @@ final class MemoryTerminationHistory {
             systemVersion: details.osVersion.number, deviceModel: details.deviceType,
             bundleIdentifier: details.bundleIdentifier
         )
-        do {
-            let saved = try load()
-            if saved.contains(entry) {
-                reports = saved
+        let url = fileURL
+        Task {
+            do {
+                let saved = try await Self.loadOffMain(from: url)
+                if saved.contains(entry) {
+                    reports = saved
+                    storageError = nil
+                    return
+                }
+                let recent = Array((saved + [entry]).sorted { $0.end > $1.end }.prefix(10))
+                try await Self.saveOffMain(recent, to: url)
+                reports = recent
                 storageError = nil
-                return
+            } catch {
+                storageError = "The latest report could not be saved on this device."
             }
-            let recent = Array((saved + [entry]).sorted { $0.end > $1.end }.prefix(10))
-            var folder = fileURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try folder.setResourceValues(values)
-            try JSONEncoder().encode(recent).write(
-                to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-            )
-            reports = recent
-            storageError = nil
-        } catch {
-            storageError = "The latest report could not be saved on this device."
-        }
-    }
-
-    private func load() throws -> [MemoryTermination] {
-        do {
-            return try JSONDecoder().decode([MemoryTermination].self, from: Data(contentsOf: fileURL))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return []
         }
     }
 }

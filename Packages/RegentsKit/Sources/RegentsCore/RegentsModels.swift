@@ -3,42 +3,29 @@ import Foundation
 // MARK: - API Error Envelope
 
 public struct APIErrorEnvelope: Decodable, Sendable, Equatable {
-    public struct Detail: Decodable, Sendable, Equatable {
-        public let code: String
-        public let message: String
-    }
-
+    public struct Detail: Decodable, Sendable, Equatable { public let code: String; public let message: String }
     public let error: Detail
 }
 
 public enum RegentsAPIError: Error, LocalizedError, Sendable, Equatable {
-    case unauthenticated
-    case invalidURL
+    case unauthenticated, invalidURL
     case http(status: Int, code: String, message: String)
-    case decoding(String)
-    case transport(String)
+    case decoding(String), transport(String)
 
     public var errorDescription: String? {
         switch self {
-        case .unauthenticated:
-            "Sign in to continue."
-        case .invalidURL:
-            "Server URL is invalid."
-        case .http(_, _, let message):
-            message
-        case .decoding(let detail):
-            "Unexpected server response (\(detail))."
-        case .transport(let detail):
-            "Network error: \(detail)"
+        case .unauthenticated: "Sign in to continue."
+        case .invalidURL: "Server URL is invalid."
+        case .http(_, _, let message): message
+        case .decoding(let detail): "Unexpected server response (\(detail))."
+        case .transport(let detail): "Network error: \(detail)"
         }
     }
 }
 
 // MARK: - Auth & Wallet
 
-public struct CDPTokenResponse: Decodable, Sendable, Equatable {
-    public let token: String
-}
+public struct CDPTokenResponse: Decodable, Sendable, Equatable { public let token: String }
 
 public struct BaseWalletHoldings: Codable, Sendable, Equatable, Identifiable {
     public var id: String { walletAddress.lowercased() }
@@ -46,16 +33,10 @@ public struct BaseWalletHoldings: Codable, Sendable, Equatable, Identifiable {
     public let ethBalance: String
     public let usdcBalance: String
 
-    enum CodingKeys: String, CodingKey {
-        case walletAddress = "wallet_address"
-        case ethBalance = "eth_balance"
-        case usdcBalance = "usdc_balance"
-    }
+    enum CodingKeys: String, CodingKey { case walletAddress = "wallet_address", ethBalance = "eth_balance", usdcBalance = "usdc_balance" }
 
     public init(walletAddress: String, ethBalance: String, usdcBalance: String) {
-        self.walletAddress = walletAddress
-        self.ethBalance = ethBalance
-        self.usdcBalance = usdcBalance
+        self.walletAddress = walletAddress; self.ethBalance = ethBalance; self.usdcBalance = usdcBalance
     }
 }
 
@@ -64,51 +45,34 @@ public struct BasePortfolio: Codable, Sendable, Equatable {
     public let blockNumber: Int
     public let wallets: [BaseWalletHoldings]
 
-    enum CodingKeys: String, CodingKey {
-        case chainId = "chain_id"
-        case blockNumber = "block_number"
-        case wallets
-    }
+    enum CodingKeys: String, CodingKey { case chainId = "chain_id", blockNumber = "block_number", wallets }
 
     public init(chainId: Int, blockNumber: Int, wallets: [BaseWalletHoldings]) {
-        self.chainId = chainId
-        self.blockNumber = blockNumber
-        self.wallets = wallets
+        self.chainId = chainId; self.blockNumber = blockNumber; self.wallets = wallets
     }
 }
 
-public struct MobilePortfolioResponse: Decodable, Sendable, Equatable {
-    public let portfolio: BasePortfolio
-}
+public struct MobilePortfolioResponse: Decodable, Sendable, Equatable { public let portfolio: BasePortfolio }
 
 public struct EvmTokenBalance: Decodable, Sendable, Equatable, Identifiable {
-    public struct Token: Decodable, Sendable, Equatable {
-        public let symbol: String?
-        public let contractAddress: String?
-        public let name: String?
-    }
+    public struct Token: Decodable, Sendable, Equatable { public let symbol: String?; public let contractAddress: String?; public let name: String? }
 
     public struct Amount: Decodable, Sendable, Equatable {
         public let amount: String
         public let decimals: Int
+        enum CodingKeys: String, CodingKey { case amount, decimals }
 
-        public init(amount: String, decimals: Int) {
-            self.amount = amount
-            self.decimals = decimals
-        }
+        public init(amount: String, decimals: Int) { self.amount = amount; self.decimals = decimals }
 
         public init(from decoder: any Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            amount = try container.decode(String.self, forKey: .amount)
-            if let intDec = try? container.decode(Int.self, forKey: .decimals) {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            amount = try c.decode(String.self, forKey: .amount)
+            if let intDec = try? c.decode(Int.self, forKey: .decimals) {
                 decimals = intDec
             } else {
-                let strDec = try container.decode(String.self, forKey: .decimals)
-                decimals = Int(strDec) ?? 18
+                decimals = Int(try c.decode(String.self, forKey: .decimals)) ?? 18
             }
         }
-
-        enum CodingKeys: String, CodingKey { case amount, decimals }
     }
 
     public var id: String { "\(token.symbol ?? "TOKEN"):\(token.contractAddress ?? "native")" }
@@ -119,65 +83,35 @@ public struct EvmTokenBalance: Decodable, Sendable, Equatable, Identifiable {
 }
 
 public struct EvmBalancesResponse: Decodable, Sendable, Equatable {
-    public let address: String
-    public let network: String
-    public let balances: [EvmTokenBalance]
-    public let totalBalances: Int
+    public let address: String; public let network: String
+    public let balances: [EvmTokenBalance]; public let totalBalances: Int
 }
 
 public struct HostedOnrampSessionResponse: Decodable, Sendable, Equatable {
-    public struct Session: Decodable, Sendable, Equatable {
-        public let onrampUrl: String
-    }
-
+    public struct Session: Decodable, Sendable, Equatable { public let onrampUrl: String }
     public let session: Session?
     public let onrampUrl: String?
-
-    public var resolvedURL: URL? {
-        let raw = session?.onrampUrl ?? onrampUrl
-        return RampTransaction.coinbaseCheckoutURL(raw)
-    }
+    public var resolvedURL: URL? { RampTransaction.coinbaseCheckoutURL(session?.onrampUrl ?? onrampUrl) }
 }
 
 // MARK: - My Agents & SIWA Pairing
 
 public enum AgentKind: String, Codable, Sendable, CaseIterable, Identifiable {
-    case muse
-    case grokBot = "grok_bot"
-    case hermes
-    case other
-
+    case muse, grokBot = "grok_bot", hermes, other
     public var id: String { rawValue }
 
     public var displayName: String {
-        switch self {
-        case .muse: "Muse"
-        case .grokBot: "Grok Bot"
-        case .hermes: "Hermes"
-        case .other: "Other agent"
-        }
+        switch self { case .muse: "Muse"; case .grokBot: "Grok Bot"; case .hermes: "Hermes"; case .other: "Other agent" }
     }
 
     public var systemSymbol: String {
-        switch self {
-        case .muse: "sparkles"
-        case .grokBot: "cpu"
-        case .hermes: "paperplane.circle"
-        case .other: "cube"
-        }
+        switch self { case .muse: "sparkles"; case .grokBot: "cpu"; case .hermes: "paperplane.circle"; case .other: "cube" }
     }
 }
 
 public enum AgentTrust: String, Codable, Sendable, Equatable {
-    case paired
-    case addressOnly = "address_only"
-
-    public var label: String {
-        switch self {
-        case .paired: "Paired"
-        case .addressOnly: "Address only"
-        }
-    }
+    case paired, addressOnly = "address_only"
+    public var label: String { self == .paired ? "Paired" : "Address only" }
 }
 
 public struct MobileAgent: Codable, Sendable, Equatable, Identifiable {
@@ -189,62 +123,27 @@ public struct MobileAgent: Codable, Sendable, Equatable, Identifiable {
     public let addedAt: String
     public let usdcBalance: String?
 
-    public init(
-        id: String,
-        name: String,
-        kind: AgentKind,
-        walletAddress: String,
-        trust: AgentTrust,
-        addedAt: String,
-        usdcBalance: String?
-    ) {
-        self.id = id
-        self.name = name
-        self.kind = kind
-        self.walletAddress = walletAddress
-        self.trust = trust
-        self.addedAt = addedAt
-        self.usdcBalance = usdcBalance
+    public init(id: String, name: String, kind: AgentKind, walletAddress: String, trust: AgentTrust, addedAt: String, usdcBalance: String?) {
+        self.id = id; self.name = name; self.kind = kind; self.walletAddress = walletAddress
+        self.trust = trust; self.addedAt = addedAt; self.usdcBalance = usdcBalance
     }
 }
 
-public struct AgentsListResponse: Decodable, Sendable, Equatable {
-    public let agents: [MobileAgent]
-    public let balancesAvailable: Bool
-}
-
-public struct SingleAgentResponse: Decodable, Sendable, Equatable {
-    public let agent: MobileAgent
-}
-
-public struct PairingCodeIssued: Decodable, Sendable, Equatable {
-    public let code: String
-    public let expiresAt: String
-    public let name: String
-    public let kind: AgentKind
-}
+public struct AgentsListResponse: Decodable, Sendable, Equatable { public let agents: [MobileAgent]; public let balancesAvailable: Bool }
+public struct SingleAgentResponse: Decodable, Sendable, Equatable { public let agent: MobileAgent }
+public struct PairingCodeIssued: Decodable, Sendable, Equatable { public let code: String; public let expiresAt: String; public let name: String; public let kind: AgentKind }
 
 public struct PairingCodeStatus: Decodable, Sendable, Equatable {
     public enum Status: String, Decodable, Sendable, Equatable {
-        case waiting
-        case awaitingConfirmation = "needs_confirmation"
-        case gone = "expired"
+        case waiting, awaitingConfirmation = "needs_confirmation", gone = "expired"
 
         public init(from decoder: Decoder) throws {
-            let container = try decoder.singleValueContainer()
-            let raw = try container.decode(String.self)
-            switch raw {
-            case "waiting":
-                self = .waiting
-            case "needs_confirmation", "awaiting_confirmation":
-                self = .awaitingConfirmation
-            case "expired", "gone":
-                self = .gone
-            default:
-                throw DecodingError.dataCorruptedError(
-                    in: container,
-                    debugDescription: "Unknown pairing code status: \(raw)"
-                )
+            let c = try decoder.singleValueContainer()
+            switch try c.decode(String.self) {
+            case "waiting": self = .waiting
+            case "needs_confirmation", "awaiting_confirmation": self = .awaitingConfirmation
+            case "expired", "gone": self = .gone
+            case let raw: throw DecodingError.dataCorruptedError(in: c, debugDescription: "Unknown pairing code status: \(raw)")
             }
         }
     }
@@ -257,17 +156,8 @@ public struct PairingCodeStatus: Decodable, Sendable, Equatable {
 // MARK: - Payment Requests
 
 public enum PaymentRequestStatus: String, Codable, Sendable, Equatable {
-    case waiting
-    case paid
-    case declined
-
-    public var label: String {
-        switch self {
-        case .waiting: "Waiting"
-        case .paid: "Paid"
-        case .declined: "Declined"
-        }
-    }
+    case waiting, paid, declined
+    public var label: String { rawValue.capitalized }
 }
 
 public struct MobilePaymentRequest: Codable, Sendable, Equatable, Identifiable {
@@ -284,39 +174,18 @@ public struct MobilePaymentRequest: Codable, Sendable, Equatable, Identifiable {
     public let txHash: String?
 
     public init(
-        id: String,
-        agentId: String,
-        agentName: String,
-        agentWallet: String,
-        to: String,
-        amount: String,
-        amountRaw: String,
-        note: String,
-        createdAt: String,
-        status: PaymentRequestStatus,
-        txHash: String?
+        id: String, agentId: String, agentName: String, agentWallet: String,
+        to: String, amount: String, amountRaw: String, note: String,
+        createdAt: String, status: PaymentRequestStatus, txHash: String?
     ) {
-        self.id = id
-        self.agentId = agentId
-        self.agentName = agentName
-        self.agentWallet = agentWallet
-        self.to = to
-        self.amount = amount
-        self.amountRaw = amountRaw
-        self.note = note
-        self.createdAt = createdAt
-        self.status = status
-        self.txHash = txHash
+        self.id = id; self.agentId = agentId; self.agentName = agentName; self.agentWallet = agentWallet
+        self.to = to; self.amount = amount; self.amountRaw = amountRaw; self.note = note
+        self.createdAt = createdAt; self.status = status; self.txHash = txHash
     }
 }
 
-public struct PaymentRequestsListResponse: Decodable, Sendable, Equatable {
-    public let requests: [MobilePaymentRequest]
-}
-
-public struct PaymentRequestResponse: Decodable, Sendable, Equatable {
-    public let request: MobilePaymentRequest
-}
+public struct PaymentRequestsListResponse: Decodable, Sendable, Equatable { public let requests: [MobilePaymentRequest] }
+public struct PaymentRequestResponse: Decodable, Sendable, Equatable { public let request: MobilePaymentRequest }
 
 public struct PreparedUsdcTransfer: Codable, Sendable, Equatable {
     public let action: String
@@ -330,32 +199,38 @@ public struct PreparedUsdcTransfer: Codable, Sendable, Equatable {
     public let amountRaw: String
 
     enum CodingKeys: String, CodingKey {
-        case action
-        case chainId = "chain_id"
-        case requestId = "request_id"
-        case to, value, data
-        case expectedSigner = "expected_signer"
-        case recipient
-        case amountRaw = "amount_raw"
+        case action, chainId = "chain_id", requestId = "request_id", to, value, data
+        case expectedSigner = "expected_signer", recipient, amountRaw = "amount_raw"
     }
 
-    /// Verifies server-prepared calldata matches the signed-in wallet, Base mainnet,
-    /// and canonical Base USDC contract before prompting the user to sign.
     public func validate(forSignedInWallet wallet: EVMAddress) -> Bool {
-        action == "pay"
-            && chainId == Int(BaseChain.chainID)
-            && to.lowercased() == BaseChain.usdcContract.lowercased()
-            && value == "0"
-            && expectedSigner.lowercased() == wallet.lowercased
-            && data.hasPrefix("0xa9059cbb") // ERC-20 transfer(address,uint256)
-            && data.count == 138
+        guard action == "pay",
+              chainId == Int(BaseChain.chainID),
+              to.lowercased() == BaseChain.usdcContract.lowercased(),
+              value == "0",
+              expectedSigner.lowercased() == wallet.lowercased,
+              data.hasPrefix("0xa9059cbb"),
+              data.count == 138,
+              let expectedRecipient = EVMAddress(recipient),
+              amountRaw.utf8.allSatisfy({ (0x30...0x39).contains($0) }),
+              let expectedAmount = UInt64(amountRaw), expectedAmount > 0
+        else { return false }
+
+        let payload = String(data.dropFirst(10))
+        guard payload.isASCIIHex else { return false }
+        let recipientWord = payload.prefix(64)
+        let amountWord = payload.dropFirst(64)
+        guard recipientWord.prefix(24).allSatisfy({ $0 == "0" }),
+              "0x" + recipientWord.dropFirst(24).lowercased() == expectedRecipient.lowercased,
+              amountWord.prefix(48).allSatisfy({ $0 == "0" }),
+              let calldataAmount = UInt64(amountWord.dropFirst(48), radix: 16),
+              calldataAmount == expectedAmount
+        else { return false }
+        return true
     }
 }
 
 public struct PreparePaymentRequestResponse: Decodable, Sendable, Equatable {
     public let walletAction: PreparedUsdcTransfer
-
-    enum CodingKeys: String, CodingKey {
-        case walletAction = "wallet_action"
-    }
+    enum CodingKeys: String, CodingKey { case walletAction = "wallet_action" }
 }
