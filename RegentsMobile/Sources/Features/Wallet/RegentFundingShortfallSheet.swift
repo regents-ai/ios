@@ -189,6 +189,7 @@ struct RegentFundingShortfallSheet: View {
     @State private var localError: String?
     @State private var guestCheckoutURL: ShortfallCheckoutURL?
     @State private var selectionTicks = 0
+    @Namespace private var shortfallPresetIndicator
 
     private var plan: RegentFundingPlan {
         context.plan(
@@ -405,7 +406,7 @@ struct RegentFundingShortfallSheet: View {
                 ForEach(presets, id: \.microUnits) { preset in
                     let isSelected = activeAmount == preset
                     Button {
-                        withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) {
+                        withAnimation(RegentMotion.animation(RegentMotion.momentum, reduceMotion: reduceMotion)) {
                             selectedTopUpAmount = preset
                         }
                         selectionTicks += 1
@@ -414,7 +415,16 @@ struct RegentFundingShortfallSheet: View {
                             .font(.regentMono(13, relativeTo: .footnote))
                             .foregroundStyle(isSelected ? Color.regentOnChrome : Color.regentChrome)
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(isSelected ? chapter.key : Color.regentTrack, in: Capsule())
+                            .background {
+                                if isSelected {
+                                    Capsule()
+                                        .fill(chapter.key)
+                                        .matchedGeometryEffect(id: "shortfall-preset", in: shortfallPresetIndicator)
+                                } else {
+                                    Capsule()
+                                        .fill(Color.regentTrack)
+                                }
+                            }
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .accessibilityAddTraits(isSelected ? .isSelected : [])

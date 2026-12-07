@@ -26,6 +26,8 @@ struct ExpressFundingOnboardingSheet: View {
     @State private var localError: String?
     @State private var guestCheckoutURL: IdentifiableCheckoutURL?
     @State private var selectionTicks = 0
+    @State private var celebratedFunding = false
+    @Namespace private var presetIndicator
 
     private let presets = ["10", "25", "50", "100"]
 
@@ -60,7 +62,9 @@ struct ExpressFundingOnboardingSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: RegentSpacing.lg) {
                     heroHeader
+                        .staggeredEntrance(0)
                     amountSelectorCard
+                        .staggeredEntrance(1)
                     railSummaryCard
 
                     if countryCode == "US" {
@@ -79,6 +83,7 @@ struct ExpressFundingOnboardingSheet: View {
                     }
 
                     actionStack
+                        .controlEntrance(delay: 0.07)
                 }
                 .padding(RegentSpacing.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -106,6 +111,11 @@ struct ExpressFundingOnboardingSheet: View {
                 Task {
                     await model.refreshPortfolio()
                     await model.refreshRampActivity()
+                    if !model.needsFirstDollarFunding {
+                        celebratedFunding = true
+                        RegentHapticEngine.shared.playTransactionConfirmed()
+                        try? await Task.sleep(for: .milliseconds(700))
+                    }
                     finish()
                 }
             }) { link in
@@ -113,6 +123,7 @@ struct ExpressFundingOnboardingSheet: View {
                     guestCheckoutURL = nil
                 }
             }
+            .overlay { RegentSettlementBurstView(active: celebratedFunding) }
             .sensoryFeedback(.selection, trigger: selectionTicks)
         }
         .interactiveDismissDisabled(isLaunching)
@@ -167,7 +178,7 @@ struct ExpressFundingOnboardingSheet: View {
                 ForEach(presets, id: \.self) { value in
                     let isSelected = selectedAmount == value
                     Button {
-                        withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) {
+                        withAnimation(RegentMotion.animation(RegentMotion.momentum, reduceMotion: reduceMotion)) {
                             selectedAmount = value
                         }
                         selectionTicks += 1
@@ -176,7 +187,16 @@ struct ExpressFundingOnboardingSheet: View {
                             .font(.regentMono(14, relativeTo: .callout))
                             .foregroundStyle(isSelected ? Color.regentOnChrome : Color.regentChrome)
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(isSelected ? chapter.key : Color.regentTrack, in: Capsule())
+                            .background {
+                                if isSelected {
+                                    Capsule()
+                                        .fill(chapter.key)
+                                        .matchedGeometryEffect(id: "express-preset", in: presetIndicator)
+                                } else {
+                                    Capsule()
+                                        .fill(Color.regentTrack)
+                                }
+                            }
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .accessibilityAddTraits(isSelected ? .isSelected : [])

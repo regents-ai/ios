@@ -74,6 +74,7 @@ struct UnifiedActivityView: View {
     @State private var selectedFilter: Filter = .all
     @State private var filterTick = 0
     @State private var selectedItem: UnifiedActivityItem?
+    @Namespace private var filterIndicator
 
     private var filteredItems: [UnifiedActivityItem] {
         items.filter { selectedFilter.matches($0) }
@@ -154,7 +155,7 @@ struct UnifiedActivityView: View {
                 ForEach(Filter.allCases) { filter in
                     let isSelected = selectedFilter == filter
                     Button {
-                        withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) {
+                        withAnimation(RegentMotion.animation(RegentMotion.momentum, reduceMotion: reduceMotion)) {
                             selectedFilter = filter
                         }
                         filterTick += 1
@@ -164,7 +165,16 @@ struct UnifiedActivityView: View {
                             .foregroundStyle(isSelected ? Color.regentOnChrome : Color.regentChrome)
                             .padding(.horizontal, RegentSpacing.content)
                             .frame(minHeight: 36)
-                            .background(isSelected ? chapter.key : Color.regentSurface, in: Capsule())
+                            .background {
+                                if isSelected {
+                                    Capsule()
+                                        .fill(chapter.key)
+                                        .matchedGeometryEffect(id: "activity-filter", in: filterIndicator)
+                                } else {
+                                    Capsule()
+                                        .fill(Color.regentSurface)
+                                }
+                            }
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }

@@ -151,25 +151,15 @@ struct CloakRemoteApprovalSheet: View {
                 Task { await approveWithBiometrics() }
             }
 
-            Button(role: .destructive) {
+            RegentHoldToConfirmButton(
+                title: "Hold to Reject on Mac",
+                holdingTitle: "Keep Holding to Reject…",
+                symbol: "xmark.circle",
+                isWorking: isRejecting,
+                isDisabled: slidePhase != .ready || isRejecting || isExpired
+            ) {
                 Task { await rejectAction() }
-            } label: {
-                HStack(spacing: RegentSpacing.xs) {
-                    if isRejecting {
-                        ProgressView().tint(Color.regentError)
-                    } else {
-                        Image(systemName: "xmark.circle")
-                            .font(.regentIconMedium)
-                    }
-                    Text("Reject on Mac")
-                        .font(.regentSemiBold(15, relativeTo: .callout))
-                }
-                .foregroundStyle(Color.regentError)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .background(Color.regentSurface, in: Capsule())
             }
-            .buttonStyle(RegentPressScaleButtonStyle())
-            .disabled(slidePhase != .ready || isRejecting || isExpired)
         }
     }
 

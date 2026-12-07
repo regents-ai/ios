@@ -19,7 +19,6 @@ struct CloakVaultGuardianView: View {
     @State private var isVerifying = false
     @State private var showingRestoreQR = false
     @State private var restoreQRPayload: String?
-    @State private var confirmingDelete = false
     @State private var statusBanner: String?
     @State private var errorMessage: String?
     @State private var copiedChecksum = false
@@ -40,11 +39,15 @@ struct CloakVaultGuardianView: View {
                     actionsCard
                     if let bundle = storedBundle {
                         vaultMetadataCard(bundle)
+                            .transition(RegentMotion.transition(reduceMotion: reduceMotion))
                     } else if hasUnloadedShard {
                         lockedShardCard
+                            .transition(RegentMotion.transition(reduceMotion: reduceMotion))
                     }
                     securityGuaranteesCard
                 }
+                .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: storedBundle != nil)
+                .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: hasUnloadedShard)
                 .padding(.horizontal, RegentSpacing.md)
                 .padding(.vertical, RegentSpacing.md)
             }
@@ -67,19 +70,6 @@ struct CloakVaultGuardianView: View {
                         payload: restoreQRPayload
                     )
                 }
-            }
-            .alert("Remove recovery shard?", isPresented: $confirmingDelete) {
-                Button("Remove", role: .destructive) {
-                    CloakCompanionKeychain.deleteGuardianBundle()
-                    storedBundle = nil
-                    hasUnloadedShard = false
-                    restoreQRPayload = nil
-                    statusBanner = "Removed encrypted guardian shard from this iPhone."
-                    RegentHapticEngine.shared.playPrivacyToggle()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This removes the local encrypted copy from your iPhone Keychain. Your Cloak wallets on Mac are unaffected.")
             }
         }
         .sensoryFeedback(.success, trigger: feedbackTicks)
@@ -118,6 +108,7 @@ struct CloakVaultGuardianView: View {
                     .font(.regentMedium(13, relativeTo: .footnote))
                     .foregroundStyle(Color.regentSuccess)
                     .fixedSize(horizontal: false, vertical: true)
+                    .transition(RegentMotion.transition(reduceMotion: reduceMotion))
             }
 
             if let errorMessage {
@@ -125,8 +116,17 @@ struct CloakVaultGuardianView: View {
                     .font(.regentBody(13, relativeTo: .footnote))
                     .foregroundStyle(Color.regentError)
                     .fixedSize(horizontal: false, vertical: true)
+                    .transition(RegentMotion.transition(reduceMotion: reduceMotion))
             }
         }
+        .animation(
+            RegentMotion.animation(statusBanner != nil ? RegentMotion.standard : RegentMotion.exit, reduceMotion: reduceMotion),
+            value: statusBanner
+        )
+        .animation(
+            RegentMotion.animation(errorMessage != nil ? RegentMotion.standard : RegentMotion.exit, reduceMotion: reduceMotion),
+            value: errorMessage
+        )
         .regentCard()
     }
 
@@ -178,6 +178,10 @@ struct CloakVaultGuardianView: View {
                 .disabled(isVerifying)
             }
         }
+        .animation(
+            RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion),
+            value: hasUnloadedShard || storedBundle != nil
+        )
     }
 
     private var lockedShardCard: some View {
@@ -220,13 +224,19 @@ struct CloakVaultGuardianView: View {
                 }
             }
 
-            Button(role: .destructive) {
-                confirmingDelete = true
-            } label: {
-                Text("Remove Shard from This iPhone")
-                    .font(.regentMedium(14, relativeTo: .subheadline))
-                    .foregroundStyle(Color.regentError)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+            RegentHoldToConfirmButton(
+                title: "Hold to Remove Shard",
+                holdingTitle: "Keep Holding to Remove…",
+                symbol: "trash",
+                isDisabled: isSyncing || isVerifying
+            ) {
+                CloakCompanionKeychain.deleteGuardianBundle()
+                withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
+                    storedBundle = nil
+                    hasUnloadedShard = false
+                    restoreQRPayload = nil
+                    statusBanner = "Removed encrypted guardian shard from this iPhone."
+                }
             }
             .buttonStyle(RegentPressScaleButtonStyle())
         }

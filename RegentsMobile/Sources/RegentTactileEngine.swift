@@ -551,3 +551,152 @@ struct LiveTokenPulseView: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+// MARK: - Asymmetric Hold-to-Confirm Destructive Control (1.4s Linear Fill, 160ms Snap-Back)
+
+/// Prevents accidental slips on destructive actions using a GPU-composited leading capsule fill
+/// (1.4s linear hold + rising CoreHaptics pulse, 160ms `RegentMotion.snappy` snap-back on early release).
+/// Automatically degrades to a direct confirmation button under VoiceOver or Reduce Motion.
+struct RegentHoldToConfirmButton: View {
+    let title: String
+    let holdingTitle: String
+    let symbol: String
+    var tone: Color = .regentError
+    var holdDuration: Double = 1.4
+    var isWorking: Bool = false
+    var isDisabled: Bool = false
+    let onConfirm: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+    @State private var isHolding = false
+    @State private var fillProgress: CGFloat = 0
+    @State private var holdTask: Task<Void, Never>?
+
+    private var useDirectButton: Bool {
+        reduceMotion || voiceOver
+    }
+
+    var body: some View {
+        if useDirectButton {
+            Button(role: .destructive) {
+                guard !isWorking, !isDisabled else { return }
+                RegentHapticEngine.shared.playSignatureLock()
+                onConfirm()
+            } label: {
+                buttonLabel(active: false)
+            }
+            .buttonStyle(RegentPressScaleButtonStyle())
+            .disabled(isWorking || isDisabled)
+            .accessibilityHint("Triggers immediately because Reduce Motion or VoiceOver is enabled.")
+        } else {
+            ZStack {
+                Capsule()
+                    .fill(Color.regentSurface)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                tone.opacity(isHolding ? RegentOpacity.disabledControl : RegentOpacity.slideTrackFill),
+                                lineWidth: RegentSpacing.hairline
+                            )
+                    )
+
+                // GPU-composited leading fill (scaleX only — zero per-frame layout pass)
+                Capsule()
+                    .fill(tone.opacity(RegentOpacity.slideTrackFill))
+                    .scaleEffect(x: fillProgress, y: 1, anchor: .leading)
+                    .clipShape(Capsule())
+                    .allowsHitTesting(false)
+
+                buttonLabel(active: isHolding)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Capsule())
+            .scaleEffect(isHolding ? 0.97 : 1.0)
+            .animation(RegentMotion.snappy, value: isHolding)
+            .opacity((isDisabled || isWorking) ? RegentOpacity.disabledControl : 1.0)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard !isWorking, !isDisabled else { return }
+                        let outOfBounds = abs(value.translation.width) > 48 || abs(value.translation.height) > 48
+                        if outOfBounds {
+                            cancelHold()
+                            return
+                        }
+                        if !isHolding {
+                            startHold()
+                        }
+                    }
+                    .onEnded { _ in
+                        if isHolding {
+                            cancelHold()
+                        }
+                    }
+            )
+            .onDisappear { cancelHold(playHaptic: false) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityHint("Hold to confirm destructive action.")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                guard !isWorking, !isDisabled else { return }
+                RegentHapticEngine.shared.playSignatureLock()
+                onConfirm()
+            }
+        }
+    }
+
+    private func buttonLabel(active: Bool) -> some View {
+        HStack(spacing: RegentSpacing.xs) {
+            if isWorking {
+                ProgressView().tint(tone)
+            } else {
+                Image(systemName: symbol)
+                    .font(.regentIconMedium)
+            }
+            Text(active ? holdingTitle : title)
+                .font(.regentSemiBold(15, relativeTo: .callout))
+        }
+        .foregroundStyle(tone)
+        .padding(.horizontal, RegentSpacing.md)
+    }
+
+    private func startHold() {
+        holdTask?.cancel()
+        isHolding = true
+        RegentHapticEngine.shared.playSlideDetent(progress: 0.25)
+        withAnimation(.linear(duration: holdDuration)) {
+            fillProgress = 1.0
+        }
+        holdTask = Task { @MainActor in
+            let halfDelay = UInt64((holdDuration * 0.5) * 1_000_000_000)
+            let restDelay = UInt64((holdDuration * 0.5) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: halfDelay)
+            guard !Task.isCancelled, isHolding else { return }
+            RegentHapticEngine.shared.playSlideDetent(progress: 0.72)
+            try? await Task.sleep(nanoseconds: restDelay)
+            guard !Task.isCancelled, isHolding else { return }
+            isHolding = false
+            RegentHapticEngine.shared.playSignatureLock()
+            onConfirm()
+            withAnimation(RegentMotion.snappy) {
+                fillProgress = 0
+            }
+        }
+    }
+
+    private func cancelHold(playHaptic: Bool = true) {
+        holdTask?.cancel()
+        holdTask = nil
+        let wasHolding = isHolding
+        isHolding = false
+        if wasHolding, playHaptic {
+            RegentHapticEngine.shared.playCancelSnapBack()
+        }
+        withAnimation(RegentMotion.snappy) {
+            fillProgress = 0
+        }
+    }
+}

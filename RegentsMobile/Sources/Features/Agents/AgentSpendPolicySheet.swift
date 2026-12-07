@@ -161,6 +161,7 @@ struct AgentSpendPolicySheet: View {
                 .padding(.horizontal, RegentSpacing.sm)
                 .padding(.vertical, RegentSpacing.xxs)
                 .background(Color.regentTintFill(statusTone), in: Capsule())
+                .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: draft.isPaused)
             }
 
             RegentDivider(tone: .border)
@@ -168,6 +169,8 @@ struct AgentSpendPolicySheet: View {
             Text(draft.humanRuleSummary)
                 .font(.regentMedium(15, relativeTo: .subheadline))
                 .foregroundStyle(Color.regentProse)
+                .contentTransition(.opacity)
+                .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: draft.humanRuleSummary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .regentCard(padding: RegentSpacing.md)
@@ -211,6 +214,7 @@ struct AgentSpendPolicySheet: View {
                         .fill(barTone)
                         .frame(width: fillWidth)
                         .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: fraction)
+                        .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: draft.isPaused)
                 }
             }
             .frame(height: 10)
