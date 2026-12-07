@@ -225,7 +225,6 @@ private struct PaymentRequestDetailSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, RegentSpacing.md)
-                    .staggeredEntrance(0)
 
                     RegentHairlines {
                         RegentFactRow("Status", value: request.status.label)

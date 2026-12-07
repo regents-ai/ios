@@ -175,10 +175,7 @@ struct WalletTabView: View {
                 } else if let raw = model.primaryHoldings?.usdcBalance {
                     Group {
                         if let usdc = BaseUSDC.parse(raw, allowZero: true) {
-                            BalanceCountUp(
-                                target: NSDecimalNumber(decimal: usdc.decimalValue).doubleValue,
-                                final: usdc.decimalValue.formatted(.number.precision(.fractionLength(2...6)))
-                            )
+                            Text(usdc.decimalValue.formatted(.number.precision(.fractionLength(2...6))))
                         } else {
                             Text(raw)
                         }
@@ -206,7 +203,6 @@ struct WalletTabView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, RegentSpacing.sm)
         .background { RegentBalanceGlow() }
-        .staggeredEntrance(0)
     }
 
     @ViewBuilder
@@ -245,7 +241,6 @@ struct WalletTabView: View {
         }
         .buttonStyle(RegentPressScaleButtonStyle())
         .disabled(model.session?.smartAccountAddress == nil)
-        .staggeredEntrance(1)
     }
 
     private func walletAction(_ title: String, symbol: String) -> some View {
@@ -311,7 +306,6 @@ struct WalletTabView: View {
                 )
             }
         }
-        .staggeredEntrance(2)
     }
 
     private var unifiedActivityLink: some View {
@@ -378,38 +372,6 @@ struct WalletTabView: View {
                 .padding(.top, RegentSpacing.xs)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// The balance counts up from zero once, on its first appearance; Reduce Motion and later changes show it at once.
-private struct BalanceCountUp: View {
-    let target: Double
-    let final: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var counted = false
-
-    var body: some View {
-        CountingText(shown: counted ? target : 0, target: target, final: final)
-            .onAppear {
-                guard !counted else { return }
-                withAnimation(reduceMotion ? nil : RegentMotion.count) { counted = true }
-            }
-    }
-}
-
-/// Draws the number in flight, and the exact formatted balance once it lands.
-private struct CountingText: View, Animatable {
-    var shown: Double
-    let target: Double
-    let final: String
-
-    nonisolated var animatableData: Double {
-        get { shown }
-        set { shown = newValue }
-    }
-
-    var body: some View {
-        Text(shown == target ? final : shown.formatted(.number.precision(.fractionLength(2))))
     }
 }
 

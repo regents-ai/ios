@@ -991,7 +991,6 @@ struct ToolApprovalCard: View {
             }
         }
         .regentCard()
-        .staggeredEntrance(0)
     }
 
     private var statusLabel: String {
@@ -1013,7 +1012,6 @@ struct ToolApprovalCard: View {
 
 private struct MetricsCaptionView: View {
     let metrics: GenerationMetrics
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -1042,7 +1040,6 @@ private struct MetricsCaptionView: View {
             }
             .font(.regentMono(11, relativeTo: .caption2))
             .monospacedDigit()
-            .contentTransition(reduceMotion ? .identity : .numericText())
             .foregroundStyle(Color.regentTextMuted)
         }
     }

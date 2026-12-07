@@ -154,7 +154,11 @@ struct RegentsMobileApp: App {
                 .keyboardShortcut("n", modifiers: .command)
 
                 Button("Quick Actions") {
-                    model.showingCommandPalette = true
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        model.showingCommandPalette = true
+                    }
                 }
                 .keyboardShortcut("k", modifiers: .command)
             }
@@ -169,7 +173,11 @@ struct RegentsMobileApp: App {
                 }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
                 Button("Settings") {
-                    model.showingSettingsSheet = true
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        model.showingSettingsSheet = true
+                    }
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
@@ -301,7 +309,6 @@ struct RootTabView: View {
             }
             .badge(model.waitingPaymentRequestCount)
         }
-        .overlay { RegentEdgeGlow(chapter: activeChapter) }
         .sheet(item: activeRootSheet) { sheet in
             switch sheet {
             case .signIn:

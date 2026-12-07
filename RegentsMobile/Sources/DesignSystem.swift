@@ -294,7 +294,6 @@ enum RegentMotion {
     static let snappy = Animation.spring(duration: 0.16, bounce: 0.0)
     static let enter = Animation.spring(duration: 0.22, bounce: 0.0)
     static let fade = Animation.easeOut(duration: 0.18)
-    static let count = Animation.easeOut(duration: 0.35)
     static let reduceMotionCrossfade = Animation.easeOut(duration: 0.12)
 
     static let stagger: Double = 0.02
@@ -585,27 +584,16 @@ struct RegentDivider: View {
     }
 }
 
-/// Canonical radial accent glow behind a hero balance figure.
+/// Canonical static radial accent glow behind a hero balance figure.
 struct RegentBalanceGlow: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.regentChapter) private var chapter
 
     var body: some View {
-        let glow = EllipticalGradient(colors: [chapter.glow.opacity(RegentOpacity.balanceGlowPeak), .clear])
-        Group {
-            if reduceMotion {
-                glow.opacity(RegentOpacity.balanceGlowRest)
-            } else {
-                glow.phaseAnimator([0.6, 1.0]) { content, intensity in
-                    content.opacity(intensity)
-                } animation: { _ in
-                    .easeInOut(duration: 1.9)
-                }
-            }
-        }
-        .frame(width: 360, height: 200)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        EllipticalGradient(colors: [chapter.glow.opacity(RegentOpacity.balanceGlowPeak), .clear])
+            .opacity(RegentOpacity.balanceGlowRest)
+            .frame(width: 360, height: 200)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
