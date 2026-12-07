@@ -602,6 +602,7 @@ struct RegentUniversalQRScannerSheet: View {
 private struct QRViewfinderReticle: View {
     let accent: Color
     let reduceMotion: Bool
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         GeometryReader { proxy in
@@ -612,7 +613,7 @@ private struct QRViewfinderReticle: View {
                     .frame(width: side, height: side)
 
                 if !reduceMotion {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { context in
                         let phase = 0.5 + 0.5 * sin(context.date.timeIntervalSinceReferenceDate * 2.2)
                         let yOffset = (phase - 0.5) * (side - RegentSpacing.lg)
                         Capsule()

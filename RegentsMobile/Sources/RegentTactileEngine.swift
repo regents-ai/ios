@@ -308,21 +308,23 @@ struct RegentSlideToSignControl: View {
             case .signing, .confirmed: maxTravel
             }
             let progress = min(max(Double(effectiveOffset / maxTravel), 0), 1)
-            let fillWidth = min(proxy.size.width, max(thumbSize + trackInset * 2, effectiveOffset + thumbSize + trackInset * 2))
+            let totalWidth = max(1, proxy.size.width)
+            let fillScale = min(1, max((thumbSize + trackInset * 2) / totalWidth, (effectiveOffset + thumbSize + trackInset * 2) / totalWidth))
 
             ZStack(alignment: .leading) {
                 // Base dark track
                 Color.clear
                     .regentTrackCapsule()
 
-                // Live linked progress fill trail
+                // Live linked progress fill trail (composite-only scaleX — zero 120Hz layout passes during drag)
                 Capsule()
                     .fill(
                         phase == .confirmed
                             ? Color.regentTintFill(Color.regentSuccess)
                             : chapter.key.opacity(RegentOpacity.slideTrackFill + progress * RegentOpacity.slideTrackFill)
                     )
-                    .frame(width: fillWidth)
+                    .scaleEffect(x: fillScale, y: 1, anchor: .leading)
+                    .clipShape(Capsule())
 
                 // Center instruction label fading smoothly as thumb approaches
                 HStack(spacing: RegentSpacing.xs) {
@@ -513,6 +515,7 @@ struct LiveTokenPulseView: View {
     let label: String
     let tokPerSec: Double?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.regentChapter) private var chapter
 
     var body: some View {
@@ -522,14 +525,15 @@ struct LiveTokenPulseView: View {
                     .fill(chapter.key)
                     .frame(width: 6, height: 6)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { context in
                     let t = context.date.timeIntervalSinceReferenceDate * 5.2
                     HStack(spacing: RegentSpacing.xxxs) {
                         ForEach(0..<3, id: \.self) { bar in
                             let wave = 0.35 + 0.65 * (0.5 + 0.5 * sin(t + Double(bar) * 1.15))
                             Capsule()
                                 .fill(chapter.key)
-                                .frame(width: 2.5, height: 4 + CGFloat(wave) * 8)
+                                .frame(width: 2.5, height: 12)
+                                .scaleEffect(y: 0.33 + CGFloat(wave) * 0.67, anchor: .center)
                         }
                     }
                     .frame(height: 12)

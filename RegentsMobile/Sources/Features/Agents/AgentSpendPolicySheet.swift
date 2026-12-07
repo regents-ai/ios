@@ -205,17 +205,15 @@ struct AgentSpendPolicySheet: View {
                     .contentTransition(reduceMotion ? .identity : .numericText())
             }
 
-            GeometryReader { proxy in
-                let fillWidth = max(fraction > 0 ? 8 : 0, proxy.size.width * CGFloat(fraction))
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.regentTrack)
-                    Capsule()
-                        .fill(barTone)
-                        .frame(width: fillWidth)
-                        .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: fraction)
-                        .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: draft.isPaused)
-                }
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.regentTrack)
+                Capsule()
+                    .fill(barTone)
+                    .scaleEffect(x: fraction > 0 ? max(0.03, fraction) : 0, y: 1, anchor: .leading)
+                    .clipShape(Capsule())
+                    .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: fraction)
+                    .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: draft.isPaused)
             }
             .frame(height: 10)
             .accessibilityLabel("Daily auto-approve utilization")

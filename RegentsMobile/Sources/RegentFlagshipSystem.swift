@@ -150,15 +150,18 @@ struct RegentSettlementBurstView: View {
     let active: Bool
     @Environment(\.regentChapter) private var chapter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var startedAt: Date?
+    @State private var burstCompleted = false
+
+    private static let burstDuration: Double = 0.75
 
     var body: some View {
         Group {
-            if active, !reduceMotion, let startedAt {
-                TimelineView(.animation) { context in
+            if active, !reduceMotion, !burstCompleted, let startedAt {
+                TimelineView(.animation(paused: scenePhase != .active || burstCompleted)) { context in
                     let elapsed = context.date.timeIntervalSince(startedAt)
-                    let duration: Double = 0.75
-                    let progress = min(max(elapsed / duration, 0), 1)
+                    let progress = min(max(elapsed / Self.burstDuration, 0), 1)
                     Canvas { ctx, size in
                         guard progress < 1 else { return }
                         let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
@@ -200,7 +203,17 @@ struct RegentSettlementBurstView: View {
             }
         }
         .onChange(of: active, initial: true) { _, isActive in
+            burstCompleted = false
             startedAt = isActive ? Date() : nil
+        }
+        .task(id: startedAt) {
+            guard startedAt != nil else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(800))
+            } catch {
+                return
+            }
+            burstCompleted = true
         }
     }
 }
