@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import test from 'node:test';
 
 import {
   createApnsProviderFromEnv,
+  createFcmHttpV1Provider,
+  createFcmProviderFromEnv,
   PushDeliveryConfigurationError,
   resolveApnsProductionMode,
   sendPushNotification,
@@ -16,6 +19,13 @@ const nativeToken: PushTokenRecord = {
   updatedAt: 1,
 };
 
+const androidToken: PushTokenRecord = {
+  token: 'fcm-device-token-abc123',
+  platform: 'android',
+  tokenType: 'native',
+  updatedAt: 1,
+};
+
 const notification = {
   title: 'Purchase complete',
   body: 'Your purchase is complete.',
@@ -25,6 +35,13 @@ const notification = {
 test('native iOS push tokens require APNs', async () => {
   await assert.rejects(
     () => sendPushNotification(nativeToken, notification, {}),
+    PushDeliveryConfigurationError,
+  );
+});
+
+test('native Android push tokens require FCM HTTP v1 provider', async () => {
+  await assert.rejects(
+    () => sendPushNotification(androidToken, notification, {}),
     PushDeliveryConfigurationError,
   );
 });
@@ -51,6 +68,93 @@ test('native iOS push tokens deliver via APNs with category and data intact', as
   assert.equal(payload.aps.category, 'payment_request');
   assert.deepEqual(payload.aps.alert, { title: withCategory.title, body: withCategory.body });
   assert.deepEqual(payload.body, withCategory.data);
+});
+
+test('native Android push tokens deliver via direct FCM HTTP v1 with RS256 OAuth token caching', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+
+  let oauthCalls = 0;
+  const fcmRequests: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes('oauth2.googleapis.com')) {
+      oauthCalls += 1;
+      assert.equal(init?.method, 'POST');
+      const formBody = String(init?.body ?? '');
+      assert.match(formBody, /grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer/);
+      assert.match(formBody, /assertion=eyJ/);
+      return new Response(JSON.stringify({ access_token: 'ya29.test-fcm-token', expires_in: 3600 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    const headers = new Headers(init?.headers);
+    fcmRequests.push({
+      url,
+      auth: headers.get('authorization'),
+      body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+    });
+    return new Response(JSON.stringify({ name: 'projects/regents-prod/messages/msg-1' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  const fcmProvider = await createFcmHttpV1Provider({
+    projectId: 'regents-prod',
+    clientEmail: 'regents-push@regents-prod.iam.gserviceaccount.com',
+    privateKeyPem: privateKey,
+    fetchImpl: fakeFetch,
+  });
+
+  await sendPushNotification(
+    androidToken,
+    {
+      title: 'Muse asks for 5.00 USDC',
+      body: 'API credits',
+      category: 'payment_request',
+      collapseId: 'req-1',
+      data: { type: 'payment_request', requestId: 'req-1', omitted: undefined },
+    },
+    { fcmProvider },
+  );
+
+  // Second send should reuse cached OAuth access token.
+  await sendPushNotification(androidToken, notification, { fcmProvider });
+
+  assert.equal(oauthCalls, 1);
+  assert.equal(fcmRequests.length, 2);
+  const first = fcmRequests[0];
+  assert.ok(first);
+  assert.equal(first.url, 'https://fcm.googleapis.com/v1/projects/regents-prod/messages:send');
+  assert.equal(first.auth, 'Bearer ya29.test-fcm-token');
+
+  const msg = (first.body as {
+    message: {
+      token: string;
+      notification: { title: string; body: string };
+      data: Record<string, string>;
+      android: { priority: string; collapse_key?: string; notification: { channel_id: string } };
+    };
+  }).message;
+  assert.equal(msg.token, androidToken.token);
+  assert.equal(msg.notification.title, 'Muse asks for 5.00 USDC');
+  assert.equal(msg.android.priority, 'HIGH');
+  assert.equal(msg.android.collapse_key, 'req-1');
+  assert.equal(msg.android.notification.channel_id, 'regents_approvals');
+  assert.deepEqual(msg.data, { type: 'payment_request', requestId: 'req-1', category: 'payment_request' });
+});
+
+test('FCM env loader stays optional when unset and fails closed on partial config', async () => {
+  assert.equal(await createFcmProviderFromEnv({}), null);
+  await assert.rejects(
+    () => createFcmProviderFromEnv({ FCM_PROJECT_ID: 'regents-prod' }),
+    /FCM_PROJECT_ID, FCM_CLIENT_EMAIL, and FCM_PRIVATE_KEY/,
+  );
 });
 
 test('APNs production mode tracks releaseRuntime and honors APNS_PRODUCTION override', () => {

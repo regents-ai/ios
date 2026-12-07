@@ -33,6 +33,7 @@ import { createQrAuthStore } from './qrAuth.js';
 import { createSpendPolicyStore } from './spendPolicies.js';
 import {
   createApnsProviderFromEnv,
+  createFcmProviderFromEnv,
   sendPushNotification,
   type PushTokenRecord,
 } from './pushDelivery.js';
@@ -113,6 +114,7 @@ if (useDatabase) {
 }
 
 const apnProvider = await createApnsProviderFromEnv(process.env, isReleaseRuntime());
+const fcmProvider = await createFcmProviderFromEnv(process.env);
 
 export async function closeAppResources() {
   if (apnProvider?.shutdown) {
@@ -267,7 +269,7 @@ app.use(createPaymentRequestRoutes({
       console.log('⚠️ [PAYMENT REQUESTS] No push token registered for this user.');
       return;
     }
-    await sendPushNotification(tokenData, notification, { apnProvider });
+    await sendPushNotification(tokenData, notification, { apnProvider, fcmProvider });
   },
 }));
 
@@ -453,7 +455,7 @@ const pushTokenStore = new Map<string, PushTokenRecord>();
 const pushTokenRequestSchema = z.object({
   userId: z.string().min(1),
   pushToken: z.string().min(1),
-  platform: z.literal('ios'),
+  platform: z.enum(['ios', 'android']),
   tokenType: z.literal('native'),
 }).strict();
 
@@ -481,7 +483,7 @@ app.post('/push-tokens', async (req, res) => {
   try {
     const parsedBody = pushTokenRequestSchema.safeParse(req.body);
     if (!parsedBody.success) {
-      return sendError(res, 400, 'BadRequest', 'A valid native iOS push token registration is required.');
+      return sendError(res, 400, 'BadRequest', 'A valid native iOS or Android push token registration is required.');
     }
 
     const { userId, pushToken, platform, tokenType } = parsedBody.data;
@@ -604,7 +606,7 @@ app.post('/webhooks/onramp', webhookRateLimiter, async (req, res) => {
             ...(record ? { rampId: record.id } : {}),
           },
         },
-        { apnProvider },
+        { apnProvider, fcmProvider },
       );
     };
 
