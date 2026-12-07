@@ -8,7 +8,7 @@ enum RegentsAppRoute: Sendable {
     case newPrivateChat
     case wallet
     case requests
-    case macScreenshots
+    case pairedScreenshots
 }
 
 @MainActor
@@ -93,7 +93,7 @@ final class RegentsAppRouteRelay {
         case .requests:
             model.selectedTab = .requests
             Task { await model.refreshPaymentRequests() }
-        case .macScreenshots:
+        case .pairedScreenshots:
             model.selectedTab = .agents
             model.shouldOpenScreenshotSearch = true
         }
@@ -140,14 +140,14 @@ struct ReviewPaymentRequestsIntent: AppIntent {
     }
 }
 
-struct SearchMacScreenshotsIntent: AppIntent {
-    static let title: LocalizedStringResource = "Search Mac Screenshots"
-    static let description = IntentDescription("Opens paired Mac screenshot search in Regents Agents.")
+struct SearchPairedScreenshotsIntent: AppIntent {
+    static let title: LocalizedStringResource = "Find Paired Screenshots"
+    static let description = IntentDescription("Opens paired Cloak desktop screenshot search in Regents Agents.")
     static let openAppWhenRun = true
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        RegentsAppRouteRelay.shared.dispatch(.macScreenshots)
+        RegentsAppRouteRelay.shared.dispatch(.pairedScreenshots)
         return .result()
     }
 }
@@ -185,12 +185,12 @@ struct RegentsAppShortcuts: AppShortcutsProvider {
             systemImageName: "bell.badge"
         )
         AppShortcut(
-            intent: SearchMacScreenshotsIntent(),
+            intent: SearchPairedScreenshotsIntent(),
             phrases: [
-                "Find screenshots on my Mac in \(.applicationName)",
-                "Search Mac screenshots with \(.applicationName)",
+                "Find paired screenshots in \(.applicationName)",
+                "Search Cloak screenshots with \(.applicationName)",
             ],
-            shortTitle: "Find Mac Screenshots",
+            shortTitle: "Find Paired Screenshots",
             systemImageName: "photo.on.rectangle.angled"
         )
     }

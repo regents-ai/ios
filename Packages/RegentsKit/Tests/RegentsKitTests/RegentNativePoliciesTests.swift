@@ -64,4 +64,73 @@ struct RegentNativePoliciesTests {
         #expect(RegentCommandPaletteMatcher.rank(items, query: "fms").first == "screenshots")
         #expect(RegentCommandPaletteMatcher.rank(items, query: "zzzzz").isEmpty)
     }
+
+    @Test("AppIntent metadata contains no Apple platform or trademark words (ITMS-90626)")
+    func appIntentMetadataExcludesApplePlatformWords() throws {
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let repoRoot = testFileURL
+            .deletingLastPathComponent() // RegentsKitTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // RegentsKit
+            .deletingLastPathComponent() // Packages
+            .deletingLastPathComponent() // repo root
+
+        let intentFiles = [
+            "RegentsMobile/Sources/RegentsAppIntents.swift",
+            "RegentsMobile/Extensions/RegentsWidgets/RegentsWidgetsBundle.swift",
+        ]
+
+        let forbiddenRegex = try NSRegularExpression(
+            pattern: #"\b(mac|macos|iphone|ipad|ipados|apple|siri|ios|watch|watchos|tvos|visionos|homepod|airpods|macbook|imac)\b"#,
+            options: [.caseInsensitive]
+        )
+        let stringLiteralRegex = try NSRegularExpression(
+            pattern: #""((?:\\.|[^"\\])*)""#,
+            options: []
+        )
+
+        for relativePath in intentFiles {
+            let fileURL = repoRoot.appendingPathComponent(relativePath)
+            let source = try String(contentsOf: fileURL, encoding: .utf8)
+            var insideIntentOrShortcut = false
+            var braceDepth = 0
+
+            for (index, rawLine) in source.components(separatedBy: .newlines).enumerated() {
+                let codeLine = rawLine.components(separatedBy: "//").first ?? rawLine
+                if !insideIntentOrShortcut && (codeLine.contains(": AppIntent") || codeLine.contains(": AppShortcutsProvider")) {
+                    insideIntentOrShortcut = true
+                    braceDepth = 0
+                }
+                guard insideIntentOrShortcut else { continue }
+
+                // Check declaration identifier itself (e.g., struct FooIntent: AppIntent)
+                if codeLine.contains(": AppIntent") {
+                    let typeRange = NSRange(codeLine.startIndex..., in: codeLine)
+                    let matches = forbiddenRegex.matches(in: codeLine, range: typeRange)
+                    #expect(matches.isEmpty, "Forbidden word in AppIntent declaration at \(relativePath):\(index + 1): \(codeLine)")
+                }
+
+                // Check all string literals inside AppIntent / AppShortcutsProvider blocks
+                let lineRange = NSRange(codeLine.startIndex..., in: codeLine)
+                for literalMatch in stringLiteralRegex.matches(in: codeLine, range: lineRange) {
+                    guard let range = Range(literalMatch.range(at: 1), in: codeLine) else { continue }
+                    let literal = String(codeLine[range])
+                    let literalNSRange = NSRange(literal.startIndex..., in: literal)
+                    let forbiddenMatches = forbiddenRegex.matches(in: literal, range: literalNSRange)
+                    #expect(
+                        forbiddenMatches.isEmpty,
+                        "ITMS-90626 violation in \(relativePath):\(index + 1): \"\(literal)\""
+                    )
+                }
+
+                for ch in codeLine {
+                    if ch == "{" { braceDepth += 1 }
+                    else if ch == "}" { braceDepth -= 1 }
+                }
+                if braceDepth <= 0 && codeLine.contains("}") {
+                    insideIntentOrShortcut = false
+                }
+            }
+        }
+    }
 }
