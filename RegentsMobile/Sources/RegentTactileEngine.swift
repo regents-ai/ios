@@ -362,7 +362,7 @@ struct RegentSlideToSignControl: View {
                                 Image(systemName: biometricEnabled ? RegentBiometricGate.hardwareSymbol : "arrow.right")
                                     .font(.regentIconAction)
                                     .foregroundStyle(Color.regentOnChrome)
-                                    .contentTransition(.symbolEffect(.replace))
+                                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                             case .signing:
                                 ProgressView()
                                     .tint(Color.regentOnChrome)
@@ -373,7 +373,8 @@ struct RegentSlideToSignControl: View {
                             }
                         }
                     }
-                    .scaleEffect(isDragging ? 1.04 : 1.0)
+                    .scaleEffect(isDragging && !reduceMotion ? 1.04 : 1.0)
+                    .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: isDragging)
                     .offset(x: trackInset + effectiveOffset)
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -416,7 +417,7 @@ struct RegentSlideToSignControl: View {
 
                                 if committed {
                                     RegentHapticEngine.shared.playSignatureLock()
-                                    withAnimation(RegentMotion.snappy) {
+                                    withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) {
                                         dragOffset = maxTravel
                                     }
                                     onCommit()
@@ -424,7 +425,7 @@ struct RegentSlideToSignControl: View {
                                     if p > 0.12 {
                                         RegentHapticEngine.shared.playCancelSnapBack()
                                     }
-                                    withAnimation(RegentMotion.momentum) {
+                                    withAnimation(RegentMotion.animation(RegentMotion.momentum, reduceMotion: reduceMotion)) {
                                         dragOffset = 0
                                     }
                                 }
@@ -436,7 +437,7 @@ struct RegentSlideToSignControl: View {
         .opacity(isDisabled && phase == .ready ? RegentOpacity.disabledControl : 1.0)
         .onChange(of: phase) { _, next in
             if next == .ready {
-                withAnimation(RegentMotion.snappy) {
+                withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) {
                     dragOffset = 0
                 }
             } else if next == .confirmed {

@@ -358,7 +358,7 @@ struct RampReceiptView: View {
                         Label(receipt.statusTitle, systemImage: statusIcon(receipt.status))
                             .font(.regentDisplay(17, relativeTo: .headline))
                             .contentTransition(reduceMotion ? .identity : .opacity)
-                            .animation(reduceMotion ? nil : RegentMotion.snappy, value: receipt.status)
+                            .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: receipt.status)
                         if let settled = receipt.settlement, receipt.status == .complete {
                             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                                 Text("Completed payment").regentEyebrowStyle(14)

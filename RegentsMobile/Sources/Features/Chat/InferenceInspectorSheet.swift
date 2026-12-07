@@ -83,8 +83,8 @@ struct InferenceInspectorSheet: View {
                             Text(parameters.topK == 0 ? "Off" : "\(parameters.topK)")
                                 .font(.regentMono(13))
                                 .monospacedDigit()
-                                .contentTransition(.numericText())
-                                .animation(reduceMotion ? nil : RegentMotion.snappy, value: parameters.topK)
+                                .contentTransition(reduceMotion ? .identity : .numericText())
+                                .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: parameters.topK)
                                 .foregroundStyle(.regentAccent)
                         }
                         Slider(
@@ -116,8 +116,8 @@ struct InferenceInspectorSheet: View {
                             Text("\(parameters.maxTokens)")
                                 .font(.regentMono(13))
                                 .monospacedDigit()
-                                .contentTransition(.numericText())
-                                .animation(reduceMotion ? nil : RegentMotion.snappy, value: parameters.maxTokens)
+                                .contentTransition(reduceMotion ? .identity : .numericText())
+                                .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: parameters.maxTokens)
                                 .foregroundStyle(.regentAccent)
                         }
                         Slider(
@@ -251,8 +251,8 @@ struct InferenceInspectorSheet: View {
                 Text(readout)
                     .font(.regentMono(13))
                     .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .animation(reduceMotion ? nil : RegentMotion.snappy, value: readout)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: readout)
                     .foregroundStyle(.regentAccent)
             }
             Slider(value: value, in: range, step: step)

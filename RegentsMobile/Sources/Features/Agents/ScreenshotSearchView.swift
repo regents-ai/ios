@@ -230,7 +230,7 @@ private struct ScreenshotPreview: View {
                         .resizable()
                         .scaledToFit()
                         .scaleEffect(activeScale)
-                        .offset(y: committedScale <= 1.01 ? dismissDragY : 0)
+                        .offset(y: (committedScale <= 1.01 && !reduceMotion) ? dismissDragY : 0)
                         .opacity(1.0 - dismissProgress * RegentOpacity.disabledControl)
                         .gesture(
                             MagnifyGesture()
@@ -249,7 +249,14 @@ private struct ScreenshotPreview: View {
                             DragGesture(minimumDistance: 12)
                                 .onChanged { value in
                                     guard committedScale <= 1.01, abs(value.translation.height) > abs(value.translation.width) else { return }
-                                    dismissDragY = value.translation.height
+                                    let raw = value.translation.height
+                                    let limit: CGFloat = 160
+                                    if abs(raw) > limit {
+                                        let excess = abs(raw) - limit
+                                        dismissDragY = (raw >= 0 ? 1 : -1) * (limit + excess * 0.35)
+                                    } else {
+                                        dismissDragY = raw
+                                    }
                                 }
                                 .onEnded { value in
                                     guard committedScale <= 1.01 else { return }

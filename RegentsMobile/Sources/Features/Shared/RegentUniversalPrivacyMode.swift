@@ -181,9 +181,10 @@ struct RegentUniversalPrivacyToggleCard: View {
                             .padding(.vertical, RegentSpacing.xxxs)
                             .background(Color.regentTintFill(Color.regentWarning), in: Capsule())
                     }
-                    Image(systemName: showIndividualControls ? "chevron.up" : "chevron.down")
+                    Image(systemName: "chevron.down")
                         .font(.regentIconSmallBold)
                         .foregroundStyle(Color.regentTextMuted)
+                        .rotationEffect(.degrees(showIndividualControls ? 180 : 0))
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())

@@ -269,8 +269,8 @@ struct CloakControlDeckSheet: View {
                 .font(.regentBody(11, relativeTo: .caption2).monospacedDigit())
                 .foregroundStyle(Color.regentTextMuted)
         }
-        .animation(reduceMotion ? nil : RegentMotion.standard, value: active)
-        .animation(reduceMotion ? nil : RegentMotion.standard, value: peak)
+        .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: active)
+        .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: peak)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(String(format: "Memory, %.2f gigabytes active, %.2f peak of %.1f gigabytes", snap.footprintCurrentGB, snap.footprintPeakGB, snap.physicalMemoryGB))
     }

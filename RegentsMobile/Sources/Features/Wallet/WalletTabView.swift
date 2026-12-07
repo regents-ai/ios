@@ -355,8 +355,8 @@ struct WalletTabView: View {
                     .font(.regentNumeral(36, relativeTo: .title))
                     .foregroundStyle(.regentAccent)
                     .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .animation(reduceMotion ? nil : RegentMotion.snappy, value: usd)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: usd)
                     .accessibilityLabel(
                         model.hideBalances
                             ? "Available credit hidden"

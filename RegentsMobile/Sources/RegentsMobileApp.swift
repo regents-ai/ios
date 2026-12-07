@@ -406,10 +406,23 @@ struct RootTabView: View {
                     .id(toast)
                     .padding(.top, RegentSpacing.compact)
                     .padding(.horizontal, RegentSpacing.md)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .move(edge: .top).combined(with: .opacity),
+                                removal: .move(edge: .top).combined(with: .opacity)
+                            )
+                    )
                 }
             }
-            .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: model.statusMessage)
+            .animation(
+                RegentMotion.animation(
+                    model.statusMessage != nil ? RegentMotion.standard : RegentMotion.exit,
+                    reduceMotion: reduceMotion
+                ),
+                value: model.statusMessage
+            )
         }
     }
 }
@@ -422,6 +435,12 @@ private struct StatusToast: View {
 
     let message: String
     let dismiss: () -> Void
+
+    private var dampedTranslation: CGFloat {
+        guard let raw = translation else { return 0 }
+        // Rising friction when pulling downward past the top edge; 1:1 tracking when swiping up to dismiss.
+        return raw > 0 ? raw * 0.22 : raw
+    }
 
     var body: some View {
         HStack(spacing: RegentSpacing.sm) {
@@ -442,7 +461,7 @@ private struct StatusToast: View {
         .padding(.leading, RegentSpacing.md)
         .padding(.trailing, RegentSpacing.xxs)
         .background(Color.regentScrim, in: Capsule())
-        .offset(y: reduceMotion ? 0 : translation ?? 0)
+        .offset(y: reduceMotion ? 0 : dampedTranslation)
         .simultaneousGesture(
             DragGesture(minimumDistance: 5, coordinateSpace: .global)
                 .updating($translation) { value, offset, transaction in

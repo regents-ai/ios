@@ -293,11 +293,13 @@ enum RegentMotion {
     static let momentum = Animation.spring(duration: 0.28, bounce: 0.08)
     static let snappy = Animation.spring(duration: 0.16, bounce: 0.0)
     static let enter = Animation.spring(duration: 0.22, bounce: 0.0)
+    static let exit = Animation.easeOut(duration: 0.15)
     static let fade = Animation.easeOut(duration: 0.18)
     static let reduceMotionCrossfade = Animation.easeOut(duration: 0.12)
 
-    static let stagger: Double = 0.02
-    static let bodyDelay: Double = 0.03
+    static let bodyDelay: Double = 0.035
+
+    private static let nonUniformDelays: [Double] = [0.0, 0.04, 0.07, 0.095]
 
     static func animation(_ animation: Animation, reduceMotion: Bool) -> Animation {
         reduceMotion ? reduceMotionCrossfade : animation
@@ -306,13 +308,14 @@ enum RegentMotion {
     static func transition(reduceMotion: Bool) -> AnyTransition {
         guard !reduceMotion else { return .opacity }
         return .asymmetric(
-            insertion: .offset(y: 6).combined(with: .opacity),
+            insertion: .scale(scale: 0.97).combined(with: .offset(y: 6)).combined(with: .opacity),
             removal: .opacity
         )
     }
 
     static func entranceDelay(_ index: Int) -> Double {
-        Double(min(max(index, 0), 3)) * stagger
+        let clamped = min(max(index, 0), nonUniformDelays.count - 1)
+        return nonUniformDelays[clamped]
     }
 }
 
@@ -365,7 +368,7 @@ private struct ControlEntrance: ViewModifier {
             .scaleEffect(appeared || reduceMotion ? 1 : 0.96)
             .onAppear {
                 guard !appeared else { return }
-                let clamped = min(delay, 0.06)
+                let clamped = min(max(delay, 0), 0.095)
                 let arrive = RegentMotion.enter.delay(clamped)
                 withAnimation(RegentMotion.animation(arrive, reduceMotion: reduceMotion)) { appeared = true }
             }
@@ -450,7 +453,7 @@ struct RegentEmptyState: View {
             Button(actionTitle, action: action)
                 .buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
                 .padding(.top, RegentSpacing.sm)
-                .controlEntrance(delay: 1.0)
+                .controlEntrance(delay: 0.07)
         }
         .frame(maxWidth: .infinity)
         .padding(RegentSpacing.lg)
@@ -681,7 +684,7 @@ struct RegentPrimaryButtonStyle: ButtonStyle {
                 in: Capsule()
             )
             .contentShape(Capsule())
-            .scaleEffect(pressed && !reduceMotion ? 0.95 : 1)
+            .scaleEffect(pressed && !reduceMotion ? 0.97 : 1)
             .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
@@ -700,7 +703,7 @@ struct RegentSecondaryButtonStyle: ButtonStyle {
             .background(Color.regentTrack, in: Capsule())
             .contentShape(Capsule())
             .opacity(isEnabled ? 1 : 0.45)
-            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.95 : 1)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1)
             .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
