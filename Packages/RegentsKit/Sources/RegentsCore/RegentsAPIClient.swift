@@ -10,11 +10,13 @@ public struct RegentsAPIClient: Sendable {
     private struct EmptyBody: Encodable {}
     private struct IgnoredResponse: Decodable {}
 
+    public static let defaultSession: URLSession = RegentsHTTP.ephemeralNoRedirectSession()
+
     public let baseURL: URL
     private let tokenProvider: TokenProvider
     private let loadData: DataLoader
 
-    public init(baseURL: URL, tokenProvider: @escaping TokenProvider, session: URLSession = .shared) {
+    public init(baseURL: URL, tokenProvider: @escaping TokenProvider, session: URLSession = RegentsAPIClient.defaultSession) {
         self.baseURL = baseURL
         self.tokenProvider = tokenProvider
         self.loadData = { try await session.data(for: $0) }
@@ -202,12 +204,15 @@ public struct RegentsAPIClient: Sendable {
     }
 
     public func preparePaymentRequest(id: String, walletAddress: EVMAddress) async throws(RegentsAPIError) -> PreparedUsdcTransfer {
+        try await preparePaymentRequestWithPolicy(id: id, walletAddress: walletAddress).walletAction
+    }
+
+    public func preparePaymentRequestWithPolicy(id: String, walletAddress: EVMAddress) async throws(RegentsAPIError) -> PreparePaymentRequestResponse {
         struct Body: Encodable { let walletAddress: String }
-        let res: PreparePaymentRequestResponse = try await send(
+        return try await send(
             "POST", "/mobile/payment-requests/\(RegentsHTTP.encodedPathComponent(id))/prepare",
             body: Body(walletAddress: walletAddress.rawValue)
         )
-        return res.walletAction
     }
 
     public func confirmPaymentRequestPaid(id: String, txHash: String, walletAccessToken: String) async throws(RegentsAPIError) -> MobilePaymentRequest {

@@ -376,3 +376,45 @@ test('spend policy is wired into payment request prepare (blocks paused, evaluat
   assert.equal(prepared2.body.policyEvaluation.decision, 'require_face_id');
   assert.equal(prepared2.body.policyEvaluation.reason, 'exceeds_daily_limit');
 });
+
+test('spendPolicies.recordSpend is atomic under concurrent Redis CAS writes', async () => {
+  const redisData = new Map<string, string>();
+  const fakeRedis = {
+    async get(key: string) {
+      return redisData.get(key) ?? null;
+    },
+    async set(key: string, value: string) {
+      redisData.set(key, value);
+      return 'OK';
+    },
+    async eval(_script: string, options: { keys: string[]; arguments: string[] }) {
+      const key = options.keys[0]!;
+      const expected = options.arguments[0]!;
+      const next = options.arguments[1]!;
+      if ((redisData.get(key) ?? '') !== expected) return 0;
+      redisData.set(key, next);
+      return 1;
+    },
+  };
+
+  const nowMs = Date.parse('2026-12-07T12:00:00.000Z');
+  const store = createSpendPolicyStore({ redis: fakeRedis, now: () => nowMs });
+  await store.upsert('did:privy:alice', {
+    subjectId: 'agent-1',
+    subjectName: 'Muse',
+    subjectKind: 'agent',
+    dailyAutoApproveLimitMicroUSDC: 100_000_000,
+    faceIdThresholdMicroUSDC: 50_000_000,
+    isPaused: false,
+  });
+
+  await Promise.all([
+    store.recordSpend('did:privy:alice', 'agent-1', 1_000_000),
+    store.recordSpend('did:privy:alice', 'agent-1', 2_000_000),
+    store.recordSpend('did:privy:alice', 'agent-1', 3_000_000),
+    store.recordSpend('did:privy:alice', 'agent-1', 4_000_000),
+  ]);
+
+  const finalPolicy = await store.get('did:privy:alice', 'agent-1');
+  assert.equal(finalPolicy?.spentTodayMicroUSDC, 10_000_000);
+});

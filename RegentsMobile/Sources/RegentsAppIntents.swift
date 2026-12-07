@@ -22,14 +22,17 @@ final class RegentsAppRouteRelay {
 
     func attach(model: AppModel) {
         self.model = model
-        if let pending = pendingRoute {
-            pendingRoute = nil
-            apply(pending, on: model)
-        }
+        flushIfUnlocked()
+    }
+
+    func flushIfUnlocked() {
+        guard let model, !model.isAppLocked, let pending = pendingRoute else { return }
+        pendingRoute = nil
+        apply(pending, on: model)
     }
 
     func dispatch(_ route: RegentsAppRoute) {
-        if let model {
+        if let model, !model.isAppLocked {
             apply(route, on: model)
         } else {
             pendingRoute = route
@@ -39,6 +42,9 @@ final class RegentsAppRouteRelay {
     func walletSummaryDialog() -> String {
         guard let model else {
             return "Open Regents to view your Base Wallet balance."
+        }
+        if model.isAppLocked {
+            return "Unlock Regents to view your Base Wallet balance."
         }
         guard model.wallet.isSignedIn else {
             return "You are not signed in to Regents Wallet yet."
@@ -56,6 +62,9 @@ final class RegentsAppRouteRelay {
     func pendingRequestsDialog() -> String {
         guard let model else {
             return "Opening payment requests in Regents."
+        }
+        if model.isAppLocked {
+            return "Unlock Regents to review agent payment requests."
         }
         let count = model.wallet.waitingPaymentRequestCount
         if count == 0 {

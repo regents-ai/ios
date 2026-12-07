@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { defaultRegentsBridgeFetcher } from './mobileAccount.js';
 import { localMobileAgentsKv } from './mobileAgents.js';
 import { createQrAuthStore, type QrAuthFileState } from './qrAuth.js';
 import { AGENT_WALLET, memoryEntriesStore, PROOF_HEADERS, routeRequester } from './routeHarness.testing.js';
@@ -74,7 +75,7 @@ test('GET /mobile/account falls back gracefully when upstream regents.sh bridge 
 
   const challenge = await qrAuthStore.createChallenge({
     target: 'cloak_mac',
-    origin: 'https://cloak.local',
+    origin: 'https://cloak.regents.sh',
     deviceName: 'MacBook Pro',
     ownerUserId: 'did:privy:clx12345678',
   });
@@ -175,4 +176,23 @@ test('GET /mobile/account merges regents.sh bridge identity and Keyfleet Key bad
   assert.equal(account.linkedWallets.length, 2);
   assert.equal(account.linkedWallets[1].address, LINKED_EOA);
   assert.equal(account.linkedWallets[1].kind, 'hardware');
+});
+
+test('defaultRegentsBridgeFetcher rejects cleartext HTTP REGENTS_BRIDGE_URL in release runtime', async () => {
+  const prevRelease = process.env.REGENTS_RELEASE;
+  process.env.REGENTS_RELEASE = 'true';
+  try {
+    const result = await defaultRegentsBridgeFetcher({
+      bridgeBaseUrl: 'http://regents.sh',
+      authorizationHeader: 'Bearer secret-token',
+      userId: 'did:privy:sean',
+    });
+    assert.equal(result, null);
+  } finally {
+    if (prevRelease === undefined) {
+      delete process.env.REGENTS_RELEASE;
+    } else {
+      process.env.REGENTS_RELEASE = prevRelease;
+    }
+  }
 });

@@ -230,7 +230,25 @@ public struct PreparedUsdcTransfer: Codable, Sendable, Equatable {
     }
 }
 
+public struct ServerSpendPolicyEvaluation: Codable, Sendable, Equatable {
+    public let decision: SpendPolicyDecision.WireCode
+    public let reason: String
+    public let requiresFaceId: Bool
+    public let remainingDailyAutoApproveMicroUSDC: UInt64
+
+    public init(decision: SpendPolicyDecision.WireCode, reason: String, requiresFaceId: Bool, remainingDailyAutoApproveMicroUSDC: UInt64) {
+        self.decision = decision
+        self.reason = reason
+        self.requiresFaceId = requiresFaceId
+        self.remainingDailyAutoApproveMicroUSDC = remainingDailyAutoApproveMicroUSDC
+    }
+}
+
 public struct PreparePaymentRequestResponse: Decodable, Sendable, Equatable {
     public let walletAction: PreparedUsdcTransfer
-    enum CodingKeys: String, CodingKey { case walletAction = "wallet_action" }
+    public let policyEvaluation: ServerSpendPolicyEvaluation?
+    enum CodingKeys: String, CodingKey {
+        case walletAction = "wallet_action"
+        case policyEvaluation
+    }
 }

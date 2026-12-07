@@ -50,6 +50,7 @@ public struct TransferExecutionResult: Sendable, Equatable {
 public enum RegentsWalletError: Error, LocalizedError, Sendable {
     case notConfigured, notSignedIn, walletNotReady, invalidPreparedAction
     case userOperationFailed(String), signatureDeclined, walletAccessTokenUnavailable
+    case spendPolicyDenied(String)
 
     public var errorDescription: String? {
         switch self {
@@ -60,6 +61,7 @@ public enum RegentsWalletError: Error, LocalizedError, Sendable {
         case .userOperationFailed(let status): "Base transfer did not complete (\(status))."
         case .signatureDeclined: "You canceled wallet approval."
         case .walletAccessTokenUnavailable: "Could not read your wallet access token. Sign in again."
+        case .spendPolicyDenied(let message): message
         }
     }
 }

@@ -1,3 +1,4 @@
+import OSLog
 import QuartzCore
 import RegentsCore
 import RegentsInkling
@@ -23,9 +24,16 @@ struct RegentsMobileApp: App {
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
+    private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "App")
+
     init() {
-        guard let title = UIFont(name: "Archivo-ExpandedMedium", size: 14 * 1.05) else {
-            preconditionFailure("Archivo-ExpandedMedium is missing from the app bundle")
+        let size: CGFloat = 14 * 1.05
+        let title: UIFont
+        if let bundled = UIFont(name: "Archivo-ExpandedMedium", size: size) {
+            title = bundled
+        } else {
+            Self.logger.warning("Archivo-ExpandedMedium is missing from the app bundle; falling back to system font")
+            title = UIFont.systemFont(ofSize: size, weight: .medium)
         }
         UINavigationBar.appearance().titleTextAttributes = [
             .font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: title), .foregroundColor: UIColor(Color.regentChrome),
@@ -45,9 +53,10 @@ struct RegentsMobileApp: App {
                     appDelegate.attach(model: model); RegentsAppRouteRelay.shared.attach(model: model)
                     model.networkMonitor.startIfNeeded()
                     model.router.refreshHomeScreenQuickActions(waitingPaymentRequestCount: model.wallet.waitingPaymentRequestCount)
+                    if model.isAppLocked { Task { await model.unlockAppWithBiometrics() } }
                     await model.bootstrap(); await model.chat.ingestSharedInbox(); model.syncWidgets()
                 }
-                .onOpenURL { if model.allowsLiveActions { model.router.handleIncomingURL($0, chat: model.chat, wallet: model.wallet, cloak: model.cloak) } }
+                .onOpenURL { model.handleIncomingURL($0) }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in Task { await model.chat.handleMemoryWarning() } }
                 .onChange(of: scenePhase) { _, newPhase in
                     guard model.allowsLiveActions else { return }
@@ -71,17 +80,17 @@ struct RegentsMobileApp: App {
         }
         .commands {
             CommandGroup(after: .newItem) {
-                Button("New Private Chat") { model.router.selectedTab = .chat; _ = model.chat.createNewThread(route: .onDeviceInkling(effort: .medium)) }.keyboardShortcut("n", modifiers: .command)
-                Button("Quick Actions") { var tx = Transaction(); tx.disablesAnimations = true; withTransaction(tx) { model.router.present(.commandPalette) } }.keyboardShortcut("k", modifiers: .command)
+                Button("New Private Chat") { guard !model.isAppLocked else { return }; model.router.selectedTab = .chat; _ = model.chat.createNewThread(route: .onDeviceInkling(effort: .medium)) }.keyboardShortcut("n", modifiers: .command).disabled(model.isAppLocked)
+                Button("Quick Actions") { guard !model.isAppLocked else { return }; var tx = Transaction(); tx.disablesAnimations = true; withTransaction(tx) { model.router.present(.commandPalette) } }.keyboardShortcut("k", modifiers: .command).disabled(model.isAppLocked)
             }
             CommandMenu("Navigate") {
-                Button("Chat") { model.router.selectedTab = .chat }.keyboardShortcut("1", modifiers: .command)
-                Button("Base Wallet") { model.router.selectedTab = .wallet }.keyboardShortcut("2", modifiers: .command)
-                Button("Agents") { model.router.selectedTab = .agents }.keyboardShortcut("3", modifiers: .command)
-                Button("Requests") { model.router.selectedTab = .requests }.keyboardShortcut("4", modifiers: .command)
+                Button("Chat") { guard !model.isAppLocked else { return }; model.router.selectedTab = .chat }.keyboardShortcut("1", modifiers: .command).disabled(model.isAppLocked)
+                Button("Base Wallet") { guard !model.isAppLocked else { return }; model.router.selectedTab = .wallet }.keyboardShortcut("2", modifiers: .command).disabled(model.isAppLocked)
+                Button("Agents") { guard !model.isAppLocked else { return }; model.router.selectedTab = .agents }.keyboardShortcut("3", modifiers: .command).disabled(model.isAppLocked)
+                Button("Requests") { guard !model.isAppLocked else { return }; model.router.selectedTab = .requests }.keyboardShortcut("4", modifiers: .command).disabled(model.isAppLocked)
                 Divider()
-                Button(model.universalPrivacy.isPrivacyModeEnabled ? "Disable Privacy Mode" : "Enable Privacy Mode") { model.universalPrivacy.isPrivacyModeEnabled.toggle() }.keyboardShortcut("h", modifiers: [.command, .shift])
-                Button("Settings") { var tx = Transaction(); tx.disablesAnimations = true; withTransaction(tx) { model.router.present(.settings) } }.keyboardShortcut(",", modifiers: .command)
+                Button(model.universalPrivacy.isPrivacyModeEnabled ? "Disable Privacy Mode" : "Enable Privacy Mode") { guard !model.isAppLocked else { return }; model.universalPrivacy.isPrivacyModeEnabled.toggle() }.keyboardShortcut("h", modifiers: [.command, .shift]).disabled(model.isAppLocked)
+                Button("Settings") { guard !model.isAppLocked else { return }; var tx = Transaction(); tx.disablesAnimations = true; withTransaction(tx) { model.router.present(.settings) } }.keyboardShortcut(",", modifiers: .command).disabled(model.isAppLocked)
             }
         }
     }
@@ -244,17 +253,23 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
 
     func attach(model: AppModel) {
         self.appModel = model
-        if let id = pendingRampNotification { model.router.openRampReceipt(id: id); pendingRampNotification = nil }
-        if let t = pendingQuickActionType { model.router.handleQuickAction(type: t, chat: model.chat, wallet: model.wallet, cloak: model.cloak); pendingQuickActionType = nil }
+        if let id = pendingRampNotification {
+            if let url = URL(string: "regentsmobile://wallet?rampId=\(id.uuidString)") { model.handleIncomingURL(url) }
+            pendingRampNotification = nil
+        }
+        if let t = pendingQuickActionType {
+            if let action = RegentQuickAction(rawValue: t) { model.handleIncomingURL(action.deepLinkURL) }
+            pendingQuickActionType = nil
+        }
         let pay = UNNotificationAction(identifier: "PAY_REQUEST", title: "Review & Pay", options: [.foreground, .authenticationRequired])
-        let dec = UNNotificationAction(identifier: "DECLINE_REQUEST", title: "Decline", options: [.destructive])
+        let dec = UNNotificationAction(identifier: "DECLINE_REQUEST", title: "Decline", options: [.destructive, .authenticationRequired])
         let center = UNUserNotificationCenter.current()
         center.setNotificationCategories([UNNotificationCategory(identifier: "payment_request", actions: [pay, dec], intentIdentifiers: [], options: [])])
         Task { if [.authorized, .provisional, .ephemeral].contains(await center.notificationSettings().authorizationStatus) { UIApplication.shared.registerForRemoteNotifications() } }
     }
 
     func routeQuickAction(_ item: UIApplicationShortcutItem) {
-        if let model = appModel { model.router.handleQuickAction(type: item.type, chat: model.chat, wallet: model.wallet, cloak: model.cloak) }
+        if let model = appModel, let action = RegentQuickAction(rawValue: item.type) { model.handleIncomingURL(action.deepLinkURL) }
         else { pendingQuickActionType = item.type }
     }
 

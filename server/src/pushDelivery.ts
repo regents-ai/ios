@@ -2,12 +2,44 @@ import { importPKCS8, SignJWT } from 'jose';
 
 export type PushPlatform = 'ios' | 'android';
 
+export const MAX_PUSH_TOKENS_PER_USER = 10;
+
 export type PushTokenRecord = {
   token: string;
   platform: PushPlatform | string;
   tokenType: 'native';
   updatedAt: number;
 };
+
+export function isValidNativePushToken(platform: PushPlatform, token: string): boolean {
+  if (platform === 'ios') {
+    return /^[a-fA-F0-9]{64,200}$/.test(token);
+  }
+  return token.length >= 20 && token.length <= 4096 && /^[A-Za-z0-9:_-]+$/.test(token);
+}
+
+export function parseStoredPushTokens(raw: string): PushTokenRecord[] {
+  const parsed = JSON.parse(raw) as PushTokenRecord | PushTokenRecord[];
+  if (Array.isArray(parsed)) {
+    return parsed.filter((item) => item && typeof item.token === 'string' && item.token.length > 0);
+  }
+  if (parsed && typeof parsed.token === 'string' && parsed.token.length > 0) {
+    return [parsed];
+  }
+  return [];
+}
+
+export function upsertPushTokenRecord(
+  existing: PushTokenRecord[],
+  record: PushTokenRecord,
+  maxTokens: number = MAX_PUSH_TOKENS_PER_USER,
+): PushTokenRecord[] {
+  const filtered = existing.filter(
+    (item) => !(item.platform === record.platform && item.token === record.token),
+  );
+  filtered.unshift(record);
+  return filtered.slice(0, maxTokens);
+}
 
 export type ApnsProvider = {
   send(notification: unknown, token: string): Promise<{ sent?: unknown[]; failed?: unknown[] }>;
@@ -301,4 +333,21 @@ export async function sendPushNotification(
   if (result.failed && result.failed.length > 0) {
     throw new Error('APNs rejected the notification.');
   }
+}
+
+export async function sendPushToUserDevices(
+  tokens: PushTokenRecord[],
+  input: PushNotificationInput,
+  deps: PushDeliveryDeps = {},
+): Promise<{ delivered: number; failed: number }> {
+  const results = await Promise.allSettled(
+    tokens.map((record) => sendPushNotification(record, input, deps)),
+  );
+  let delivered = 0;
+  let failed = 0;
+  for (const outcome of results) {
+    if (outcome.status === 'fulfilled') delivered += 1;
+    else failed += 1;
+  }
+  return { delivered, failed };
 }

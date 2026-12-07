@@ -7,28 +7,32 @@ import RegentsCore
 // MARK: - Hugging Face Checkpoint Metadata
 
 public struct InklingCheckpointSpec: Sendable, Equatable {
+    public static let pinnedInkling2MiniRevision = "5e4fec653bd6de51ff10bb5e1e11b4bdbe09fb45"
+
     public let repoID: String
+    public let revision: String
     public let localFolderName: String
     public let minimumFreeDiskBytes: Int64
     public let requiredFiles: [String]
 
-    public init(repoID: String, localFolderName: String, minimumFreeDiskBytes: Int64, requiredFiles: [String]) {
-        self.repoID = repoID; self.localFolderName = localFolderName
+    public init(repoID: String, revision: String = "main", localFolderName: String, minimumFreeDiskBytes: Int64, requiredFiles: [String]) {
+        self.repoID = repoID; self.revision = revision; self.localFolderName = localFolderName
         self.minimumFreeDiskBytes = minimumFreeDiskBytes; self.requiredFiles = requiredFiles
     }
 
     public static let inkling2Mini = InklingCheckpointSpec(
         repoID: "shinmegamiboson/Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB",
+        revision: pinnedInkling2MiniRevision,
         localFolderName: "inkling-2-mini-3.9-5.6gb",
         minimumFreeDiskBytes: 13_000_000_000,
         requiredFiles: ["config.json", "split.json", "tokenizer.json", "tokenizer_config.json", "head_packed.safetensors", "head_meta.json"]
     )
 
-    public var treeAPIURL: URL { URL(string: "https://huggingface.co/api/models/\(repoID)/tree/main?recursive=true")! }
+    public var treeAPIURL: URL { URL(string: "https://huggingface.co/api/models/\(repoID)/tree/\(revision)?recursive=true")! }
 
     public func resolveURL(for relativePath: String) -> URL? {
         let encoded = relativePath.split(separator: "/").compactMap { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) }.joined(separator: "/")
-        return URL(string: "https://huggingface.co/\(repoID)/resolve/main/\(encoded)")
+        return URL(string: "https://huggingface.co/\(repoID)/resolve/\(revision)/\(encoded)")
     }
 }
 
@@ -37,11 +41,22 @@ public struct HuggingFaceTreeEntry: Codable, Sendable, Equatable {
 
     public let type: String
     public let path: String
+    public let oid: String?
     public let size: Int64?
     public let lfs: LFSInfo?
 
+    public init(type: String, path: String, oid: String? = nil, size: Int64? = nil, lfs: LFSInfo? = nil) {
+        self.type = type; self.path = path; self.oid = oid; self.size = size; self.lfs = lfs
+    }
+
     public var expectedByteCount: Int64 { lfs?.size ?? size ?? 0 }
     public var expectedSHA256: String? { lfs?.oid.lowercased() }
+    public var expectedGitBlobSHA1: String? {
+        guard lfs == nil, let raw = oid?.lowercased(), raw.count == 40,
+              raw.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }) else { return nil }
+        return raw
+    }
+    public var isJSONFile: Bool { path.lowercased().hasSuffix(".json") }
     public var isDownloadableFile: Bool { type == "file" && !path.isEmpty && !path.hasPrefix(".") }
 }
 
@@ -88,7 +103,8 @@ public enum InklingModelError: Error, LocalizedError, Sendable, Equatable {
     case httpFailure(file: String, statusCode: Int)
     case checksumMismatch(file: String, expected: String, actual: String)
     case sizeMismatch(file: String, expected: Int64, actual: Int64)
-    case missingRequiredFiles([String]), cancelled
+    case invalidJSON(file: String)
+    case missingRequiredFiles([String]), cancelled, localOnlyBlocked
 
     public var errorDescription: String? {
         switch self {
@@ -100,8 +116,10 @@ public enum InklingModelError: Error, LocalizedError, Sendable, Equatable {
         case .httpFailure(let file, let statusCode): "Download failed for \(file) (HTTP \(statusCode))."
         case .checksumMismatch(let file, _, _): "Integrity check failed for \(file). Re-run download to repair."
         case .sizeMismatch(let file, let expected, let actual): "Size mismatch for \(file) (expected \(expected) bytes, got \(actual))."
+        case .invalidJSON(let file): "Checkpoint metadata file \(file) is corrupted JSON."
         case .missingRequiredFiles(let missing): "Checkpoint is incomplete; missing: \(missing.joined(separator: ", "))."
         case .cancelled: "Model download paused."
+        case .localOnlyBlocked: "Model downloads are blocked while Allowed Connections is set to 'On this iPhone only'."
         }
     }
 }
@@ -184,7 +202,7 @@ public struct InklingModelStorage: Sendable {
         var totalBytes: Int64 = 0
         var fileCount = 0
         if let enumerator = fm.enumerator(at: dir, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]) {
-            for case let url as URL in enumerator where !url.lastPathComponent.hasSuffix(".part") {
+            for case let url as URL in enumerator where !url.lastPathComponent.hasSuffix(".part") && !url.lastPathComponent.hasSuffix(".resume") {
                 let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
                 if values?.isRegularFile == true {
                     fileCount += 1
@@ -214,6 +232,47 @@ public struct InklingModelStorage: Sendable {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Computes Git blob SHA-1 (`"blob <bytes>\0" + content`) for verifying non-LFS Hugging Face files.
+    public static func streamingGitBlobSHA1Hex(of fileURL: URL, chunkSize: Int = 1_048_576) throws -> String {
+        let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let size = (attrs[.size] as? Int64) ?? 0
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = Insecure.SHA1()
+        hasher.update(data: Data("blob \(size)\0".utf8))
+        while true {
+            let chunk: Data? = try autoreleasepool { try handle.read(upToCount: chunkSize) }
+            guard let chunk, !chunk.isEmpty else { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Verifies a file matches its Hugging Face tree entry (LFS SHA-256, non-LFS Git blob SHA-1, size, and JSON validity).
+    public static func verifyDownloadedFile(at fileURL: URL, entry: HuggingFaceTreeEntry) throws {
+        let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let actualSize = (attrs[.size] as? Int64) ?? 0
+        if entry.expectedByteCount > 0 && actualSize != entry.expectedByteCount {
+            throw InklingModelError.sizeMismatch(file: entry.path, expected: entry.expectedByteCount, actual: actualSize)
+        }
+        if let expectedSHA = entry.expectedSHA256 {
+            let actualSHA = try streamingSHA256Hex(of: fileURL)
+            guard actualSHA == expectedSHA else {
+                throw InklingModelError.checksumMismatch(file: entry.path, expected: expectedSHA, actual: actualSHA)
+            }
+        } else if let expectedBlob = entry.expectedGitBlobSHA1 {
+            let actualBlob = try streamingGitBlobSHA1Hex(of: fileURL)
+            guard actualBlob == expectedBlob else {
+                throw InklingModelError.checksumMismatch(file: entry.path, expected: expectedBlob, actual: actualBlob)
+            }
+        }
+        if entry.isJSONFile {
+            let data = try Data(contentsOf: fileURL)
+            do { _ = try JSONSerialization.jsonObject(with: data) }
+            catch { throw InklingModelError.invalidJSON(file: entry.path) }
+        }
+    }
+
     public func deleteInstalledFiles() throws {
         let fm = FileManager.default
         if fm.fileExists(atPath: modelDirectory.path) { try fm.removeItem(at: modelDirectory) }
@@ -228,29 +287,52 @@ public actor InklingModelManager {
     private static let maxConcurrentDownloads = 4
 
     public nonisolated let storage: InklingModelStorage
-    private let session: URLSession
+    private let manifestSession: URLSession
+    private let downloadSession: URLSession
+    private let backgroundCoordinator: BackgroundDownloadCoordinator?
+    private var allowedConnections: AllowedConnectionsPolicy = .cloudAllowed
     private var activeTask: Task<Void, Never>?
     private var state: InklingModelInstallState
     private var continuations: [UUID: AsyncStream<InklingModelInstallState>.Continuation] = [:]
-    private var backgroundCompletionHandler: (@Sendable () -> Void)?
 
     public init(storage: InklingModelStorage = .defaultApplicationSupport(), session: URLSession? = nil) {
         self.storage = storage
         if let session {
-            self.session = session
+            self.manifestSession = session
+            self.downloadSession = session
+            self.backgroundCoordinator = nil
         } else {
-            let config = URLSessionConfiguration.default
-            config.waitsForConnectivity = true
-            config.allowsExpensiveNetworkAccess = true
-            config.allowsConstrainedNetworkAccess = true
-            config.httpMaximumConnectionsPerHost = 6
-            config.urlCache = nil
-            config.requestCachePolicy = .reloadIgnoringLocalCacheData
-            config.timeoutIntervalForRequest = 60
-            config.timeoutIntervalForResource = 60 * 60
-            self.session = URLSession(configuration: config)
+            let manifestConfig = URLSessionConfiguration.ephemeral
+            manifestConfig.httpCookieStorage = nil
+            manifestConfig.httpShouldSetCookies = false
+            manifestConfig.urlCache = nil
+            manifestConfig.waitsForConnectivity = true
+            manifestConfig.timeoutIntervalForRequest = 60
+            self.manifestSession = URLSession(configuration: manifestConfig)
+
+            let coordinator = BackgroundDownloadCoordinator()
+            let bgConfig = URLSessionConfiguration.background(withIdentifier: Self.backgroundSessionIdentifier)
+            bgConfig.isDiscretionary = false
+            bgConfig.sessionSendsLaunchEvents = true
+            bgConfig.waitsForConnectivity = true
+            bgConfig.allowsExpensiveNetworkAccess = true
+            bgConfig.allowsConstrainedNetworkAccess = true
+            bgConfig.httpMaximumConnectionsPerHost = 6
+            bgConfig.urlCache = nil
+            bgConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
+            bgConfig.timeoutIntervalForRequest = 60
+            bgConfig.timeoutIntervalForResource = 60 * 60
+            self.backgroundCoordinator = coordinator
+            self.downloadSession = URLSession(configuration: bgConfig, delegate: coordinator, delegateQueue: nil)
         }
         self.state = storage.inspectInstalledState()
+    }
+
+    public func setAllowedConnections(_ policy: AllowedConnectionsPolicy) {
+        allowedConnections = policy
+        if policy == .localOnly && activeTask != nil {
+            pauseDownload()
+        }
     }
 
     public func currentState() -> InklingModelInstallState { state }
@@ -281,11 +363,18 @@ public actor InklingModelManager {
 
     public func registerBackgroundEventsCompletionHandler(identifier: String, completionHandler: @escaping @Sendable () -> Void) {
         guard identifier == Self.backgroundSessionIdentifier else { completionHandler(); return }
-        backgroundCompletionHandler = completionHandler
-        if activeTask == nil { backgroundCompletionHandler?(); backgroundCompletionHandler = nil }
+        if let coordinator = backgroundCoordinator {
+            coordinator.setBackgroundEventsCompletionHandler(completionHandler)
+        } else if activeTask == nil {
+            completionHandler()
+        }
     }
 
     public func startDownload() {
+        guard allowedConnections != .localOnly else {
+            updateState(.failed(InklingModelError.localOnlyBlocked.localizedDescription))
+            return
+        }
         guard activeTask == nil else { return }
         activeTask = Task { await self.runDownloadPipeline(); self.finishActiveTask() }
     }
@@ -352,8 +441,9 @@ public actor InklingModelManager {
         updateState(storage.inspectInstalledState())
     }
 
-    /// Re-verifies every installed LFS shard on disk against Hugging Face's SHA-256 manifest.
+    /// Re-verifies every installed checkpoint file on disk against Hugging Face's pinned manifest.
     public func verifyInstalledCheckpoint() async throws -> Int {
+        guard allowedConnections != .localOnly else { throw InklingModelError.localOnlyBlocked }
         guard !state.isActive else { return 0 }
         updateState(.checkingManifest)
         do {
@@ -365,12 +455,9 @@ public actor InklingModelManager {
                 guard FileManager.default.fileExists(atPath: dst.path) else {
                     throw InklingModelError.missingRequiredFiles([entry.path])
                 }
-                if let expectedSHA = entry.expectedSHA256 {
-                    let actualSHA = try InklingModelStorage.streamingSHA256Hex(of: dst)
-                    guard actualSHA == expectedSHA else {
-                        throw InklingModelError.checksumMismatch(file: entry.path, expected: expectedSHA, actual: actualSHA)
-                    }
-                }
+                try await Task.detached(priority: .utility) {
+                    try InklingModelStorage.verifyDownloadedFile(at: dst, entry: entry)
+                }.value
                 verified += 1
             }
             updateState(storage.inspectInstalledState())
@@ -391,12 +478,11 @@ public actor InklingModelManager {
 
     private func finishActiveTask() {
         activeTask = nil
-        backgroundCompletionHandler?()
-        backgroundCompletionHandler = nil
     }
 
     private func runDownloadPipeline() async {
         do {
+            guard allowedConnections != .localOnly else { throw InklingModelError.localOnlyBlocked }
             updateState(.checkingManifest)
             try storage.ensureModelDirectoryExcludedFromBackup()
 
@@ -423,7 +509,10 @@ public actor InklingModelManager {
                 try fm.createDirectory(at: parent, withIntermediateDirectories: true)
                 try storage.markExcludedFromBackup(parent)
 
-                if isFileAlreadyComplete(at: destination, entry: entry) {
+                let complete = await Task.detached(priority: .utility) {
+                    Self.isFileAlreadyComplete(at: destination, entry: entry)
+                }.value
+                if complete {
                     alreadyCompletedBytes += entry.expectedByteCount
                     alreadyCompletedFiles += 1
                 } else {
@@ -438,7 +527,8 @@ public actor InklingModelManager {
             )
             updateState(.downloading(tracker.snapshot(currentFile: pending.first?.entry.path ?? "")))
 
-            let session = self.session
+            let downloadSession = self.downloadSession
+            let coordinator = self.backgroundCoordinator
             let storage = self.storage
             let emitProgress: @Sendable (InklingDownloadProgress) -> Void = { [weak self] progress in
                 Task { await self?.updateState(.downloading(progress)) }
@@ -450,8 +540,8 @@ public actor InklingModelManager {
                     guard let item = iterator.next() else { return }
                     group.addTask {
                         try await Self.downloadAndVerifyFile(
-                            entry: item.entry, destination: item.destination, session: session,
-                            storage: storage, tracker: tracker, emitProgress: emitProgress
+                            entry: item.entry, destination: item.destination, session: downloadSession,
+                            coordinator: coordinator, storage: storage, tracker: tracker, emitProgress: emitProgress
                         )
                     }
                 }
@@ -478,11 +568,12 @@ public actor InklingModelManager {
     }
 
     public func fetchManifest() async throws -> [HuggingFaceTreeEntry] {
+        guard allowedConnections != .localOnly else { throw InklingModelError.localOnlyBlocked }
         var request = URLRequest(url: storage.spec.treeAPIURL)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await manifestSession.data(for: request)
         guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
-            throw InklingModelError.httpFailure(file: "tree/main", statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0)
+            throw InklingModelError.httpFailure(file: "tree/\(storage.spec.revision)", statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0)
         }
         return try RegentsJSON.decode([HuggingFaceTreeEntry].self, from: data)
             .filter(\.isDownloadableFile)
@@ -499,18 +590,19 @@ public actor InklingModelManager {
         }
     }
 
-    private func isFileAlreadyComplete(at url: URL, entry: HuggingFaceTreeEntry) -> Bool {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = attrs[.size] as? Int64 else { return false }
-        if entry.expectedByteCount > 0 && size != entry.expectedByteCount { return false }
-        if let expectedSHA = entry.expectedSHA256 {
-            return (try? InklingModelStorage.streamingSHA256Hex(of: url)) == expectedSHA
+    private nonisolated static func isFileAlreadyComplete(at url: URL, entry: HuggingFaceTreeEntry) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        do {
+            try InklingModelStorage.verifyDownloadedFile(at: url, entry: entry)
+            return true
+        } catch {
+            return false
         }
-        return size > 0
     }
 
     private static func downloadAndVerifyFile(
-        entry: HuggingFaceTreeEntry, destination: URL, session: URLSession, storage: InklingModelStorage,
+        entry: HuggingFaceTreeEntry, destination: URL, session: URLSession,
+        coordinator: BackgroundDownloadCoordinator?, storage: InklingModelStorage,
         tracker: DownloadProgressTracker, emitProgress: @escaping @Sendable (InklingDownloadProgress) -> Void
     ) async throws {
         try Task.checkCancellation()
@@ -519,55 +611,198 @@ public actor InklingModelManager {
         }
 
         let partURL = destination.appendingPathExtension("part")
+        let resumeURL = destination.appendingPathExtension("resume")
         let fm = FileManager.default
         let filePath = entry.path
 
-        let delegate = FileDownloadProgressDelegate { written in
-            if let progress = tracker.recordInFlight(file: filePath, bytesWritten: written) { emitProgress(progress) }
-        }
-
-        var request = URLRequest(url: remoteURL)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-
-        let (tempURL, response): (URL, URLResponse)
-        do { (tempURL, response) = try await session.download(for: request, delegate: delegate) }
-        catch { tracker.clearInFlight(file: filePath); throw error }
-
-        guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
-            tracker.clearInFlight(file: filePath)
-            try? fm.removeItem(at: tempURL)
-            throw InklingModelError.httpFailure(file: filePath, statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0)
-        }
-
-        try Task.checkCancellation()
-        if fm.fileExists(atPath: partURL.path) { try? fm.removeItem(at: partURL) }
-        try fm.moveItem(at: tempURL, to: partURL)
-        try? storage.markExcludedFromBackup(partURL)
-
-        let actualSize = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
-        if entry.expectedByteCount > 0 && actualSize != entry.expectedByteCount {
-            tracker.clearInFlight(file: filePath)
-            try? fm.removeItem(at: partURL)
-            throw InklingModelError.sizeMismatch(file: filePath, expected: entry.expectedByteCount, actual: actualSize)
-        }
-
-        if let expectedSHA = entry.expectedSHA256 {
-            let actualSHA = try await Task.detached(priority: .utility) {
-                try InklingModelStorage.streamingSHA256Hex(of: partURL)
-            }.value
-            guard actualSHA == expectedSHA else {
+        if let coordinator {
+            let resumeData = try? Data(contentsOf: resumeURL)
+            try? fm.removeItem(at: resumeURL)
+            let onProgress: @Sendable (Int64) -> Void = { written in
+                if let progress = tracker.recordInFlight(file: filePath, bytesWritten: written) { emitProgress(progress) }
+            }
+            do {
+                try await coordinator.download(
+                    url: remoteURL, partURL: partURL, resumeURL: resumeURL, resumeData: resumeData,
+                    session: session, filePath: filePath, onProgress: onProgress
+                )
+            } catch {
                 tracker.clearInFlight(file: filePath)
-                try? fm.removeItem(at: partURL)
-                throw InklingModelError.checksumMismatch(file: filePath, expected: expectedSHA, actual: actualSHA)
+                throw error
+            }
+        } else {
+            let existingOffset = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
+            let delegate = FileDownloadProgressDelegate { written in
+                let totalWritten = existingOffset > 0 ? existingOffset + written : written
+                if let progress = tracker.recordInFlight(file: filePath, bytesWritten: totalWritten) { emitProgress(progress) }
+            }
+            var request = URLRequest(url: remoteURL)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            if existingOffset > 0 && (entry.expectedByteCount == 0 || existingOffset < entry.expectedByteCount) {
+                request.setValue("bytes=\(existingOffset)-", forHTTPHeaderField: "Range")
+            }
+
+            let (tempURL, response): (URL, URLResponse)
+            do { (tempURL, response) = try await session.download(for: request, delegate: delegate) }
+            catch { tracker.clearInFlight(file: filePath); throw error }
+
+            guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
+                tracker.clearInFlight(file: filePath)
+                try? fm.removeItem(at: tempURL)
+                throw InklingModelError.httpFailure(file: filePath, statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0)
+            }
+
+            try Task.checkCancellation()
+            if http.statusCode == 206 && existingOffset > 0 && fm.fileExists(atPath: partURL.path) {
+                try await Task.detached(priority: .utility) {
+                    let readHandle = try FileHandle(forReadingFrom: tempURL)
+                    let writeHandle = try FileHandle(forUpdating: partURL)
+                    defer { try? readHandle.close(); try? writeHandle.close(); try? FileManager.default.removeItem(at: tempURL) }
+                    try writeHandle.seekToEnd()
+                    while let chunk = try autoreleasepool(invoking: { try readHandle.read(upToCount: 1_048_576) }), !chunk.isEmpty {
+                        try writeHandle.write(contentsOf: chunk)
+                    }
+                }.value
+            } else {
+                if fm.fileExists(atPath: partURL.path) { try? fm.removeItem(at: partURL) }
+                try fm.moveItem(at: tempURL, to: partURL)
             }
         }
+        try? storage.markExcludedFromBackup(partURL)
 
+        do {
+            try await Task.detached(priority: .utility) {
+                try InklingModelStorage.verifyDownloadedFile(at: partURL, entry: entry)
+            }.value
+        } catch {
+            tracker.clearInFlight(file: filePath)
+            try? fm.removeItem(at: partURL)
+            try? fm.removeItem(at: resumeURL)
+            throw error
+        }
+
+        let actualSize = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
         if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
         try fm.moveItem(at: partURL, to: destination)
+        try? fm.removeItem(at: resumeURL)
         try storage.markExcludedFromBackup(destination)
 
         let reportedBytes = entry.expectedByteCount > 0 ? entry.expectedByteCount : actualSize
         emitProgress(tracker.markCompleted(file: filePath, bytes: reportedBytes))
+    }
+}
+
+private final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private struct ActiveJob {
+        let filePath: String
+        let partURL: URL
+        let resumeURL: URL
+        let onProgress: @Sendable (Int64) -> Void
+        let continuation: CheckedContinuation<Void, Error>
+        var finishedMoving = false
+        var moveError: Error?
+    }
+
+    private struct State {
+        var jobs: [Int: ActiveJob] = [:]
+        var bgCompletionHandler: (@Sendable () -> Void)?
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func setBackgroundEventsCompletionHandler(_ handler: @escaping @Sendable () -> Void) {
+        state.withLock { $0.bgCompletionHandler = handler }
+    }
+
+    func download(
+        url: URL, partURL: URL, resumeURL: URL, resumeData: Data?,
+        session: URLSession, filePath: String, onProgress: @escaping @Sendable (Int64) -> Void
+    ) async throws {
+        let task: URLSessionDownloadTask
+        if let resumeData, !resumeData.isEmpty {
+            task = session.downloadTask(withResumeData: resumeData)
+        } else {
+            var request = URLRequest(url: url)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            task = session.downloadTask(with: request)
+        }
+        let taskID = task.taskIdentifier
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                state.withLock {
+                    $0.jobs[taskID] = ActiveJob(filePath: filePath, partURL: partURL, resumeURL: resumeURL, onProgress: onProgress, continuation: continuation)
+                }
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel { data in
+                if let data, !data.isEmpty {
+                    try? data.write(to: resumeURL, options: .atomic)
+                }
+            }
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        let cb = state.withLock { $0.jobs[downloadTask.taskIdentifier]?.onProgress }
+        cb?(totalBytesWritten)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        let taskID = downloadTask.taskIdentifier
+        guard let partURL = state.withLock({ $0.jobs[taskID]?.partURL }) else { return }
+        let fm = FileManager.default
+        var moveError: Error?
+        if let http = downloadTask.response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
+            let filePath = state.withLock { $0.jobs[taskID]?.filePath ?? "" }
+            moveError = InklingModelError.httpFailure(file: filePath, statusCode: http.statusCode)
+        } else {
+            do {
+                if fm.fileExists(atPath: partURL.path) { try fm.removeItem(at: partURL) }
+                try fm.moveItem(at: location, to: partURL)
+            } catch {
+                moveError = error
+            }
+        }
+        let finalMoveError = moveError
+        state.withLock {
+            $0.jobs[taskID]?.finishedMoving = (finalMoveError == nil)
+            $0.jobs[taskID]?.moveError = finalMoveError
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let job = state.withLock { $0.jobs.removeValue(forKey: task.taskIdentifier) }
+        guard let job else { return }
+        if let error {
+            let nsErr = error as NSError
+            if let resume = nsErr.userInfo[NSURLSessionDownloadTaskResumeData] as? Data, !resume.isEmpty {
+                try? resume.write(to: job.resumeURL, options: .atomic)
+            }
+            if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+                job.continuation.resume(throwing: CancellationError())
+            } else {
+                job.continuation.resume(throwing: error)
+            }
+            return
+        }
+        if let moveError = job.moveError {
+            job.continuation.resume(throwing: moveError)
+        } else if job.finishedMoving {
+            job.continuation.resume()
+        } else {
+            let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+            job.continuation.resume(throwing: InklingModelError.httpFailure(file: job.filePath, statusCode: status))
+        }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        let handler = state.withLock { s -> (@Sendable () -> Void)? in
+            let h = s.bgCompletionHandler; s.bgCompletionHandler = nil; return h
+        }
+        handler?()
     }
 }
 

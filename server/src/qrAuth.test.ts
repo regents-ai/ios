@@ -111,7 +111,7 @@ test('QR auth enforces Face ID biometric check, strict single-use, owner binding
     userId: 'did:privy:alice',
     body: {
       target: 'cloak_mac',
-      origin: 'https://cloak.local',
+      origin: 'https://cloak.regents.sh',
       ttlSeconds: 60,
     },
   });
@@ -144,7 +144,7 @@ test('QR auth deny succeeds without biometricVerified and does not create a link
     method: 'POST',
     url: '/mobile/qr-auth/challenges',
     userId: 'did:privy:alice',
-    body: { target: 'cloak_mac', origin: 'https://cloak.local' },
+    body: { target: 'cloak_mac', origin: 'https://cloak.regents.sh' },
   });
   const challengeId: string = created.body.challenge.challengeId;
 
@@ -161,4 +161,83 @@ test('QR auth deny succeeds without biometricVerified and does not create a link
 
   const devices = await store.listLinkedDevices('did:privy:alice');
   assert.equal(devices.length, 0);
+});
+
+test('QR auth rejects client-supplied challengeId, untrusted origins, and races via atomic CAS', async () => {
+  const store = createQrAuthStore({ fileStore: memoryQrFileStore() });
+  const request = routeRequester(createQrAuthRoutes({ store }));
+
+  // Client-supplied challengeId is strictly rejected
+  const withClientId = await request({
+    method: 'POST',
+    url: '/mobile/qr-auth/challenges',
+    userId: 'did:privy:alice',
+    body: {
+      challengeId: 'qr_attacker_overwrite_1234',
+      target: 'regents_web',
+      origin: 'https://regents.sh',
+    },
+  });
+  assert.equal(withClientId.status, 400);
+
+  // Untrusted origins are rejected
+  for (const badOrigin of [
+    'http://regents.sh',
+    'https://evil.example.com',
+    'https://regents.sh.evil.com',
+    'https://cloak.local',
+    'https://user:pass@regents.sh',
+    'https://regents.sh:8443',
+  ]) {
+    const res = await request({
+      method: 'POST',
+      url: '/mobile/qr-auth/challenges',
+      userId: 'did:privy:alice',
+      body: { target: 'regents_web', origin: badOrigin },
+    });
+    assert.equal(res.status, 400, `Expected 400 for origin ${badOrigin}`);
+  }
+
+  // Simulated Redis Lua CAS ensures only one concurrent approval succeeds
+  const redisData = new Map<string, string>();
+  const fakeRedis = {
+    async get(key: string) {
+      return redisData.get(key) ?? null;
+    },
+    async set(key: string, value: string, options?: { PX?: number; NX?: boolean }) {
+      if (options?.NX && redisData.has(key)) return null;
+      redisData.set(key, value);
+      return 'OK';
+    },
+    async eval(_script: string, options: { keys: string[]; arguments: string[] }) {
+      const key = options.keys[0]!;
+      const expected = options.arguments[0]!;
+      const next = options.arguments[1]!;
+      if (redisData.get(key) !== expected) return 0;
+      redisData.set(key, next);
+      return 1;
+    },
+  };
+
+  const redisStore = createQrAuthStore({ redis: fakeRedis });
+  const created = await redisStore.createChallenge({
+    target: 'regents_web',
+    origin: 'https://app.regents.sh',
+    ownerUserId: 'did:privy:alice',
+  });
+
+  const [r1, r2] = await Promise.all([
+    redisStore.decideChallenge('did:privy:alice', {
+      challengeId: created.challengeId,
+      decision: 'approve',
+      biometricVerified: true,
+    }),
+    redisStore.decideChallenge('did:privy:alice', {
+      challengeId: created.challengeId,
+      decision: 'approve',
+      biometricVerified: true,
+    }),
+  ]);
+  const kinds = [r1.kind, r2.kind].sort();
+  assert.deepEqual(kinds, ['already_used', 'decided']);
 });

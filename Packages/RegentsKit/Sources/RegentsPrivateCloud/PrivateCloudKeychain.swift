@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Device-only Keychain storage (`AfterFirstUnlockThisDeviceOnly` — never synced to iCloud)
+/// Device-only Keychain storage (`WhenUnlockedThisDeviceOnly` — never synced to iCloud)
 /// for private remote model credentials and local encrypted chat keys.
 public enum PrivateCloudKeychain {
     public enum SecretKey: String, Sendable {
@@ -73,7 +73,7 @@ public enum PrivateCloudKeychain {
 
     private static func addData(_ data: Data, for key: SecretKey, account: String = "default") -> OSStatus {
         var query = baseQuery(key, account: account)
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         query[kSecValueData as String] = data
         return SecItemAdd(query as CFDictionary, nil)
     }

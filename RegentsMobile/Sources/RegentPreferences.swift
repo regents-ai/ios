@@ -10,11 +10,12 @@ final class RegentPreferences {
     @ObservationIgnored private var isHydratingKeychain = false
     @ObservationIgnored var onHideBalancesChanged: (() -> Void)?
     @ObservationIgnored var onAppLockDisabled: (() -> Void)?
+    @ObservationIgnored var onAllowedConnectionsChanged: ((AllowedConnectionsPolicy) -> Void)?
 
     var hideBalances: Bool { didSet { save("regents.privacy.hideBalances", hideBalances); onHideBalancesChanged?() } }
     var requireBiometricForSigning: Bool { didSet { save("regents.security.requireBiometricForSigning", requireBiometricForSigning) } }
     var requireBiometricAppLock: Bool { didSet { save("regents.security.requireBiometricAppLock", requireBiometricAppLock); if !requireBiometricAppLock { onAppLockDisabled?() } } }
-    var allowedConnections: AllowedConnectionsPolicy { didSet { save("regents.security.allowedConnections", allowedConnections.rawValue) } }
+    var allowedConnections: AllowedConnectionsPolicy { didSet { save("regents.security.allowedConnections", allowedConnections.rawValue); onAllowedConnectionsChanged?(allowedConnections) } }
     var privacyShieldPolicy: PrivacyShieldPolicy {
         didSet { save("regents.shield.blockSecrets", privacyShieldPolicy.blockSecrets); save("regents.shield.maskEntities", privacyShieldPolicy.maskEntities) }
     }
@@ -26,9 +27,6 @@ final class RegentPreferences {
     var chatHistoryID: String? { didSet { save("regents.chat.historyID", chatHistoryID) } }
     var lastRampSubdivision: String { didSet { save("regents.ramp.lastSubdivision", lastRampSubdivision) } }
     var hasCompletedExpressFunding: Bool { didSet { save("regents.funding.hasCompletedExpress", hasCompletedExpressFunding) } }
-    var selectedInferenceRouteData: Data? { didSet { save("regents.chat.selectedInferenceRoute", selectedInferenceRouteData) } }
-    var reasoningEffortRaw: String? { didSet { save("regents.chat.reasoningEffort", reasoningEffortRaw) } }
-    var cloakRelayURL: String { didSet { save("regents.cloak.relayURL", cloakRelayURL) } }
     var veniceAPIKey: String { didSet { saveKeychain(veniceAPIKey, key: .veniceAPIKey) } }
     var boundlessGatewayURL: String { didSet { saveKeychain(boundlessGatewayURL, key: .boundlessGatewayURL) } }
     var boundlessGatewayKey: String { didSet { saveKeychain(boundlessGatewayKey, key: .boundlessGatewayKey) } }
@@ -48,9 +46,6 @@ final class RegentPreferences {
         chatHistoryID = d?.string(forKey: "regents.chat.historyID")
         lastRampSubdivision = d?.string(forKey: "regents.ramp.lastSubdivision") ?? ""
         hasCompletedExpressFunding = d?.bool(forKey: "regents.funding.hasCompletedExpress") ?? false
-        selectedInferenceRouteData = d?.data(forKey: "regents.chat.selectedInferenceRoute")
-        reasoningEffortRaw = d?.string(forKey: "regents.chat.reasoningEffort")
-        cloakRelayURL = d?.string(forKey: "regents.cloak.relayURL") ?? ""
         veniceAPIKey = ""; boundlessGatewayURL = ""; boundlessGatewayKey = ""
     }
 

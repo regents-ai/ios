@@ -10,7 +10,11 @@ public enum CloakCompanionProtocol {
     public static let signaturePrefix = "hmac-sha256="
     public static let signatureKeyDomain = "cloak-companion-sig-v1:"
     public static let expectedVaultFormat = "regents-cloak-wallet-vault"
+    public static let expectedVaultKDF = "pbkdf2-hmac-sha512"
     public static let minimumVaultKDFRounds = 100_000
+    public static let maximumVaultKDFRounds = 5_000_000
+    public static let requiredVaultSaltBytes = 32
+    public static let approvalSignaturePrefix = "ecdsa-p256-sha256="
 }
 
 public enum CloakTransportRoute: String, Codable, Sendable, Equatable, Hashable {
@@ -123,7 +127,7 @@ public enum CloakEndpointValidator {
         let octets = parts.compactMap { UInt8($0) }
         guard octets.count == 4 else { return false }
         switch (octets[0], octets[1]) {
-        case (10, _), (127, _), (169, 254), (172, 16...31), (192, 168), (100, 64...127): return true
+        case (10, _), (127, _), (169, 254), (172, 16...31), (192, 168): return true
         default: return false
         }
     }
@@ -237,7 +241,7 @@ public struct CloakPairedMacEndpoint: Codable, Identifiable, Sendable, Equatable
         self.platform = platform
     }
 
-    public func resolvedCandidates(discoveredMacs: [CloakDiscoveredMac] = [], preferLAN: Bool = true) -> [CloakResolvedEndpoint] {
+    public func resolvedCandidates(discoveredMacs: [CloakDiscoveredMac] = [], preferLAN: Bool = true, allowTailscale: Bool = true) -> [CloakResolvedEndpoint] {
         var candidates: [CloakResolvedEndpoint] = [], seen = Set<String>()
         func append(_ origin: URL?, _ route: CloakTransportRoute, _ source: CloakResolvedEndpoint.Source) {
             guard let origin, seen.insert(origin.absoluteString.lowercased()).inserted else { return }
@@ -249,10 +253,10 @@ public struct CloakPairedMacEndpoint: Codable, Identifiable, Sendable, Equatable
             return $0.txt.deviceName.caseInsensitiveCompare(deviceName) == .orderedSame
         }
         let lan: [(URL?, CloakTransportRoute, CloakResolvedEndpoint.Source)] = [(match?.lanOrigin, .lan, .bonjourLive), (lanOrigin, .lan, .pairedLAN)]
-        let ts: [(URL?, CloakTransportRoute, CloakResolvedEndpoint.Source)] = [
+        let ts: [(URL?, CloakTransportRoute, CloakResolvedEndpoint.Source)] = allowTailscale ? [
             (preferLAN ? match?.txt.tailscaleOrigin : tailscaleOrigin, .tailscale, preferLAN ? .bonjourTXT : .pairedTailscale),
             (preferLAN ? tailscaleOrigin : match?.txt.tailscaleOrigin, .tailscale, preferLAN ? .pairedTailscale : .bonjourTXT),
-        ]
+        ] : []
         for (o, r, s) in (preferLAN ? lan + ts : ts + lan) { append(o, r, s) }
         return candidates
     }
@@ -498,7 +502,8 @@ public struct CloakLocalWalletsSummary: Codable, Sendable, Equatable {
         let fields = [deviceName, formattedTotalUSD, boundless.depositAddress ?? "", surplus.depositAddress ?? "", venice.depositAddress ?? "", arc.depositAddress ?? "", shielded.shieldedBalanceText ?? ""]
         for field in fields {
             if let first = SecretTripwire.scan(field).first { throw CloakCompanionValidationError.redactionViolation(first.kind) }
-            if field.contains("/Users/") || field.contains("/var/") || field.contains("file://") {
+            let lower = field.lowercased()
+            if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("c:\\users\\") || lower.contains("file://") {
                 throw CloakCompanionValidationError.redactionViolation("Local filesystem path")
             }
         }
@@ -525,7 +530,7 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
     }
 }
 
-public enum CloakRemoteApprovalStatus: String, Codable, Sendable, Equatable, Hashable { case pending, approved, rejected, expired }
+public enum CloakRemoteApprovalStatus: String, Codable, Sendable, Equatable, Hashable { case pending, approved, rejected, expired, cancelled }
 
 public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
@@ -575,6 +580,23 @@ public struct CloakRemoteApprovalDecisionRequest: Codable, Sendable, Equatable {
         self.decision = decision; self.challengeNonce = challengeNonce; self.biometricVerified = biometricVerified
         self.decidedByDevice = decidedByDevice; self.signature = signature; self.note = note
     }
+
+    public static func canonicalSigningPayload(approvalID: UUID, challengeNonce: String, decision: CloakRemoteApprovalDecision) -> Data {
+        Data("\(approvalID.uuidString.lowercased())|\(challengeNonce)|\(decision.rawValue)".utf8)
+    }
+
+    public static func sign(approvalID: UUID, challengeNonce: String, decision: CloakRemoteApprovalDecision, using key: P256.Signing.PrivateKey) throws -> String {
+        let sig = try key.signature(for: canonicalSigningPayload(approvalID: approvalID, challengeNonce: challengeNonce, decision: decision))
+        return CloakCompanionProtocol.approvalSignaturePrefix + sig.derRepresentation.base64EncodedString()
+    }
+
+    public static func verifySignature(_ signature: String?, approvalID: UUID, challengeNonce: String, decision: CloakRemoteApprovalDecision, publicKey: P256.Signing.PublicKey) -> Bool {
+        guard let raw = signature?.trimmingCharacters(in: .whitespacesAndNewlines),
+              raw.hasPrefix(CloakCompanionProtocol.approvalSignaturePrefix),
+              let der = Data(base64Encoded: String(raw.dropFirst(CloakCompanionProtocol.approvalSignaturePrefix.count))),
+              let ecdsa = try? P256.Signing.ECDSASignature(derRepresentation: der) else { return false }
+        return publicKey.isValidSignature(ecdsa, for: canonicalSigningPayload(approvalID: approvalID, challengeNonce: challengeNonce, decision: decision))
+    }
 }
 
 public struct CloakRemoteApprovalDecisionResponse: Codable, Sendable, Equatable {
@@ -603,10 +625,12 @@ public struct CloakVaultGuardianEnvelope: Codable, Sendable, Equatable {
     public func validate(expectedSHA256: String) throws {
         guard format == CloakCompanionProtocol.expectedVaultFormat else { throw CloakCompanionValidationError.corruptedGuardianEnvelope("Unsupported vault format.") }
         guard version >= 1 else { throw CloakCompanionValidationError.corruptedGuardianEnvelope("Unsupported vault version.") }
-        guard kdf.trimmedOrNil != nil, rounds >= CloakCompanionProtocol.minimumVaultKDFRounds else {
+        guard kdf == CloakCompanionProtocol.expectedVaultKDF,
+              rounds >= CloakCompanionProtocol.minimumVaultKDFRounds,
+              rounds <= CloakCompanionProtocol.maximumVaultKDFRounds else {
             throw CloakCompanionValidationError.corruptedGuardianEnvelope("Weak or invalid key derivation parameters.")
         }
-        guard let saltData = Data(base64Encoded: saltBase64), saltData.count >= 16 else { throw CloakCompanionValidationError.corruptedGuardianEnvelope("Invalid KDF salt.") }
+        guard let saltData = Data(base64Encoded: saltBase64), saltData.count == CloakCompanionProtocol.requiredVaultSaltBytes else { throw CloakCompanionValidationError.corruptedGuardianEnvelope("Invalid KDF salt.") }
         guard let cipherData = Data(base64Encoded: ciphertextBase64), cipherData.count >= 28 else { throw CloakCompanionValidationError.corruptedGuardianEnvelope("Invalid encrypted ciphertext.") }
         if let utf8 = String(data: cipherData, encoding: .utf8), !SecretTripwire.scan(utf8).isEmpty {
             throw CloakCompanionValidationError.corruptedGuardianEnvelope("Plaintext secret material detected.")
@@ -646,6 +670,11 @@ public struct CloakVaultGuardianBundle: Codable, Identifiable, Sendable, Equatab
 
     public func verifyIntegrity() throws {
         guard schemaVersion >= 1 else { throw CloakCompanionValidationError.corruptedGuardianEnvelope("Unsupported guardian schema version.") }
+        for (kind, address) in walletAddresses {
+            guard !kind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, EVMAddress(address) != nil else {
+                throw CloakCompanionValidationError.corruptedGuardianEnvelope("Invalid wallet address metadata.")
+            }
+        }
         try envelope.validate(expectedSHA256: envelopeSHA256)
     }
 
@@ -677,6 +706,9 @@ public struct CloakChatHistoryEntry: Codable, Sendable, Equatable {
 }
 
 public struct CloakChatTurnRequest: Codable, Sendable, Equatable {
+    public static let maxHistoryMessages = 64
+    public static let maxHistoryUTF8Bytes = 16_384
+
     public let turnID: UUID
     public let threadID: UUID?
     public let prompt: String
@@ -686,8 +718,25 @@ public struct CloakChatTurnRequest: Codable, Sendable, Equatable {
     public let maxTokens: Int
 
     public init(turnID: UUID = UUID(), threadID: UUID? = nil, prompt: String, history: [CloakChatHistoryEntry] = [], model: String? = nil, sharedFolderIDs: [String] = [], maxTokens: Int = 1024) {
-        self.turnID = turnID; self.threadID = threadID; self.prompt = prompt; self.history = history
+        self.turnID = turnID; self.threadID = threadID; self.prompt = prompt; self.history = Self.truncatedHistory(history)
         self.model = model; self.sharedFolderIDs = sharedFolderIDs; self.maxTokens = min(max(maxTokens, 64), 8192)
+    }
+
+    public static func truncatedHistory(_ entries: [CloakChatHistoryEntry]) -> [CloakChatHistoryEntry] {
+        guard !entries.isEmpty else { return [] }
+        let tail = entries.suffix(maxHistoryMessages)
+        var keptReversed: [CloakChatHistoryEntry] = []
+        var usedBytes = 0
+        for entry in tail.reversed() {
+            let entryBytes = entry.text.utf8.count
+            if usedBytes + entryBytes <= maxHistoryUTF8Bytes {
+                keptReversed.append(entry)
+                usedBytes += entryBytes
+            } else {
+                break
+            }
+        }
+        return keptReversed.reversed()
     }
 
     public static func from(thread: ChatThread, prompt: String, model: String?, sharedFolderIDs: [String] = [], maxTokens: Int = 1024) -> CloakChatTurnRequest {

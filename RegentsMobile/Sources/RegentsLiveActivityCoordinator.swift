@@ -18,9 +18,10 @@ final class RegentsLiveActivityCoordinator {
     func syncWidgetSnapshot(wallet: WalletStore, chat: ChatStore, agents: AgentsStore, preferences: RegentPreferences,
                             universalPrivacy: RegentUniversalPrivacyController, allowsLiveActions: Bool) {
         guard allowsLiveActions else { return }
-        let smartUSDC = wallet.primaryHoldings.map { BaseUSDC.parse($0.usdcBalance, allowZero: true)?.decimalValue.formatted(.number.precision(.fractionLength(2...2))) ?? $0.usdcBalance }
-        let totalUSDC = wallet.totalEcosystemUSDC(agents: agents.agents).map { $0.decimalValue.formatted(.currency(code: "USD")) }
-        let latestSummary = wallet.paymentRequests.first { $0.status == .waiting }.map { req in
+        let hide = preferences.hideBalances || universalPrivacy.maskWidgets
+        let smartUSDC = hide ? nil : wallet.primaryHoldings.map { BaseUSDC.parse($0.usdcBalance, allowZero: true)?.decimalValue.formatted(.number.precision(.fractionLength(2...2))) ?? $0.usdcBalance }
+        let totalUSDC = hide ? nil : wallet.totalEcosystemUSDC(agents: agents.agents).map { $0.decimalValue.formatted(.currency(code: "USD")) }
+        let latestSummary = hide ? nil : wallet.paymentRequests.first { $0.status == .waiting }.map { req in
             "\(req.agentName) · \(BaseUSDC.parse(req.amount, allowZero: true)?.decimalValue.formatted(.currency(code: "USD")) ?? "$\(req.amount)")"
         }
         let inklingLabel: String = switch chat.modelInstallState {
@@ -29,7 +30,7 @@ final class RegentsLiveActivityCoordinator {
         case .checkingManifest: "Checking Weights"; case .failed: "Download Attention"; case .notInstalled: "Weights Required"
         }
         let snapshot = RegentsWidgetSnapshot(
-            updatedAt: Date(), isSignedIn: wallet.isSignedIn, hideBalances: preferences.hideBalances || universalPrivacy.maskWidgets,
+            updatedAt: Date(), isSignedIn: wallet.isSignedIn, hideBalances: hide,
             smartAccountUSDC: smartUSDC, totalEcosystemUSDC: totalUSDC, waitingPaymentRequestCount: wallet.waitingPaymentRequestCount,
             latestRequestSummary: latestSummary, inklingInstalled: chat.modelInstallState.isInstalled, inklingStatusLabel: inklingLabel
         )
@@ -75,22 +76,23 @@ final class RegentsLiveActivityCoordinator {
         }
     }
 
-    func syncRampSettlementActivity(transactions: [RampTransaction]) {
+    func syncRampSettlementActivity(transactions: [RampTransaction], hideBalances: Bool = false) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         if let active = transactions.first(where: { [.pending, .transferRequired, .submitted].contains($0.status) }) {
             let (progress, badge): (Double, String) = switch active.status {
             case .pending: (0.35, "Pending"); case .transferRequired: (0.55, "Sign"); case .submitted: (0.78, "Settling"); default: (0.25, "Active")
             }
             let subtitle = active.direction == .buy ? "Coinbase purchase in progress" : (active.status == .transferRequired ? "Transfer USDC to finish payout" : "Coinbase cash-out settling")
+            let metric = hideBalances ? "••••" : "\(active.amount) \(active.amountSide == .crypto ? "USDC" : active.currency)"
             upsert(kind: .rampSettlement, title: active.direction == .buy ? "Add Money · Base" : "Cash Out · Base",
                    deepLinkURL: "regentsmobile://wallet?rampId=\(active.id.uuidString)",
-                   state: .init(subtitle: subtitle, progress: progress, metricText: "\(active.amount) \(active.amountSide == .crypto ? "USDC" : active.currency)",
+                   state: .init(subtitle: subtitle, progress: progress, metricText: metric,
                                 badgeText: badge, isComplete: false, isFailed: false))
             return
         }
         guard let existingID = activeActivity(for: .rampSettlement)?.id else { return }
         let newest = transactions.first, isFailed = newest?.status == .failed || newest?.status == .expired
-        let amountText = newest.map { "\($0.amount) \($0.amountSide == .crypto ? "USDC" : $0.currency)" } ?? "Base USDC"
+        let amountText = hideBalances ? "••••" : (newest.map { "\($0.amount) \($0.amountSide == .crypto ? "USDC" : $0.currency)" } ?? "Base USDC")
         endActivity(id: existingID, state: .init(subtitle: isFailed ? "Transfer did not finish" : "Settled on Base Mainnet", progress: isFailed ? 0 : 1.0,
                                                  metricText: amountText, badgeText: isFailed ? "Ended" : "Done", isComplete: !isFailed, isFailed: isFailed), dismissAfterSeconds: 25)
     }

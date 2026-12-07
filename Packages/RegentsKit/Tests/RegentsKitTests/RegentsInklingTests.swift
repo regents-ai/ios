@@ -157,6 +157,56 @@ struct RegentsInklingTests {
         #expect(finalState == .installed(totalBytes: expectedTotal, fileCount: files.count))
         #expect(!FileManager.default.fileExists(atPath: storage.inProgressMarkerURL.path))
     }
+
+    @Test("InklingCheckpointSpec pins immutable HF SHA, verifies non-LFS JSON files, and enforces localOnly block")
+    func pinnedRevisionJSONVerificationAndLocalOnlyBlock() async throws {
+        // 1. Default checkpoint spec pins a 40-char hex immutable commit SHA (never mutable "main")
+        let rev = InklingCheckpointSpec.inkling2Mini.revision
+        #expect(rev.count == 40)
+        #expect(rev != "main")
+        #expect(InklingCheckpointSpec.inkling2Mini.treeAPIURL.absoluteString.contains("/tree/\(rev)"))
+
+        // 2. Non-LFS JSON file verification checks both Git blob SHA-1 and valid JSON
+        let tmp = FileManager.default.temporaryDirectory.appending(path: "inkling-json-verify-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let jsonData = Data(#"{"hidden_size":2048}"#.utf8)
+        let jsonURL = tmp.appending(path: "config.json")
+        try jsonData.write(to: jsonURL)
+        let blobSHA1 = try InklingModelStorage.streamingGitBlobSHA1Hex(of: jsonURL)
+        let validEntry = HuggingFaceTreeEntry(type: "file", path: "config.json", oid: blobSHA1, size: Int64(jsonData.count), lfs: nil)
+        try InklingModelStorage.verifyDownloadedFile(at: jsonURL, entry: validEntry)
+
+        let wrongBlobEntry = HuggingFaceTreeEntry(type: "file", path: "config.json", oid: String(repeating: "0", count: 40), size: Int64(jsonData.count), lfs: nil)
+        #expect(throws: InklingModelError.self) {
+            try InklingModelStorage.verifyDownloadedFile(at: jsonURL, entry: wrongBlobEntry)
+        }
+
+        let badJSONData = Data("{not valid json".utf8)
+        let badJSONURL = tmp.appending(path: "bad.json")
+        try badJSONData.write(to: badJSONURL)
+        let badBlobSHA1 = try InklingModelStorage.streamingGitBlobSHA1Hex(of: badJSONURL)
+        let badJSONEntry = HuggingFaceTreeEntry(type: "file", path: "bad.json", oid: badBlobSHA1, size: Int64(badJSONData.count), lfs: nil)
+        #expect(throws: InklingModelError.invalidJSON(file: "bad.json")) {
+            try InklingModelStorage.verifyDownloadedFile(at: badJSONURL, entry: badJSONEntry)
+        }
+
+        // 3. localOnly policy blocks downloads and manifest fetches
+        let storage = InklingModelStorage(baseDirectory: tmp)
+        let config = URLSessionConfiguration.ephemeral
+        let manager = InklingModelManager(storage: storage, session: URLSession(configuration: config))
+        await manager.setAllowedConnections(.localOnly)
+        await manager.startDownload()
+        if case .failed(let msg) = await manager.currentState() {
+            #expect(msg.contains("On this iPhone only"))
+        } else {
+            Issue.record("Expected .failed state when localOnly blocks download")
+        }
+        await #expect(throws: InklingModelError.localOnlyBlocked) {
+            _ = try await manager.fetchManifest()
+        }
+    }
 }
 
 private final class MockHFURLProtocol: URLProtocol, @unchecked Sendable {

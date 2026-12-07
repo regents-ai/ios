@@ -11,7 +11,7 @@ import { appAttestId } from './app2app.js';
 import { createRampStore, RampError } from './rampStore.js';
 import { createRampRoutes } from './routes/ramps.js';
 import { checkoutLink, cdpRequest, fetchRampTransaction, applyTransaction, guestPartnerRef } from './rampProvider.js';
-import { legacyPhoneWallet } from './phoneWallet.js';
+import { legacyPhoneWallet, listUserPhoneWallets } from './phoneWallet.js';
 import { resolveClientIp } from './ip.js';
 import {
   createHttpMetricsMiddleware,
@@ -21,7 +21,7 @@ import {
 } from './metrics.js';
 import { isReleaseRuntime } from './runtime.js';
 import { createMobileRoutes } from './mobileRoutes.js';
-import { fileMobileAgentsKv, redisMobileAgentsKv } from './mobileAgents.js';
+import { fileMobileAgentsKv, listAgentsForUser, redisMobileAgentsKv } from './mobileAgents.js';
 import { createMobileAgentRoutes } from './routes/mobileAgents.js';
 import { createMobileAccountRoutes } from './routes/mobileAccount.js';
 import { createMobileActivityRoutes } from './routes/mobileActivity.js';
@@ -34,7 +34,10 @@ import { createSpendPolicyStore } from './spendPolicies.js';
 import {
   createApnsProviderFromEnv,
   createFcmProviderFromEnv,
-  sendPushNotification,
+  isValidNativePushToken,
+  parseStoredPushTokens,
+  sendPushToUserDevices,
+  upsertPushTokenRecord,
   type PushTokenRecord,
 } from './pushDelivery.js';
 import {
@@ -264,12 +267,15 @@ app.use(createPaymentRequestRoutes({
   kv: mobileAgentsKv,
   spendPolicies: spendPolicyStore,
   async notifyUser(userId, notification) {
-    const tokenData = await readPushTokenForUser(userId);
-    if (!tokenData) {
+    const tokens = await readPushTokensForUser(userId);
+    if (tokens.length === 0) {
       console.log('⚠️ [PAYMENT REQUESTS] No push token registered for this user.');
       return;
     }
-    await sendPushNotification(tokenData, notification, { apnProvider, fcmProvider });
+    const { delivered, failed } = await sendPushToUserDevices(tokens, notification, { apnProvider, fcmProvider });
+    if (delivered === 0 && failed > 0) {
+      throw new Error('Failed to deliver push notification to any registered device.');
+    }
   },
 }));
 
@@ -356,14 +362,45 @@ const evmBalanceQuerySchema = z.object({
   network: z.enum(['base', 'base-sepolia']).default('base'),
 });
 
+export async function isWalletOwnedByUser(
+  userId: string,
+  address: string,
+  deps: {
+    listPhoneWallets: (userId: string) => Promise<string[]>;
+    listAgents: (userId: string) => Promise<Array<{ walletAddress: string }>>;
+  },
+): Promise<boolean> {
+  const target = address.toLowerCase();
+  const [phoneWallets, agents] = await Promise.all([
+    deps.listPhoneWallets(userId),
+    deps.listAgents(userId),
+  ]);
+  if (phoneWallets.some((w) => w.toLowerCase() === target)) {
+    return true;
+  }
+  return agents.some((agent) => agent.walletAddress.toLowerCase() === target);
+}
+
 app.get('/balances/evm', async (req, res) => {
   try {
+    if (!req.userId) {
+      return sendError(res, 401, 'Unauthorized', 'Sign in to view wallet balances.');
+    }
+
     const validationResult = evmBalanceQuerySchema.safeParse(req.query);
     if (!validationResult.success) {
       return sendError(res, 400, 'BadRequest', 'Enter a valid Base address and supported network.');
     }
 
     const { address, network } = validationResult.data;
+    const ownsWallet = await isWalletOwnedByUser(req.userId, address, {
+      listPhoneWallets: listUserPhoneWallets,
+      listAgents: (uid) => listAgentsForUser(uid, { kv: mobileAgentsKv }),
+    });
+    if (!ownsWallet) {
+      return sendError(res, 403, 'WalletNotYours', 'You can only view balances for wallets linked to your account.');
+    }
+
     const balancesPath = `/platform/v2/evm/token-balances/${network}/${address}`;
     const balancesUrl = `https://api.cdp.coinbase.com${balancesPath}`;
 
@@ -450,32 +487,46 @@ app.get('/balances/evm', async (req, res) => {
   }
 });
 
-const pushTokenStore = new Map<string, PushTokenRecord>();
+const pushTokenStore = new Map<string, PushTokenRecord[]>();
 
-const pushTokenRequestSchema = z.object({
-  userId: z.string().min(1),
-  pushToken: z.string().min(1),
-  platform: z.enum(['ios', 'android']),
-  tokenType: z.literal('native'),
-}).strict();
+const pushTokenRequestSchema = z
+  .object({
+    userId: z.string().min(1).max(200),
+    pushToken: z.string().trim().min(1).max(4096),
+    platform: z.enum(['ios', 'android']),
+    tokenType: z.literal('native'),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (!isValidNativePushToken(data.platform, data.pushToken)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['pushToken'],
+        message: 'Invalid native push token format for platform.',
+      });
+    }
+  });
 
-async function readPushTokenForUser(userId: string): Promise<PushTokenRecord | null> {
+async function readPushTokensForUser(userId: string): Promise<PushTokenRecord[]> {
   if (useDatabase && database) {
     const data = await database.get(`pushtoken:${userId}`);
-    return data ? JSON.parse(data) as PushTokenRecord : null;
+    return data ? parseStoredPushTokens(data) : [];
   }
 
-  return pushTokenStore.get(userId) || null;
+  return pushTokenStore.get(userId) ?? [];
 }
 
 async function writePushTokenForUser(userId: string, tokenData: PushTokenRecord) {
+  const existing = await readPushTokensForUser(userId);
+  const next = upsertPushTokenRecord(existing, tokenData);
+
   if (useDatabase && database) {
-    await database.set(`pushtoken:${userId}`, JSON.stringify(tokenData));
+    await database.set(`pushtoken:${userId}`, JSON.stringify(next));
     console.log('✅ [PUSH] Token stored in database for user:', summarizePushTokenUserLog(userId));
     return;
   }
 
-  pushTokenStore.set(userId, tokenData);
+  pushTokenStore.set(userId, next);
   console.log('✅ [PUSH] Token stored in memory for user:', summarizePushTokenUserLog(userId));
 }
 
@@ -589,13 +640,13 @@ app.post('/webhooks/onramp', webhookRateLimiter, async (req, res) => {
       partnerUserRef: string,
       notification: { title: string; body: string; type: string },
     ) => {
-      const userTokenData = await readPushTokenForUser(record?.owner ?? partnerUserRef);
-      if (!userTokenData) {
+      const userTokens = await readPushTokensForUser(record?.owner ?? partnerUserRef);
+      if (userTokens.length === 0) {
         return;
       }
 
-      await sendPushNotification(
-        userTokenData,
+      await sendPushToUserDevices(
+        userTokens,
         {
           title: notification.title,
           body: notification.body,

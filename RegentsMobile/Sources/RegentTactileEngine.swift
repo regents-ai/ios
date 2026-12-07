@@ -57,16 +57,20 @@ enum RegentBiometricError: LocalizedError {
 }
 
 enum RegentBiometricGate {
-    static func authorize(reason: String, required: Bool) async throws {
-        guard required else { return }
+    @discardableResult
+    static func authorize(reason: String, required: Bool) async throws -> Bool {
+        guard required else { return false }
         let context = LAContext(); context.localizedCancelTitle = "Cancel"; var canEvalError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &canEvalError) else {
             if let code = canEvalError.flatMap({ LAError.Code(rawValue: $0.code) }),
-               [.passcodeNotSet, .biometryNotEnrolled, .biometryNotAvailable].contains(code) { return }
+               [.passcodeNotSet, .biometryNotEnrolled, .biometryNotAvailable].contains(code) {
+                throw RegentBiometricError.failed("Enable Face ID, Touch ID, or a device passcode in iOS Settings to authorize this action.")
+            }
             throw RegentBiometricError.failed(canEvalError?.localizedDescription ?? "Device authentication is unavailable.")
         }
         do {
             guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else { throw RegentBiometricError.cancelled }
+            return true
         } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
             throw RegentBiometricError.cancelled
         } catch { throw RegentBiometricError.failed(error.localizedDescription) }

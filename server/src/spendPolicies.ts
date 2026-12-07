@@ -104,9 +104,20 @@ export type SpendPoliciesFileStore = {
 type RedisLike = {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<unknown>;
+  eval?(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 };
 
 const REDIS_PREFIX = 'regents:spend-policies:v1:user:';
+const MAX_CAS_ATTEMPTS = 20;
+
+const SPEND_POLICY_CAS_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if (current or '') ~= ARGV[1] then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[2])
+return 1
+`;
 
 export function utcDayKey(nowMs: number): string {
   return new Date(nowMs).toISOString().slice(0, 10);
@@ -254,14 +265,48 @@ export function createSpendPolicyStore(options?: {
     return userPolicies ? storedUserPoliciesSchema.parse(userPolicies) : {};
   }
 
-  async function writeUserMap(userId: string, next: Record<string, StoredSpendPolicy>): Promise<void> {
+  async function casUserMap<R>(
+    userId: string,
+    mutate: (map: Record<string, StoredSpendPolicy>, nowMs: number) => { write: boolean; result: R },
+  ): Promise<R> {
     if (redis) {
-      await redis.set(`${REDIS_PREFIX}${userId}`, JSON.stringify(next));
-      return;
+      const key = `${REDIS_PREFIX}${userId}`;
+      for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+        const raw = await redis.get(key);
+        const map = raw ? storedUserPoliciesSchema.parse(JSON.parse(raw)) : {};
+        const outcome = mutate(map, now());
+        if (!outcome.write) {
+          return outcome.result;
+        }
+        const nextRaw = JSON.stringify(map);
+        if (typeof redis.eval === 'function') {
+          const ok = await redis.eval(SPEND_POLICY_CAS_SCRIPT, {
+            keys: [key],
+            arguments: [raw ?? '', nextRaw],
+          });
+          if (ok === 1) {
+            return outcome.result;
+          }
+          continue;
+        }
+        const check = await redis.get(key);
+        if (check !== raw) continue;
+        await redis.set(key, nextRaw);
+        return outcome.result;
+      }
+      throw new Error('Spend policy update conflicted concurrently.');
     }
+
+    let result!: R;
     local.update((state) => {
-      state.users[userId] = next;
+      const current = state.users[userId] ? storedUserPoliciesSchema.parse(state.users[userId]) : {};
+      const outcome = mutate(current, now());
+      if (outcome.write) {
+        state.users[userId] = current;
+      }
+      result = outcome.result;
     });
+    return result;
   }
 
   async function list(userId: string): Promise<SpendPolicyRecord[]> {
@@ -281,31 +326,27 @@ export function createSpendPolicyStore(options?: {
 
   async function upsert(userId: string, input: SpendPolicyUpsertInput): Promise<SpendPolicyRecord> {
     const validated = spendPolicyUpsertSchema.parse(input);
-    const nowMs = now();
-    const today = utcDayKey(nowMs);
-    const map = await readUserMap(userId);
-    const existing = map[validated.subjectId];
-
-    if (!existing && Object.keys(map).length >= MAX_POLICIES_PER_USER) {
-      throw new SpendPolicyLimitError();
-    }
-
-    const spentTodayMicroUSDC = existing ? effectiveSpentToday(existing, nowMs) : 0;
-    const saved: StoredSpendPolicy = {
-      subjectId: validated.subjectId,
-      subjectName: validated.subjectName,
-      subjectKind: validated.subjectKind,
-      dailyAutoApproveLimitMicroUSDC: validated.dailyAutoApproveLimitMicroUSDC,
-      faceIdThresholdMicroUSDC: validated.faceIdThresholdMicroUSDC,
-      spentTodayMicroUSDC,
-      spentDay: today,
-      isPaused: validated.isPaused,
-      updatedAt: new Date(nowMs).toISOString(),
-    };
-
-    map[validated.subjectId] = saved;
-    await writeUserMap(userId, map);
-    return toPublicSpendPolicy(saved, nowMs);
+    return casUserMap(userId, (map, nowMs) => {
+      const today = utcDayKey(nowMs);
+      const existing = map[validated.subjectId];
+      if (!existing && Object.keys(map).length >= MAX_POLICIES_PER_USER) {
+        throw new SpendPolicyLimitError();
+      }
+      const spentTodayMicroUSDC = existing ? effectiveSpentToday(existing, nowMs) : 0;
+      const saved: StoredSpendPolicy = {
+        subjectId: validated.subjectId,
+        subjectName: validated.subjectName,
+        subjectKind: validated.subjectKind,
+        dailyAutoApproveLimitMicroUSDC: validated.dailyAutoApproveLimitMicroUSDC,
+        faceIdThresholdMicroUSDC: validated.faceIdThresholdMicroUSDC,
+        spentTodayMicroUSDC,
+        spentDay: today,
+        isPaused: validated.isPaused,
+        updatedAt: new Date(nowMs).toISOString(),
+      };
+      map[validated.subjectId] = saved;
+      return { write: true, result: toPublicSpendPolicy(saved, nowMs) };
+    });
   }
 
   async function recordSpend(
@@ -318,24 +359,22 @@ export function createSpendPolicyStore(options?: {
       return null;
     }
 
-    const nowMs = now();
-    const today = utcDayKey(nowMs);
-    const map = await readUserMap(userId);
-    const existing = map[subjectId];
-    if (!existing) {
-      return null;
-    }
-
-    const baseSpent = effectiveSpentToday(existing, nowMs);
-    const updated: StoredSpendPolicy = {
-      ...existing,
-      spentTodayMicroUSDC: Math.min(MAX_MICRO_USDC, baseSpent + amount),
-      spentDay: today,
-      updatedAt: new Date(nowMs).toISOString(),
-    };
-    map[subjectId] = updated;
-    await writeUserMap(userId, map);
-    return toPublicSpendPolicy(updated, nowMs);
+    return casUserMap(userId, (map, nowMs) => {
+      const existing = map[subjectId];
+      if (!existing) {
+        return { write: false, result: null };
+      }
+      const today = utcDayKey(nowMs);
+      const baseSpent = effectiveSpentToday(existing, nowMs);
+      const updated: StoredSpendPolicy = {
+        ...existing,
+        spentTodayMicroUSDC: Math.min(MAX_MICRO_USDC, baseSpent + amount),
+        spentDay: today,
+        updatedAt: new Date(nowMs).toISOString(),
+      };
+      map[subjectId] = updated;
+      return { write: true, result: toPublicSpendPolicy(updated, nowMs) };
+    });
   }
 
   async function evaluate(

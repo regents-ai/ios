@@ -71,12 +71,13 @@ struct ChatDetailView: View {
                                 draft.text = $0; composerFocused = true
                             }
                         } else {
+                            let priorPrompts = Self.buildPriorPrompts(for: thread.messages)
                             ForEach(thread.messages) { msg in
                                 ChatMessageRow(
                                     message: msg, thread: thread, isStreamingThisMessage: chat.streamingMessageID == msg.id,
                                     streamingStatus: streamingStatus(for: msg), liveRate: liveRate(for: msg),
                                     isStreaming: chat.isStreaming, isSpeaking: chat.speechPlayer.speakingMessageID == msg.id,
-                                    isSignedIn: wallet.isSignedIn, firstVeniceRoute: firstVeniceRoute(for: msg), priorUserPrompt: priorPrompt(before: msg),
+                                    isSignedIn: wallet.isSignedIn, firstVeniceRoute: firstVeniceRoute(for: msg), priorUserPrompt: priorPrompts[msg.id],
                                     onInspectReceipt: { inspectedReceipt = $0 }, onEditUserMessage: { editingMessage = $0; editDraftText = $0.text }
                                 ).equatable().id(msg.id)
                             }
@@ -160,9 +161,18 @@ struct ChatDetailView: View {
         guard !thread.route.privacyBoundary.leavesDevice, preferences.allowedConnections.allowsRemoteAI, msg.role == .assistant, !msg.text.isEmpty else { return nil }
         return chat.veniceModels.first.map { .venice(modelID: $0.id, modelName: $0.name, tier: $0.tier) }
     }
-    private func priorPrompt(before msg: ChatMessage) -> String? {
-        guard msg.role == .assistant, let idx = thread.messages.firstIndex(where: { $0.id == msg.id }) else { return nil }
-        return thread.messages[..<idx].last(where: { $0.role == .user })?.text
+    private static func buildPriorPrompts(for messages: [ChatMessage]) -> [UUID: String] {
+        var map: [UUID: String] = [:]
+        map.reserveCapacity(messages.count / 2)
+        var lastUserText: String?
+        for msg in messages {
+            if msg.role == .user {
+                lastUserText = msg.text
+            } else if msg.role == .assistant, let lastUserText {
+                map[msg.id] = lastUserText
+            }
+        }
+        return map
     }
 
     private func jumpToLatestButton(proxy: ScrollViewProxy) -> some View {
@@ -345,7 +355,7 @@ private struct ChatMessageRow: View, Equatable {
                 if let thinking = message.thinking, !thinking.isEmpty {
                     disclosureCard(isExpanded: $showThinking, title: "Reasoning", symbol: "brain", tone: Color.regentTextMuted, text: thinking, font: .regentBody(13, relativeTo: .footnote))
                 }
-                if !message.text.isEmpty { AnswerTextView(text: message.text).equatable().accessibilityActions { replyActions } }
+                if !message.text.isEmpty { AnswerTextView(text: message.text, isStreaming: isStreamingThisMessage).equatable().accessibilityActions { replyActions } }
                 if isStreamingThisMessage { LiveTokenPulseView(label: streamingStatus ?? "Preparing response…", tokPerSec: liveRate) }
                 else if message.wasStopped || (message.text.isEmpty && message.toolCalls.isEmpty) {
                     HStack(spacing: RegentSpacing.compact) {

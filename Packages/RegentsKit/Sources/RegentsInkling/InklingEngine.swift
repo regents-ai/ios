@@ -1,6 +1,7 @@
 import Foundation
 import LookAtMyQuantInkling
 import MLX
+import os
 import OSLog
 import RegentsCore
 import Tokenizers
@@ -10,6 +11,8 @@ public enum InklingEngineError: Error, LocalizedError, Sendable, Equatable {
     case checkpointNotInstalled
     case emptyPrompt
     case tokenizerLoadFailed(String)
+    case thermalThrottled
+    case memoryPressure
 
     public var errorDescription: String? {
         switch self {
@@ -18,6 +21,8 @@ public enum InklingEngineError: Error, LocalizedError, Sendable, Equatable {
             "Inkling 2 Mini weights are not downloaded yet. Open the Control Deck or Model Picker to download or import the 9.45 GB checkpoint."
         case .emptyPrompt: "Cannot run inference on an empty prompt."
         case .tokenizerLoadFailed(let detail): "Failed to load Inkling tokenizer: \(detail)"
+        case .thermalThrottled: "Paused on-device Inkling because this iPhone reached critical temperature. Let it cool down before continuing."
+        case .memoryPressure: "Stopped on-device generation to preserve iPhone memory headroom."
         }
     }
 }
@@ -83,11 +88,16 @@ public struct InklingRuntimeSnapshot: Sendable, Equatable {
 /// On-device inference actor running `Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB` via
 /// LookAtMyQuant's streaming cold-expert Apple Silicon Metal (MLX) runtime.
 public actor InklingEngine {
+    private struct UncheckedBox<T>: @unchecked Sendable { let value: T }
     private static let logger = Logger(subsystem: "dev.regents.mobile", category: "InklingEngine")
+    private static let minAvailableMemoryBytes: UInt64 = 384 * 1024 * 1024
+    private static let decodeMemoryCheckInterval = 16
     private var loadTask: Task<Void, Error>?
     private var idleUnload: Task<Void, Never>?
+    private var thermalMonitorTask: Task<Void, Never>?
     private var loadID: UUID?
     private var loadedDirectory: URL?
+    private var maxGlobalKVLen: Int = 2048
 
     #if !targetEnvironment(simulator)
     private var model: Inkling2Model?
@@ -104,6 +114,41 @@ public actor InklingEngine {
     private var telemetryContinuations: [UUID: AsyncStream<InklingRuntimeSnapshot>.Continuation] = [:]
 
     public init() {}
+
+    deinit {
+        thermalMonitorTask?.cancel()
+    }
+
+    private func ensureThermalMonitor() {
+        guard thermalMonitorTask == nil else { return }
+        thermalMonitorTask = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: ProcessInfo.thermalStateDidChangeNotification) {
+                guard !Task.isCancelled else { return }
+                if ProcessInfo.processInfo.thermalState == .critical {
+                    await self?.handleCriticalThermalState()
+                }
+            }
+        }
+    }
+
+    private func handleCriticalThermalState() {
+        Self.logger.warning("Critical thermal state reached — unloading on-device Inkling weights")
+        unload()
+    }
+
+    private nonisolated static func availableProcMemoryBytes() -> UInt64? {
+        #if os(iOS)
+        return UInt64(os_proc_available_memory())
+        #else
+        return nil
+        #endif
+    }
+
+    private func recordLoadProgress(id: UUID, loaded: Int, total: Int) {
+        guard loadID == id else { return }
+        snapshot.loadProgress = "Loaded \(loaded) of \(total) layers"
+        publishSnapshot()
+    }
 
     public func currentSnapshot() -> InklingRuntimeSnapshot {
         refreshSystemStats()
@@ -167,6 +212,11 @@ public actor InklingEngine {
 
     /// Loads `Inkling2Model` and `AutoTokenizer` eagerly (Warm Up) or lazily before first turn.
     public func prepare(modelDirectory: URL) async throws {
+        ensureThermalMonitor()
+        guard ProcessInfo.processInfo.thermalState != .critical else {
+            unload()
+            throw InklingEngineError.thermalThrottled
+        }
         try Task.checkCancellation()
         idleUnload?.cancel()
         while let loadTask {
@@ -258,12 +308,23 @@ public actor InklingEngine {
         }
         try Task.checkCancellation()
         let compactPrefill = memoryGB < Double(InklingHardwareGate.highMemoryThresholdBytes) / 1e9
-        let loadedModel = try Inkling2Model(directory: modelDirectory, compactPrefill: compactPrefill) { loaded, total in
-            snapshot.loadProgress = "Loaded \(loaded) of \(total) layers"
-            publishSnapshot()
+        maxGlobalKVLen = compactPrefill ? 2048 : 4096
+        let currentLoadID = loadID
+        let modelLoader = Task.detached(priority: .userInitiated) { [weak self] () throws -> UncheckedBox<Inkling2Model> in
+            let loadedModel = try Inkling2Model(directory: modelDirectory, compactPrefill: compactPrefill) { loaded, total in
+                if let currentLoadID {
+                    Task { await self?.recordLoadProgress(id: currentLoadID, loaded: loaded, total: total) }
+                }
+            }
+            return UncheckedBox(value: loadedModel)
+        }
+        let loadedModelBox = try await withTaskCancellationHandler {
+            try await modelLoader.value
+        } onCancel: {
+            modelLoader.cancel()
         }
         try Task.checkCancellation()
-        tokenizer = loadedTokenizer; model = loadedModel
+        tokenizer = loadedTokenizer; model = loadedModelBox.value
         snapshot.loadDurationSeconds = ProcessInfo.processInfo.systemUptime - loadStart
         #endif
     }
@@ -393,7 +454,7 @@ public actor InklingEngine {
         let stopSequences = parameters.stopSequences
 
         let start = ProcessInfo.processInfo.systemUptime
-        var currentToken = try nextToken(inputIDs: prefillIDs, cache: cache, recentTokens: promptIDs, parameters: parameters)
+        var currentToken = try nextToken(inputIDs: prefillIDs, cache: cache, recentTokens: Array(promptIDs.suffix(64)), parameters: parameters)
         MLX.Memory.clearCache()
         try Task.checkCancellation()
         let firstTokenAt = ProcessInfo.processInfo.systemUptime
@@ -426,7 +487,8 @@ public actor InklingEngine {
                     continuation.yield(event)
                 }
             }
-            if decodeWindowIDs.count >= 64, let last = decoded.last, last == "\n" || last == ">" {
+            if (decodeWindowIDs.count >= 64 && (decoded.last == "\n" || decoded.last == ">" || decoded.last?.isWhitespace == true))
+                || decodeWindowIDs.count >= 128 {
                 decodeWindowIDs.removeAll(keepingCapacity: true); emittedWindowChars = 0
             }
         }
@@ -438,6 +500,18 @@ public actor InklingEngine {
         while generatedCount < parameters.maxTokens
             && !InklingChatTemplate.endOfTurnTokenIDs.contains(currentToken) && !hitStopSequence {
             try checkGeneration(generationID)
+            if ProcessInfo.processInfo.thermalState == .critical {
+                handleCriticalThermalState()
+                throw InklingEngineError.thermalThrottled
+            }
+            if generatedCount > 0 && generatedCount.isMultiple(of: Self.decodeMemoryCheckInterval) {
+                MLX.Memory.clearCache()
+                if let avail = Self.availableProcMemoryBytes(), avail < Self.minAvailableMemoryBytes {
+                    Self.logger.warning("Low available memory (\(avail) bytes) during Inkling decode — stopping gracefully")
+                    clearKVCache()
+                    throw InklingEngineError.memoryPressure
+                }
+            }
             let recentOutput = generatedTokenIDs.suffix(64)
             let recent = Array(promptIDs.suffix(64 - recentOutput.count)) + recentOutput
             let nextTok: Int = try autoreleasepool {
@@ -481,7 +555,7 @@ public actor InklingEngine {
     #if !targetEnvironment(simulator)
     private func makeGenerationCache() throws -> Inkling2Cache {
         guard let model else { throw InklingEngineError.checkpointNotInstalled }
-        return model.makeCache()
+        return model.makeCache(maxGlobalKVLen: maxGlobalKVLen)
     }
 
     private func nextToken(inputIDs: [Int], cache: Inkling2Cache, recentTokens: [Int], parameters: InferenceParameters) throws -> Int {

@@ -122,7 +122,7 @@ struct ThreadListSheet: View {
                     RegentSection("Other encrypted histories") {
                         ForEach(otherHistories) { item in
                             HStack {
-                                Button(item.title) { historyError = chat.reopenChatHistory(at: item.url); if historyError == nil { dismiss() } }
+                                Button(item.title) { Task { historyError = await chat.reopenChatHistory(at: item.url); if historyError == nil { dismiss() } } }
                                     .disabled(chat.historySwitchUnavailableReason != nil).accessibilityIdentifier("open-saved-chat-history")
                                 Spacer()
                                 ShareLink(item: item.url) { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Save an encrypted copy of \(item.title)")

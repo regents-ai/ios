@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { evmAddressSchema, listAgentsForUser, type MobileAgentsDeps } from './mobileAgents.js';
 import type { QrAuthStore } from './qrAuth.js';
+import { isReleaseRuntime } from './runtime.js';
 
 /**
  * Unified Regents Account identity aggregator.
@@ -115,8 +116,11 @@ export async function defaultRegentsBridgeFetcher(input: {
   let targetUrl: URL;
   try {
     targetUrl = new URL('/api/v1/mobile/account', input.bridgeBaseUrl);
-    if (targetUrl.protocol !== 'https:' && targetUrl.protocol !== 'http:') {
-      return null;
+    if (targetUrl.protocol !== 'https:') {
+      if (isReleaseRuntime() || targetUrl.protocol !== 'http:') {
+        console.warn('⚠️ [ACCOUNT] Refusing non-HTTPS REGENTS_BRIDGE_URL.');
+        return null;
+      }
     }
   } catch {
     return null;

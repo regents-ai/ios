@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import RegentsCore
 import Testing
@@ -484,5 +485,80 @@ struct CloakCompanionTests {
         #expect(String(data: appsData, encoding: .utf8)?.contains("\"paused\":true") == true)
         #expect(String(data: earnData, encoding: .utf8)?.contains("\"provider\":\"darkbloom\"") == true)
         #expect(String(data: lockData, encoding: .utf8)?.contains("\"securityProfile\":\"localOnly\"") == true)
+    }
+
+    @Test("v3 hardening: guardian KDF/salt/EVM checks, wallet summary path leaks, approval P-256 signature, cancelled status, localOnly Tailscale block, and chat history cap")
+    func v3SecurityAndReliabilityHardening() throws {
+        // 1. CloakLocalWalletsSummary rejects Linux /home/ and Windows C:\Users\ path leaks
+        let dummyBoundless = CloakBoundlessWalletSummary(status: .ready, depositAddress: nil, walletBalanceMicroUSD: 0, activeDepositMicroUSD: 0, totalMicroUSD: 0, canRefill: false)
+        let dummySurplus = CloakSurplusWalletSummary(status: .ready, depositAddress: nil, walletBalanceMicroUSD: 0, apiCreditMicroUSD: 0, totalMicroUSD: 0, canRefill: false)
+        let dummyVenice = CloakVeniceWalletSummary(status: .ready, depositAddress: nil, walletBalanceMicroUSD: 0, usdCreditMicroUSD: 0, diemCreditMicroUSD: 0, totalMicroUSD: 0, canRefill: false)
+        let dummyArc = CloakArcWalletSummary(status: .idle, depositAddress: nil, erc20BalanceMicroUSD: 0, gatewayBalanceMicroUSD: 0, totalMicroUSD: 0, canRefill: false)
+        let dummyShielded = CloakShieldedWalletSummary(status: .idle)
+        for leakyName in ["/home/ubuntu/.cloak", "C:\\Users\\alice\\AppData\\cloak", "c:\\users\\bob"] {
+            let summary = CloakLocalWalletsSummary(
+                generatedAt: "2026-12-07T00:00:00Z", deviceName: leakyName, securityProfile: .localOnly,
+                totalSpendableMicroUSD: 0, formattedTotalUSD: "$0.00", isLowBalance: false,
+                boundless: dummyBoundless, surplus: dummySurplus, venice: dummyVenice, arc: dummyArc, shielded: dummyShielded
+            )
+            #expect(throws: CloakCompanionValidationError.self) { try summary.validateRedaction() }
+        }
+
+        // 2. Guardian envelope rejects weak/non-standard KDF, excessive rounds > 5M, non-32-byte salt, and invalid EVM address
+        let salt32 = Data(repeating: 0xAA, count: 32).base64EncodedString()
+        let salt16 = Data(repeating: 0xAA, count: 16).base64EncodedString()
+        let cipher = Data(repeating: 0xBB, count: 64).base64EncodedString()
+
+        let wrongKDF = CloakVaultGuardianEnvelope(kdf: "pbkdf2-hmac-sha256", rounds: 600_000, saltBase64: salt32, ciphertextBase64: cipher)
+        #expect(throws: CloakCompanionValidationError.self) { try wrongKDF.validate(expectedSHA256: wrongKDF.canonicalSHA256Hex()) }
+
+        let tooManyRounds = CloakVaultGuardianEnvelope(kdf: "pbkdf2-hmac-sha512", rounds: 5_000_001, saltBase64: salt32, ciphertextBase64: cipher)
+        #expect(throws: CloakCompanionValidationError.self) { try tooManyRounds.validate(expectedSHA256: tooManyRounds.canonicalSHA256Hex()) }
+
+        let shortSalt = CloakVaultGuardianEnvelope(kdf: "pbkdf2-hmac-sha512", rounds: 600_000, saltBase64: salt16, ciphertextBase64: cipher)
+        #expect(throws: CloakCompanionValidationError.self) { try shortSalt.validate(expectedSHA256: shortSalt.canonicalSHA256Hex()) }
+
+        let validEnv = CloakVaultGuardianEnvelope(kdf: "pbkdf2-hmac-sha512", rounds: 600_000, saltBase64: salt32, ciphertextBase64: cipher)
+        let badAddrBundle = CloakVaultGuardianBundle(
+            bundleID: UUID(), deviceName: "Desktop", createdAt: "2026-12-07T00:00:00Z",
+            walletKinds: ["venice"], walletAddresses: ["venice": "not-an-evm-address"],
+            envelopeSHA256: validEnv.canonicalSHA256Hex(), envelope: validEnv
+        )
+        #expect(throws: CloakCompanionValidationError.self) { try badAddrBundle.verifyIntegrity() }
+
+        // 3. Approval cancelled status & P-256 device signature
+        let decodedCancelled = try JSONDecoder().decode(CloakRemoteApprovalStatus.self, from: Data(#""cancelled""#.utf8))
+        #expect(decodedCancelled == .cancelled)
+
+        let key = P256.Signing.PrivateKey()
+        let approvalID = UUID()
+        let sig = try CloakRemoteApprovalDecisionRequest.sign(approvalID: approvalID, challengeNonce: "nonce-xyz", decision: .approved, using: key)
+        #expect(sig.hasPrefix(CloakCompanionProtocol.approvalSignaturePrefix))
+        #expect(CloakRemoteApprovalDecisionRequest.verifySignature(sig, approvalID: approvalID, challengeNonce: "nonce-xyz", decision: .approved, publicKey: key.publicKey))
+        #expect(!CloakRemoteApprovalDecisionRequest.verifySignature(sig, approvalID: approvalID, challengeNonce: "nonce-xyz", decision: .rejected, publicKey: key.publicKey))
+        #expect(!CloakRemoteApprovalDecisionRequest.verifySignature(sig, approvalID: UUID(), challengeNonce: "nonce-xyz", decision: .approved, publicKey: key.publicKey))
+
+        // 4. Local-only policy blocks Tailscale failover candidates
+        let paired = CloakPairedMacEndpoint(
+            deviceName: "Studio", lanOrigin: URL(string: "http://192.168.1.50:17654"),
+            tailscaleOrigin: URL(string: "https://studio.tail123.ts.net:8443"), token: "tok", confirmed: true
+        )
+        let localOnlyCandidates = paired.resolvedCandidates(discoveredMacs: [], preferLAN: true, allowTailscale: false)
+        #expect(localOnlyCandidates.count == 1)
+        #expect(localOnlyCandidates.allSatisfy { $0.route == .lan })
+
+        // 5. Chat turn history is truncated to 64 messages and 16 KB UTF-8
+        let manyEntries = (0..<100).map { CloakChatHistoryEntry(role: .user, text: "msg-\($0)") }
+        let reqCountCapped = CloakChatTurnRequest(prompt: "hi", history: manyEntries)
+        #expect(reqCountCapped.history.count == CloakChatTurnRequest.maxHistoryMessages)
+        #expect(reqCountCapped.history.first?.text == "msg-36")
+        #expect(reqCountCapped.history.last?.text == "msg-99")
+
+        let largeEntries = (0..<10).map { CloakChatHistoryEntry(role: .user, text: String(repeating: "a", count: 4000) + "-\($0)") }
+        let reqByteCapped = CloakChatTurnRequest(prompt: "hi", history: largeEntries)
+        let totalBytes = reqByteCapped.history.reduce(0) { $0 + $1.text.utf8.count }
+        #expect(totalBytes <= CloakChatTurnRequest.maxHistoryUTF8Bytes)
+        #expect(reqByteCapped.history.count == 4)
+        #expect(reqByteCapped.history.last?.text.hasSuffix("-9") == true)
     }
 }

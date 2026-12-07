@@ -4,8 +4,9 @@ import UIKit
 
 struct AnswerTextView: View, Equatable {
     let text: String
+    var isStreaming: Bool = false
     @Environment(\.regentChapter) private var chapter
-    nonisolated static func == (lhs: AnswerTextView, rhs: AnswerTextView) -> Bool { lhs.text == rhs.text }
+    nonisolated static func == (lhs: AnswerTextView, rhs: AnswerTextView) -> Bool { lhs.text == rhs.text && lhs.isStreaming == rhs.isStreaming }
 
     private struct CacheKey: Hashable { let text: String; let chapter: RegentChapter }
     @MainActor private static var segmentCache: [CacheKey: [RenderedSegment]] = [:]
@@ -16,7 +17,11 @@ struct AnswerTextView: View, Equatable {
     )
 
     @MainActor
-    private static func cachedSegments(for text: String, chapter: RegentChapter) -> [RenderedSegment] {
+    private static func segments(for text: String, chapter: RegentChapter, isStreaming: Bool) -> [RenderedSegment] {
+        if isStreaming {
+            let blocks = Markdown.blocks(text).map { $0.map(Self.spans) }
+            return Self.buildSegments(blocks, headingColor: chapter.key)
+        }
         let key = CacheKey(text: text, chapter: chapter)
         if let hit = segmentCache[key] { return hit }
         let blocks = Markdown.cachedBlocks(for: text).map { $0.map(Self.spans) }
@@ -31,7 +36,7 @@ struct AnswerTextView: View, Equatable {
     }
 
     var body: some View {
-        SegmentsStack(segments: Self.cachedSegments(for: text, chapter: chapter))
+        SegmentsStack(segments: Self.segments(for: text, chapter: chapter, isStreaming: isStreaming))
             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
     }
 

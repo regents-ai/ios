@@ -153,10 +153,15 @@ test('a paired agent asks each person who paired it; an unpaired agent is told t
   assert.deepEqual(
     pushes.map(({ userId, notification }) => [userId, notification.title, notification.body, notification.category, notification.data.type]),
     [
-      ['owner', 'Muse asks for 5.00 USDC', 'API credits for this week', 'payment_request', 'payment_request'],
-      ['friend', 'Shared Muse asks for 5.00 USDC', 'API credits for this week', 'payment_request', 'payment_request'],
+      ['owner', 'New payment request', 'Open Regents to review and approve.', 'payment_request', 'payment_request'],
+      ['friend', 'New payment request', 'Open Regents to review and approve.', 'payment_request', 'payment_request'],
     ],
   );
+  // Push relay payload must remain opaque: never leak dollar amounts or private notes
+  for (const { notification } of pushes) {
+    assert.ok(!notification.title.includes('5.00'));
+    assert.ok(!notification.body.includes('API credits'));
+  }
   assert.deepEqual(pushes.map(({ notification }) => notification.data.requestId), asked.body.requestIds);
 
   const ownerList = await request({ method: 'GET', url: '/mobile/payment-requests', userId: 'owner' });

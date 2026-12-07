@@ -70,7 +70,7 @@ export async function readPhoneWallet(
 
 // Build 5 supplies no wallet proof token. Resolve its signed-in JWT subject in
 // this project's directory instead of trusting a destination from that client.
-export async function legacyPhoneWallet(userId: string): Promise<string | undefined> {
+export async function listUserPhoneWallets(userId: string): Promise<string[]> {
   cdpClient ??= new CdpClient(requireCoinbaseApiCredentials(process.env));
   let pageToken: string | undefined;
   do {
@@ -78,8 +78,16 @@ export async function legacyPhoneWallet(userId: string): Promise<string | undefi
     const person = page.endUsers.find((user) =>
       user.authenticationMethods.some((auth) => auth.type === 'jwt' && auth.sub === userId),
     );
-    if (person) return person.evmSmartAccounts[0];
+    if (person) {
+      const wallets = [...(person.evmSmartAccounts ?? []), ...(person.evmAccounts ?? [])];
+      return Array.from(new Set(wallets.map((w) => w.toLowerCase())));
+    }
     pageToken = page.nextPageToken;
   } while (pageToken);
-  return undefined;
+  return [];
+}
+
+export async function legacyPhoneWallet(userId: string): Promise<string | undefined> {
+  const wallets = await listUserPhoneWallets(userId);
+  return wallets[0];
 }

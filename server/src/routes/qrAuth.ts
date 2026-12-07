@@ -5,6 +5,7 @@ import {
   approveQrChallengeSchema,
   challengeIdSchema,
   createQrChallengeSchema,
+  QrChallengeConflictError,
   type QrAuthStore,
 } from '../qrAuth.js';
 
@@ -36,11 +37,18 @@ export function createQrAuthRoutes(input: { store: QrAuthStore }) {
       return sendError(res, 403, 'Forbidden', 'Cannot create a QR challenge for another user.');
     }
 
-    const challenge = await input.store.createChallenge({
-      ...parsed.data,
-      ownerUserId: parsed.data.ownerUserId ?? userId,
-    });
-    return res.status(201).json({ challenge });
+    try {
+      const challenge = await input.store.createChallenge({
+        ...parsed.data,
+        ownerUserId: parsed.data.ownerUserId ?? userId,
+      });
+      return res.status(201).json({ challenge });
+    } catch (error) {
+      if (error instanceof QrChallengeConflictError) {
+        return sendError(res, 409, 'QrChallengeConflict', 'This QR challenge already exists.');
+      }
+      throw error;
+    }
   });
 
   router.get('/mobile/qr-auth/:challengeId', async (req, res) => {

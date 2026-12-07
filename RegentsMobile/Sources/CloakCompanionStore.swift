@@ -103,7 +103,7 @@ final class CloakCompanionStore {
                 guard let snapshot = thread.pendingCloakTransfer else { continue }
                 try await transport.sendTranscript(snapshot)
                 if chat.threads.first(where: { $0.id == thread.id })?.pendingCloakTransfer?.id == snapshot.id {
-                    try chat.removeQueuedCloak(thread.id)
+                    try await chat.removeQueuedCloak(thread.id)
                     lastCloakDelivery = "Sent “\(snapshot.title)” to \(confirmedMac.deviceName)."
                 }
             }

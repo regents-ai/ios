@@ -16,7 +16,7 @@ final class WalletStore {
     private struct InternalState {
         var rampRefreshID: UUID?, activeRampBrowser: RampBrowser?, transferCheckCache: [UUID: Bool] = [:]
         var latestRequestsRefresh: UUID?, pendingDeviceTokenHex: String?
-        weak var router: NavigationRouter?, agentsStore: AgentsStore?
+        weak var router: NavigationRouter?, agentsStore: AgentsStore?, preferences: RegentPreferences?
         var onBeforeRampCheckout: (@MainActor () async -> Void)?, onSyncWidgets: (@MainActor () -> Void)?
         var onSyncRampLiveActivity: (@MainActor ([RampTransaction]) -> Void)?, onSignOutExtra: (@MainActor () -> Void)?
     }
@@ -47,6 +47,8 @@ final class WalletStore {
 
     var router: NavigationRouter? { get { state.router } set { state.router = newValue } }
     var agentsStore: AgentsStore? { get { state.agentsStore } set { state.agentsStore = newValue } }
+    var preferences: RegentPreferences? { get { state.preferences } set { state.preferences = newValue } }
+    private var allowsExternalNetwork: Bool { (preferences?.allowedConnections ?? .cloudAllowed) != .localOnly }
     var onBeforeRampCheckout: (@MainActor () async -> Void)? { get { state.onBeforeRampCheckout } set { state.onBeforeRampCheckout = newValue } }
     var onSyncWidgets: (@MainActor () -> Void)? { get { state.onSyncWidgets } set { state.onSyncWidgets = newValue } }
     var onSyncRampLiveActivity: (@MainActor ([RampTransaction]) -> Void)? { get { state.onSyncRampLiveActivity } set { state.onSyncRampLiveActivity = newValue } }
@@ -87,12 +89,25 @@ final class WalletStore {
         }
     }
 
-    private func requireController() throws -> RegentsWalletController { guard let walletController else { throw RegentsWalletError.notConfigured }; return walletController }
-    private func requireAPI() throws -> RegentsAPIClient { guard let api = apiClient else { throw RegentsWalletError.notSignedIn }; return api }
+    private func requireExternalNetwork() throws {
+        guard allowsExternalNetwork else {
+            throw RegentsAPIError.transport(AllowedConnectionsPolicy.localOnly.refusalMessage(for: "Regents Wallet"))
+        }
+    }
+    private func requireController() throws -> RegentsWalletController {
+        try requireExternalNetwork()
+        guard let walletController else { throw RegentsWalletError.notConfigured }
+        return walletController
+    }
+    private func requireAPI() throws -> RegentsAPIClient {
+        try requireExternalNetwork()
+        guard let api = apiClient else { throw RegentsWalletError.notSignedIn }
+        return api
+    }
 
     // MARK: - Auth & Refresh
 
-    func restoreSessionIfConfigured() async { guard let wc = walletController else { return }; isRestoringSession = true; defer { isRestoringSession = false }; do { session = try await wc.restoreSession(); if session != nil { await finishSignInRefresh() } } catch { Self.logger.error("Session restore failed: \(error.localizedDescription, privacy: .public)") } }
+    func restoreSessionIfConfigured() async { guard allowsExternalNetwork, let wc = walletController else { return }; isRestoringSession = true; defer { isRestoringSession = false }; do { session = try await wc.restoreSession(); if session != nil { await finishSignInRefresh() } } catch { Self.logger.error("Session restore failed: \(error.localizedDescription, privacy: .public)") } }
     func sendEmailOTP(to email: String) async throws { try await requireController().sendEmailCode(to: email) }
     func verifyEmailOTP(_ code: String, email: String) async throws { session = try await requireController().verifyEmailCode(code, email: email); await finishSignInRefresh() }
     func sendSMSOTP(to phone: String) async throws { try await requireController().sendSMSCode(to: phone) }
@@ -110,7 +125,7 @@ final class WalletStore {
     }
 
     func refreshAllRegentsData() async {
-        guard isSignedIn else { return }
+        guard isSignedIn, allowsExternalNetwork else { return }
         async let w: Void = refreshPortfolio(); async let a: Void = agentsStore?.refreshAgents() ?? ()
         async let r: Void = refreshPaymentRequests(); async let ramps: Void = refreshRampActivity()
         async let acct: Void = refreshAccountSummary(); async let policies: Void = refreshSpendPolicies()
@@ -119,18 +134,18 @@ final class WalletStore {
     }
 
     func refreshPortfolio() async {
-        guard let api = apiClient, let smart = session?.smartAccountAddress else { return }
+        guard allowsExternalNetwork, let api = apiClient, let smart = session?.smartAccountAddress else { return }
         isRefreshingWallet = true; defer { isRefreshingWallet = false }
         do {
             var wallets = [smart]; if let eoa = session?.ownerEOAAddress, eoa.lowercased != smart.lowercased { wallets.append(eoa) }
             portfolio = try await api.fetchPortfolio(wallets: wallets); onSyncWidgets?()
         } catch { router?.errorMessage = error.localizedDescription }
     }
-    func refreshAccountSummary() async { guard allowsLiveActions, let api = apiClient else { return }; isRefreshingAccount = true; defer { isRefreshingAccount = false }; do { accountSummary = try await api.fetchAccountSummary(walletAddress: session?.smartAccountAddress) } catch { Self.logger.debug("Account summary unavailable: \(error.localizedDescription, privacy: .public)") } }
-    func refreshSpendPolicies() async { guard allowsLiveActions, let api = apiClient else { return }; do { spendPolicies = try await api.listSpendPolicies() } catch { Self.logger.debug("Spend policies unavailable: \(error.localizedDescription, privacy: .public)") } }
+    func refreshAccountSummary() async { guard allowsLiveActions, allowsExternalNetwork, let api = apiClient else { return }; isRefreshingAccount = true; defer { isRefreshingAccount = false }; do { accountSummary = try await api.fetchAccountSummary(walletAddress: session?.smartAccountAddress) } catch { Self.logger.debug("Account summary unavailable: \(error.localizedDescription, privacy: .public)") } }
+    func refreshSpendPolicies() async { guard allowsLiveActions, allowsExternalNetwork, let api = apiClient else { return }; do { spendPolicies = try await api.listSpendPolicies() } catch { Self.logger.debug("Spend policies unavailable: \(error.localizedDescription, privacy: .public)") } }
     func refreshUnifiedActivity(reset: Bool = true) async {
         guard allowsLiveActions else { return }
-        guard let api = apiClient else { unifiedActivity = UnifiedActivityItem.mergeLocal(ramps: rampActivity, requests: paymentRequests); unifiedActivityNextCursor = nil; return }
+        guard allowsExternalNetwork, let api = apiClient else { unifiedActivity = UnifiedActivityItem.mergeLocal(ramps: rampActivity, requests: paymentRequests); unifiedActivityNextCursor = nil; return }
         let cursor = reset ? nil : unifiedActivityNextCursor; if !reset && cursor == nil { return }
         isLoadingUnifiedActivity = true; defer { isLoadingUnifiedActivity = false }
         do {
@@ -143,7 +158,7 @@ final class WalletStore {
         }
     }
     func refreshPaymentRequests() async {
-        guard let userID = session?.privyUserID, let api = apiClient else { return }
+        guard allowsExternalNetwork, let userID = session?.privyUserID, let api = apiClient else { return }
         let refreshID = UUID(); state.latestRequestsRefresh = refreshID; requestsLoadState = .loading
         do {
             let result = try await api.listPaymentRequests()
@@ -162,10 +177,32 @@ final class WalletStore {
         let result = try await requireController().sendBaseUSDC(to: recipient, amount: amount)
         router?.showToast("Sent \(amount.formattedUSD) USDC on Base."); await refreshPortfolio(); await agentsStore?.refreshAgents(); return result
     }
-    func payPaymentRequest(_ request: MobilePaymentRequest) async throws -> MobilePaymentRequest {
+    func payPaymentRequest(
+        _ request: MobilePaymentRequest,
+        biometricAlreadyVerified: Bool = false,
+        authorizeBiometric: (@MainActor (String) async throws -> Bool)? = nil
+    ) async throws -> MobilePaymentRequest {
+        try requireExternalNetwork()
         guard let api = apiClient, let walletController, let smart = session?.smartAccountAddress else { throw RegentsWalletError.walletNotReady }
-        let prepared = try await api.preparePaymentRequest(id: request.id, walletAddress: smart)
-        let exec = try await walletController.executePreparedPaymentRequest(prepared)
+        let preparedResponse = try await api.preparePaymentRequestWithPolicy(id: request.id, walletAddress: smart)
+        if let evaluation = preparedResponse.policyEvaluation {
+            if evaluation.decision == .deny {
+                let message = evaluation.reason == "policy_paused"
+                    ? "Spending for \(request.agentName) is currently paused."
+                    : "This payment request is blocked by your spend policy."
+                throw RegentsWalletError.spendPolicyDenied(message)
+            }
+            if (evaluation.decision == .requireFaceID || evaluation.requiresFaceId) && !biometricAlreadyVerified {
+                guard let authorizeBiometric else {
+                    throw RegentsWalletError.spendPolicyDenied("Face ID or Touch ID verification is required by your spend policy.")
+                }
+                let verified = try await authorizeBiometric("Verify $\(request.amount) USDC payment to \(request.agentName)")
+                guard verified else {
+                    throw RegentsWalletError.spendPolicyDenied("Face ID or Touch ID verification is required by your spend policy.")
+                }
+            }
+        }
+        let exec = try await walletController.executePreparedPaymentRequest(preparedResponse.walletAction)
         let updated = try await api.confirmPaymentRequestPaid(id: request.id, txHash: exec.transactionHash ?? exec.userOperationHash, walletAccessToken: try await walletController.cdpAccessToken())
         router?.showToast("Paid \(request.amount) USDC to \(request.agentName)."); await refreshPaymentRequests(); await refreshPortfolio(); return updated
     }
@@ -178,7 +215,7 @@ final class WalletStore {
         return saved
     }
     func loadQRAuthChallenge(_ auth: RegentsAuthQR, allowsLiveActions: Bool) async -> RegentQRSignInChallenge {
-        if allowsLiveActions, let api = apiClient {
+        if allowsLiveActions, allowsExternalNetwork, let api = apiClient {
             do { return try await api.fetchQRAuthChallenge(challengeID: auth.challengeID) }
             catch { Self.logger.error("Failed to fetch QR auth challenge: \(error.localizedDescription, privacy: .public)") }
         }
@@ -198,11 +235,12 @@ final class WalletStore {
     }
     func registerDeviceToken(_ tokenData: Data) { state.pendingDeviceTokenHex = tokenData.map { String(format: "%02x", $0) }.joined(); Task { await flushPendingPushToken() } }
     func flushPendingPushToken() async {
-        guard let hex = state.pendingDeviceTokenHex, let api = apiClient, let userId = session?.privyUserID else { return }
+        guard allowsExternalNetwork, let hex = state.pendingDeviceTokenHex, let api = apiClient, let userId = session?.privyUserID else { return }
         do { try await api.registerNativePushToken(userId: userId, deviceTokenHex: hex); Self.logger.info("Registered native APNs token") } catch { Self.logger.error("APNs token registration failed: \(error.localizedDescription, privacy: .public)") }
     }
     func rampOptions(direction: RampDirection, country: String, subdivision: String?) async throws -> RampOptions { guard allowsLiveActions else { throw RegentsWalletError.notSignedIn }; return try await requireAPI().rampOptions(direction: direction, country: country, subdivision: subdivision) }
     func createRampQuote(draft: RampDraft, amount: BaseUSDC) async throws -> RampTransaction {
+        try requireExternalNetwork()
         guard allowsLiveActions, let session, let smart = session.smartAccountAddress, let api = apiClient, let walletController else { throw RegentsWalletError.walletNotReady }
         let res = try await api.quoteRamp(id: draft.id, direction: draft.direction, method: draft.method, amount: amount, amountSide: draft.side,
             country: draft.country, subdivision: draft.region, currency: draft.currency,
@@ -217,7 +255,7 @@ final class WalletStore {
         rampActivity.removeAll { $0.id == receipt.id }; rampActivity.append(receipt); rampActivity.sort { $0.createdAt > $1.createdAt }; onSyncRampLiveActivity?(rampActivity)
     }
     func refreshRampActivity() async {
-        guard allowsLiveActions, let api = apiClient, let owner = session, let wallet = owner.smartAccountAddress, !rampActivityLoading else { return }
+        guard allowsLiveActions, allowsExternalNetwork, let api = apiClient, let owner = session, let wallet = owner.smartAccountAddress, !rampActivityLoading else { return }
         let refresh = UUID(); state.rampRefreshID = refresh; rampActivityLoading = true; defer { if state.rampRefreshID == refresh { rampActivityLoading = false } }
         do {
             let owned = (try await api.rampActivity()).filter { $0.walletAddress.lowercased == wallet.lowercased }
@@ -233,6 +271,7 @@ final class WalletStore {
         } catch { guard session == owner, refresh == state.rampRefreshID else { return }; rampActivityError = "Activity couldn’t be loaded." }
     }
     func refreshRamp(id: UUID) async throws -> RampTransaction {
+        try requireExternalNetwork()
         guard allowsLiveActions, let api = apiClient, let owner = session, let wallet = owner.smartAccountAddress else { throw RegentsWalletError.walletNotReady }
         var receipt = try await api.rampTransaction(id: id)
         guard session == owner, receipt.id == id, receipt.walletAddress.lowercased == wallet.lowercased else { throw RegentsWalletError.invalidPreparedAction }
@@ -260,6 +299,7 @@ final class WalletStore {
     func launchExpressCoinbaseAppCheckout(_ reviewed: RampTransaction) async throws { try await openCoinbaseOrHostedCheckout(reviewed, requireDetailRoute: false) }
     func continueInCoinbase(_ reviewed: RampTransaction) async throws { _ = try await reviewedCheckout(reviewed); try await openCoinbaseOrHostedCheckout(reviewed, requireDetailRoute: true) }
     private func openCoinbaseOrHostedCheckout(_ reviewed: RampTransaction, requireDetailRoute: Bool) async throws {
+        try requireExternalNetwork()
         guard let api = apiClient, let owner = session, let project = walletConfig?.cdpProjectID else { throw RegentsWalletError.walletNotReady }
         let stillActive: () -> Bool = { [weak self] in
             guard let self, self.session == owner, UIApplication.shared.applicationState == .active else { return false }
@@ -273,6 +313,7 @@ final class WalletStore {
         try await openHostedRamp(url, id: reviewed.id)
     }
     func startRampCheckout(_ reviewed: RampTransaction, fallback: Bool = false) async throws -> URL {
+        try requireExternalNetwork()
         guard let api = apiClient, let owner = session else { throw RegentsWalletError.walletNotReady }
         let cur = try await reviewedCheckout(reviewed, fallback: fallback); await onBeforeRampCheckout?()
         let receipt: RampTransaction; do { receipt = try await api.startRampCheckout(id: reviewed.id) } catch { _ = try? await refreshRamp(id: reviewed.id); throw error }
@@ -297,6 +338,7 @@ final class WalletStore {
         return cur
     }
     func signRampTransfer(_ reviewed: RampTransaction) async throws {
+        try requireExternalNetwork()
         guard !rampSigningIDs.contains(reviewed.id), let owner = session, let wallet = owner.smartAccountAddress, let walletController, let api = apiClient else { throw RegentsWalletError.walletNotReady }
         rampSigningIDs.insert(reviewed.id); defer { rampSigningIDs.remove(reviewed.id) }
         let fresh = try await reviewRampTransfer(reviewed)

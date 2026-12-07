@@ -9,7 +9,7 @@ import test, { after, before } from 'node:test';
 process.env.WEBHOOK_SECRET = 'test-secret';
 process.env.REGENTS_MOBILE_STATE_DIR = mkdtempSync(join(tmpdir(), 'regents-mobile-observability-test-'));
 
-const { default: app } = await import('./app.js');
+const { default: app, isWalletOwnedByUser } = await import('./app.js');
 const { metricsApp } = await import('./metrics.js');
 
 let server: Server;
@@ -110,4 +110,19 @@ test('a verified buy settlement increments mobile_buy_total and rejects duplicat
 test('removed routes return 401 or 404 and never mount', async () => {
   const ping = await fetch(`${baseUrl}/push-tokens/ping`, { method: 'POST' });
   assert.equal(ping.status, 401);
+});
+
+test('isWalletOwnedByUser enforces ownership for GET /balances/evm', async () => {
+  const smartWallet = '0x4B0897b0513fdC7C541B6d9D7E929C4e5364D2dB';
+  const agentWallet = '0x1111111111111111111111111111111111111111';
+  const strangerWallet = '0x9999999999999999999999999999999999999999';
+  const deps = {
+    listPhoneWallets: async (uid: string) => (uid === 'did:privy:alice' ? [smartWallet.toLowerCase()] : []),
+    listAgents: async (uid: string) => (uid === 'did:privy:alice' ? [{ walletAddress: agentWallet }] : []),
+  };
+
+  assert.equal(await isWalletOwnedByUser('did:privy:alice', smartWallet, deps), true);
+  assert.equal(await isWalletOwnedByUser('did:privy:alice', agentWallet.toUpperCase().replace('0X', '0x'), deps), true);
+  assert.equal(await isWalletOwnedByUser('did:privy:alice', strangerWallet, deps), false);
+  assert.equal(await isWalletOwnedByUser('did:privy:bob', smartWallet, deps), false);
 });

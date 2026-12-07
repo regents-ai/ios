@@ -160,6 +160,7 @@ public final class InklingSplitStore {
         let len: Int
         let group = DispatchGroup()
         var readSeconds: Double = 0
+        var shortReadErrno: Int32 = 0
 
         init(layer: Int, eid: Int, slot: Int, len: Int) {
             self.layer = layer
@@ -314,7 +315,18 @@ public final class InklingSplitStore {
             var got = 0
             while got < len {
                 let r = pread(fd, buf + got, want - got, off_t(off + got))
-                precondition(r > 0, "short read of layer \(layer) expert \(eid)")
+                if r < 0 {
+                    let err = errno
+                    if err == EINTR || err == EAGAIN { continue }
+                    job.shortReadErrno = err
+                    memset(buf + got, 0, len - got)
+                    break
+                }
+                if r == 0 {
+                    job.shortReadErrno = EIO
+                    memset(buf + got, 0, len - got)
+                    break
+                }
                 got += r
             }
             job.readSeconds = CFAbsoluteTimeGetCurrent() - started

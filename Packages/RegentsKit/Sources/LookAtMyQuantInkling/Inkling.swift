@@ -214,6 +214,7 @@ enum InklingOps {
 
 public final class Inkling2Cache {
     public let cfg: Inkling2Config
+    public let maxGlobalKVLen: Int
     var keys: [MLXArray?]
     var values: [MLXArray?]
     var convStates: [[MLXArray?]]
@@ -225,8 +226,9 @@ public final class Inkling2Cache {
     private var specBaseKvLen: [Int]
     private var specIsSliding: [Bool]
 
-    init(_ cfg: Inkling2Config) {
+    init(_ cfg: Inkling2Config, maxGlobalKVLen: Int = 4096) {
         self.cfg = cfg
+        self.maxGlobalKVLen = max(cfg.slidingWindowSize, maxGlobalKVLen)
         let n = cfg.totalVisits
         keys = Array(repeating: nil, count: n)
         values = Array(repeating: nil, count: n)
@@ -257,8 +259,9 @@ public final class Inkling2Cache {
                         K = contiguous(K[0..., 0..., ..<wantLen, 0...])
                         V = contiguous(V[0..., 0..., ..<wantLen, 0...])
                     }
-                    if specIsSliding[slot] && K.dim(2) > cfg.slidingWindowSize {
-                        let start = K.dim(2) - cfg.slidingWindowSize
+                    let limit = specIsSliding[slot] ? cfg.slidingWindowSize : maxGlobalKVLen
+                    if K.dim(2) > limit {
+                        let start = K.dim(2) - limit
                         K = contiguous(K[0..., 0..., start..., 0...])
                         V = contiguous(V[0..., 0..., start..., 0...])
                     }
@@ -289,8 +292,9 @@ public final class Inkling2Cache {
             K = kf
             V = vf
         }
-        if !specRecording && isSliding && K.dim(2) > cfg.slidingWindowSize {
-            let start = K.dim(2) - cfg.slidingWindowSize
+        let limit = isSliding ? cfg.slidingWindowSize : maxGlobalKVLen
+        if !specRecording && K.dim(2) > limit {
+            let start = K.dim(2) - limit
             keys[slot] = contiguous(K[0..., 0..., start..., 0...])
             values[slot] = contiguous(V[0..., 0..., start..., 0...])
         } else {
@@ -1358,8 +1362,8 @@ public final class Inkling2Model {
         Memory.clearCache()
     }
 
-    public func makeCache() -> Inkling2Cache {
-        let c = Inkling2Cache(cfg)
+    public func makeCache(maxGlobalKVLen: Int = 4096) -> Inkling2Cache {
+        let c = Inkling2Cache(cfg, maxGlobalKVLen: maxGlobalKVLen)
         if l18Memory != nil { c.l18State = InklingL18State(hiddenSize: cfg.hiddenSize) }
         return c
     }

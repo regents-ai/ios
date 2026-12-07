@@ -140,8 +140,8 @@ export function createPaymentRequestRoutes(input: {
       result.requests.map((request) =>
         input
           .notifyUser(request.userId, {
-            title: `${request.agentName} asks for ${formatUsdcAmount(request.amountRaw)} USDC`,
-            body: request.note,
+            title: 'New payment request',
+            body: 'Open Regents to review and approve.',
             category: PAYMENT_REQUEST_CATEGORY,
             data: { type: PAYMENT_REQUEST_CATEGORY, requestId: request.id },
           })

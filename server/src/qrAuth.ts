@@ -40,15 +40,24 @@ const safeOriginSchema = z
   .refine((value) => {
     try {
       const parsed = new URL(value);
-      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+      if (parsed.protocol !== 'https:') return false;
+      if (parsed.username || parsed.password) return false;
+      if (parsed.port && parsed.port !== '443') return false;
+      if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) return false;
+      const host = parsed.hostname.toLowerCase();
+      if (host === 'regents.sh') return true;
+      if (host.endsWith('.regents.sh')) {
+        const sub = host.slice(0, -'.regents.sh'.length);
+        return sub.length > 0 && !sub.startsWith('.') && !sub.endsWith('.') && /^[a-z0-9.-]+$/.test(sub);
+      }
+      return false;
     } catch {
       return false;
     }
-  }, 'Origin must be a valid HTTP or HTTPS URL');
+  }, 'Origin must be an allowlisted https://*.regents.sh URL');
 
 export const createQrChallengeSchema = z
   .object({
-    challengeId: challengeIdSchema.optional(),
     target: z.enum(QR_AUTH_TARGETS),
     origin: safeOriginSchema,
     deviceName: z.string().trim().min(1).max(80).nullable().optional(),
@@ -115,11 +124,29 @@ export type QrAuthFileStore = {
 
 type RedisLike = {
   get(key: string): Promise<string | null>;
-  set(key: string, value: string, options?: { PX?: number }): Promise<unknown>;
+  set(key: string, value: string, options?: { PX?: number; NX?: boolean }): Promise<unknown>;
+  eval?(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 };
 
 const REDIS_CHALLENGE_PREFIX = 'regents:qr-auth:v1:challenge:';
 const REDIS_DEVICES_PREFIX = 'regents:qr-auth:v1:devices:';
+const CHALLENGE_RETENTION_MS = 24 * 60 * 60 * 1000;
+const MAX_CAS_ATTEMPTS = 16;
+
+const CHALLENGE_CAS_SCRIPT = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[2], 'PX', tonumber(ARGV[3]))
+return 1
+`;
+
+export class QrChallengeConflictError extends Error {
+  constructor() {
+    super('QR auth challenge identifier already exists.');
+    this.name = 'QrChallengeConflictError';
+  }
+}
 
 function toPublicChallenge(stored: StoredQrChallenge, nowMs: number): PublicQrChallenge {
   const effectiveStatus: QrAuthStatus =
@@ -179,17 +206,48 @@ export function createQrAuthStore(options?: {
     return local.read().challenges[challengeId] ?? null;
   }
 
-  async function writeChallenge(challenge: StoredQrChallenge): Promise<void> {
+  async function createChallengeIfAbsent(challenge: StoredQrChallenge): Promise<void> {
     if (redis) {
-      // Keep decided/expired challenges for 24h so replays still return 409/410 instead of 404.
-      await redis.set(`${REDIS_CHALLENGE_PREFIX}${challenge.challengeId}`, JSON.stringify(challenge), {
-        PX: 24 * 60 * 60 * 1000,
+      const res = await redis.set(`${REDIS_CHALLENGE_PREFIX}${challenge.challengeId}`, JSON.stringify(challenge), {
+        PX: CHALLENGE_RETENTION_MS,
+        NX: true,
       });
+      if (res === null || res === false) {
+        throw new QrChallengeConflictError();
+      }
       return;
     }
+    let conflict = false;
     local.update((state) => {
+      if (state.challenges[challenge.challengeId]) {
+        conflict = true;
+        return;
+      }
       state.challenges[challenge.challengeId] = challenge;
     });
+    if (conflict) {
+      throw new QrChallengeConflictError();
+    }
+  }
+
+  async function casChallenge(challengeId: string, expectedRaw: string, next: StoredQrChallenge): Promise<boolean> {
+    if (!redis) {
+      return false;
+    }
+    const key = `${REDIS_CHALLENGE_PREFIX}${challengeId}`;
+    const nextRaw = JSON.stringify(next);
+    if (typeof redis.eval === 'function') {
+      const result = await redis.eval(CHALLENGE_CAS_SCRIPT, {
+        keys: [key],
+        arguments: [expectedRaw, nextRaw, String(CHALLENGE_RETENTION_MS)],
+      });
+      return result === 1;
+    }
+    // Fallback for minimal test doubles without Lua eval
+    const current = await redis.get(key);
+    if (current !== expectedRaw) return false;
+    await redis.set(key, nextRaw, { PX: CHALLENGE_RETENTION_MS });
+    return true;
   }
 
   async function listLinkedDevices(userId: string): Promise<LinkedDeviceRecord[]> {
@@ -224,7 +282,7 @@ export function createQrAuthStore(options?: {
       ? Math.min(MAX_CHALLENGE_TTL_MS, Math.max(MIN_CHALLENGE_TTL_MS, validated.ttlSeconds * 1000))
       : DEFAULT_CHALLENGE_TTL_MS;
 
-    const challengeId = validated.challengeId ?? `qr_${randomBytes(18).toString('base64url')}`;
+    const challengeId = `qr_${randomBytes(18).toString('base64url')}`;
     const stored: StoredQrChallenge = {
       challengeId,
       target: validated.target,
@@ -239,7 +297,7 @@ export function createQrAuthStore(options?: {
       status: 'pending',
     };
 
-    await writeChallenge(stored);
+    await createChallengeIfAbsent(stored);
     return toPublicChallenge(stored, nowMs);
   }
 
@@ -264,62 +322,108 @@ export function createQrAuthStore(options?: {
       return { kind: 'biometric_required' };
     }
 
-    const stored = await readChallenge(validated.challengeId);
-    if (!stored) {
-      return { kind: 'not_found' };
-    }
+    const evaluateTransition = (stored: StoredQrChallenge, nowMs: number):
+      | { kind: 'forbidden' }
+      | { kind: 'already_used' }
+      | { kind: 'expired'; next: StoredQrChallenge }
+      | { kind: 'decided'; next: StoredQrChallenge; linkedDevice: LinkedDeviceRecord | null } => {
+      if (
+        (stored.ownerUserId !== null && stored.ownerUserId !== userId) ||
+        (stored.approvedByUserId !== null && stored.approvedByUserId !== userId)
+      ) {
+        return { kind: 'forbidden' };
+      }
+      if (stored.status !== 'pending') {
+        return { kind: 'already_used' };
+      }
+      if (Date.parse(stored.expiresAt) <= nowMs) {
+        return { kind: 'expired', next: { ...stored, status: 'expired' } };
+      }
+      const nowIso = new Date(nowMs).toISOString();
+      const resolvedDeviceName =
+        validated.deviceName ??
+        stored.deviceName ??
+        (stored.target === 'cloak_mac' ? 'Cloak on Mac' : 'regents.sh Web');
+      const next: StoredQrChallenge = {
+        ...stored,
+        deviceName: resolvedDeviceName,
+        ownerUserId: stored.ownerUserId ?? userId,
+        approvedByUserId: userId,
+        approvedAt: validated.decision === 'approve' ? nowIso : null,
+        status: validated.decision === 'approve' ? 'approved' : 'denied',
+      };
+      const linkedDevice: LinkedDeviceRecord | null =
+        validated.decision === 'approve'
+          ? {
+              id: `dev_${randomUUID()}`,
+              name: resolvedDeviceName,
+              kind: stored.target === 'cloak_mac' ? 'cloak_mac' : 'web',
+              lastSeenAt: nowIso,
+              pairedAt: nowIso,
+            }
+          : null;
+      return { kind: 'decided', next, linkedDevice };
+    };
 
-    if (
-      (stored.ownerUserId !== null && stored.ownerUserId !== userId) ||
-      (stored.approvedByUserId !== null && stored.approvedByUserId !== userId)
-    ) {
-      return { kind: 'forbidden' };
-    }
-
-    if (stored.status !== 'pending') {
+    if (redis) {
+      const key = `${REDIS_CHALLENGE_PREFIX}${validated.challengeId}`;
+      for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+        const raw = await redis.get(key);
+        if (!raw) return { kind: 'not_found' };
+        const stored = JSON.parse(raw) as StoredQrChallenge;
+        const nowMs = now();
+        const transition = evaluateTransition(stored, nowMs);
+        if (transition.kind === 'forbidden' || transition.kind === 'already_used') {
+          return transition;
+        }
+        const swapped = await casChallenge(validated.challengeId, raw, transition.next);
+        if (!swapped) continue;
+        if (transition.kind === 'expired') {
+          return { kind: 'expired' };
+        }
+        if (transition.linkedDevice) {
+          await addLinkedDevice(userId, transition.linkedDevice);
+        }
+        return {
+          kind: 'decided',
+          challenge: toPublicChallenge(transition.next, nowMs),
+          linkedDevice: transition.linkedDevice,
+        };
+      }
       return { kind: 'already_used' };
     }
 
-    const nowMs = now();
-    if (Date.parse(stored.expiresAt) <= nowMs) {
-      await writeChallenge({ ...stored, status: 'expired' });
-      return { kind: 'expired' };
-    }
-
-    const nowIso = new Date(nowMs).toISOString();
-    const resolvedDeviceName =
-      validated.deviceName ??
-      stored.deviceName ??
-      (stored.target === 'cloak_mac' ? 'Cloak on Mac' : 'regents.sh Web');
-
-    const updated: StoredQrChallenge = {
-      ...stored,
-      deviceName: resolvedDeviceName,
-      ownerUserId: stored.ownerUserId ?? userId,
-      approvedByUserId: userId,
-      approvedAt: validated.decision === 'approve' ? nowIso : null,
-      status: validated.decision === 'approve' ? 'approved' : 'denied',
-    };
-
-    await writeChallenge(updated);
-
-    let linkedDevice: LinkedDeviceRecord | null = null;
-    if (validated.decision === 'approve') {
-      linkedDevice = {
-        id: `dev_${randomUUID()}`,
-        name: resolvedDeviceName,
-        kind: stored.target === 'cloak_mac' ? 'cloak_mac' : 'web',
-        lastSeenAt: nowIso,
-        pairedAt: nowIso,
+    let result: DecideQrChallengeResult = { kind: 'not_found' };
+    let createdDevice: LinkedDeviceRecord | null = null;
+    local.update((state) => {
+      const stored = state.challenges[validated.challengeId];
+      if (!stored) {
+        result = { kind: 'not_found' };
+        return;
+      }
+      const nowMs = now();
+      const transition = evaluateTransition(stored, nowMs);
+      if (transition.kind === 'forbidden' || transition.kind === 'already_used') {
+        result = transition;
+        return;
+      }
+      state.challenges[validated.challengeId] = transition.next;
+      if (transition.kind === 'expired') {
+        result = { kind: 'expired' };
+        return;
+      }
+      createdDevice = transition.linkedDevice;
+      result = {
+        kind: 'decided',
+        challenge: toPublicChallenge(transition.next, nowMs),
+        linkedDevice: transition.linkedDevice,
       };
-      await addLinkedDevice(userId, linkedDevice);
-    }
+    });
 
-    return {
-      kind: 'decided',
-      challenge: toPublicChallenge(updated, nowMs),
-      linkedDevice,
-    };
+    if (createdDevice) {
+      await addLinkedDevice(userId, createdDevice);
+    }
+    return result;
   }
 
   return {

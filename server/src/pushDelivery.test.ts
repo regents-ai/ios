@@ -6,9 +6,13 @@ import {
   createApnsProviderFromEnv,
   createFcmHttpV1Provider,
   createFcmProviderFromEnv,
+  isValidNativePushToken,
+  parseStoredPushTokens,
   PushDeliveryConfigurationError,
   resolveApnsProductionMode,
   sendPushNotification,
+  sendPushToUserDevices,
+  upsertPushTokenRecord,
   type PushTokenRecord,
 } from './pushDelivery.js';
 
@@ -176,4 +180,46 @@ test('release runtime requires complete APNs config', async () => {
   );
 
   assert.equal(await createApnsProviderFromEnv({}, false), null);
+});
+
+test('multi-device push token validation, storage, legacy migration, and fan-out delivery', async () => {
+  const validIosHex = 'a'.repeat(64);
+  const validIosHex2 = 'b'.repeat(64);
+  const validAndroidToken = 'fcm_token-device:1234567890_abcdef';
+
+  assert.equal(isValidNativePushToken('ios', validIosHex), true);
+  assert.equal(isValidNativePushToken('ios', 'short'), false);
+  assert.equal(isValidNativePushToken('ios', 'z'.repeat(64)), false);
+  assert.equal(isValidNativePushToken('android', validAndroidToken), true);
+  assert.equal(isValidNativePushToken('android', 'short'), false);
+  assert.equal(isValidNativePushToken('android', 'bad token with spaces!'), false);
+
+  // Legacy single-object JSON parses into 1-element array
+  const legacyRaw = JSON.stringify({ token: validIosHex, platform: 'ios', tokenType: 'native', updatedAt: 1 });
+  const migrated = parseStoredPushTokens(legacyRaw);
+  assert.equal(migrated.length, 1);
+
+  // Upsert keeps multiple devices and deduplicates same (platform, token)
+  let list = upsertPushTokenRecord(migrated, { token: validIosHex2, platform: 'ios', tokenType: 'native', updatedAt: 2 });
+  list = upsertPushTokenRecord(list, { token: validAndroidToken, platform: 'android', tokenType: 'native', updatedAt: 3 });
+  list = upsertPushTokenRecord(list, { token: validIosHex, platform: 'ios', tokenType: 'native', updatedAt: 4 });
+  assert.equal(list.length, 3);
+  assert.equal(list[0]!.token, validIosHex);
+
+  const deliveredTokens: string[] = [];
+  const summary = await sendPushToUserDevices(list, notification, {
+    apnProvider: {
+      async send(_n, token) {
+        deliveredTokens.push(`ios:${token}`);
+        return { sent: [{}], failed: [] };
+      },
+    },
+    fcmProvider: {
+      async send(_n, token) {
+        deliveredTokens.push(`android:${token}`);
+      },
+    },
+  });
+  assert.deepEqual(summary, { delivered: 3, failed: 0 });
+  assert.equal(deliveredTokens.length, 3);
 });

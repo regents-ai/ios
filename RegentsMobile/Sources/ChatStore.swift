@@ -14,11 +14,29 @@ final class ChatStore {
     private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "ChatStore")
     struct RuntimeTelemetryPoint: Identifiable, Sendable { let id = UUID(); let timestamp: Date; let tokensPerSecond, footprintGB: Double }
     private actor ChatStorePersistenceActor {
-        private var pendingTask: Task<Void, Never>?
+        private struct SaveJob { let store: EncryptedChatStore; let snapshot: [ChatThread]; let onFailure: @Sendable (Error) -> Void }
+        private var latestJob: SaveJob?
+        private var workerTask: Task<Void, Never>?
+
         func enqueue(store: EncryptedChatStore, snapshot: [ChatThread], onFailure: @escaping @Sendable (Error) -> Void) {
-            let prev = pendingTask; pendingTask = Task { await prev?.value; do { try store.save(snapshot) } catch { onFailure(error) } }
+            latestJob = SaveJob(store: store, snapshot: snapshot, onFailure: onFailure)
+            guard workerTask == nil else { return }
+            workerTask = Task { await self.drainLoop() }
         }
-        func flush() async { await pendingTask?.value }
+
+        private func drainLoop() async {
+            while let job = latestJob {
+                latestJob = nil
+                do { try job.store.save(job.snapshot) } catch { job.onFailure(error) }
+            }
+            workerTask = nil
+        }
+
+        func flush() async {
+            while let task = workerTask {
+                await task.value
+            }
+        }
     }
     private struct ProposedTurn { let thread: ChatThread; let sourceID: UUID; let clearsDraft: Bool }
     private struct LocalHydrationResult: Sendable { let localMemory: LocalMemoryStore.Contents, veniceAPIKey, boundlessGatewayURL, boundlessGatewayKey: String; let historyResult: Result<(EncryptedChatStore, [ChatThread]), Error> }
@@ -83,6 +101,8 @@ final class ChatStore {
             if let savedID, let id = UUID(uuidString: savedID) { chatHistoryURL = chatHistoryURL.deletingLastPathComponent().appending(path: "\(id.uuidString).sealed") }
             if savedID == nil { let t = makeDefaultThread(); threads = [t]; selectedThreadID = t.id } else { isHydratingHistory = true }
             let url = chatHistoryURL, first = savedID == nil, mem = localMemoryStore
+            let initialPolicy = preferences.allowedConnections, manager = modelManager
+            Task { await manager.setAllowedConnections(initialPolicy) }
             state.hydrationTask = Task(priority: .userInitiated) { [weak self] in await self?.hydrateLocalState(historyURL: url, firstOpen: first, memoryStore: mem) }
             startObservingStreams()
         }
@@ -142,9 +162,9 @@ final class ChatStore {
         let files = (try? FileManager.default.contentsOfDirectory(at: chatHistoryURL.deletingLastPathComponent(), includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)) ?? []
         return files.filter { $0.lastPathComponent != chatHistoryURL.lastPathComponent && $0.pathExtension == "sealed" && ($0.lastPathComponent == "threads.sealed" || UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
-    func reopenChatHistory(at url: URL) -> String? {
+    func reopenChatHistory(at url: URL) async -> String? {
         if let historySwitchUnavailableReason { return historySwitchUnavailableReason }
-        if state.hasUnsavedHistoryChanges, let store = state.chatStore { do { try saveCurrentHistory(in: store) } catch { return "Your latest chat changes couldn’t be saved. This history stays open." } }
+        if state.hasUnsavedHistoryChanges, let store = state.chatStore { do { try await saveCurrentHistory(in: store) } catch { return "Your latest chat changes couldn’t be saved. This history stays open." } }
         do { try openChatHistory(at: url, mode: .existing); return nil } catch { return Self.chatHistoryExplanation(for: error) }
     }
     private func openChatHistory(at url: URL, mode: HistoryOpenMode) throws {
@@ -349,7 +369,7 @@ final class ChatStore {
                 let stream = try await makeInferenceStream(threadID: threadID, messageID: assistantID, route: thread.route, messages: promptMessages, tools: tools, parameters: thread.parameters) { [weak self] in if let preparedRequest { await self?.recordSentRequest(preparedRequest, messageID: assistantID) } }
                 var pendingThinking = "", pendingText = "", lastFlush: TimeInterval = 0
                 func flush(force: Bool) {
-                    guard !pendingThinking.isEmpty || !pendingText.isEmpty else { return }; let now = ProcessInfo.processInfo.systemUptime; guard force || (now - lastFlush) >= (1.0 / 60.0) else { return }
+                    guard !pendingThinking.isEmpty || !pendingText.isEmpty else { return }; let now = ProcessInfo.processInfo.systemUptime; guard force || (now - lastFlush) >= (1.0 / 18.0) else { return }
                     guard let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) else { pendingThinking.removeAll(keepingCapacity: true); pendingText.removeAll(keepingCapacity: true); return }
                     if !pendingThinking.isEmpty { threads[t].messages[m].thinking = (threads[t].messages[m].thinking ?? "") + pendingThinking; pendingThinking.removeAll(keepingCapacity: true) }
                     if !pendingText.isEmpty { threads[t].messages[m].text += pendingText; pendingText.removeAll(keepingCapacity: true) }; lastFlush = now
@@ -412,23 +432,30 @@ final class ChatStore {
         catch { router?.errorMessage = error.localizedDescription }
     }
     func dismissWalletDraft(threadID: UUID, messageID: UUID) { guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else { return }; threads[t].messages[m].walletApproval?.state = .dismissed; persistThreads() }
-    private func mutateAndSave(_ id: UUID, _ mutate: (inout ChatThread) -> Void) throws { guard let store = state.chatStore, let i = threadIndex(id) else { return }; let orig = threads[i]; mutate(&threads[i]); do { try saveCurrentHistory(in: store) } catch { threads[i] = orig; throw error } }
-    func queueCloak(_ snapshot: CloakTranscript, from id: UUID, to peer: UUID) throws {
+    private func mutateAndSave(_ id: UUID, _ mutate: (inout ChatThread) -> Void) async throws { guard let store = state.chatStore, let i = threadIndex(id) else { return }; let orig = threads[i]; mutate(&threads[i]); do { try await saveCurrentHistory(in: store) } catch { if let cur = threadIndex(id) { threads[cur] = orig }; throw error } }
+    func queueCloak(_ snapshot: CloakTranscript, from id: UUID, to peer: UUID) async throws {
         guard let i = threadIndex(id), threads[i].pendingCloakTransfer == nil, cloakStore?.pairedEndpoint?.id == peer, cloakStore?.isPairedAndConfirmed == true else { throw CloakCompanionTransportError.conflict("Reopen the chat and review the current desktop before sending.") }
-        try snapshot.validate(); try mutateAndSave(id) { $0.pendingCloakPeer = peer; $0.pendingCloakTransfer = snapshot }
+        try snapshot.validate(); try await mutateAndSave(id) { $0.pendingCloakPeer = peer; $0.pendingCloakTransfer = snapshot }
     }
-    func removeQueuedCloak(_ id: UUID) throws { try mutateAndSave(id) { $0.pendingCloakTransfer = nil; $0.pendingCloakPeer = nil } }
+    func removeQueuedCloak(_ id: UUID) async throws { try await mutateAndSave(id) { $0.pendingCloakTransfer = nil; $0.pendingCloakPeer = nil } }
     func openCloak(_ snapshot: CloakTranscript, from peer: UUID) async throws {
         guard let store = state.chatStore, let cloakStore, cloakStore.isPairedAndConfirmed, cloakStore.pairedEndpoint?.id == peer, cloakStore.incomingTransfers.contains(snapshot) else { throw CloakCompanionTransportError.conflict("Refresh to review this chat again.") }
         try snapshot.validate(); let existing = threads.first { $0.cloakReceivedTransferID == snapshot.id && $0.cloakReceivedPeer == peer }
         var thread = existing ?? snapshot.localThread(); thread.cloakReceivedPeer = peer
-        if existing == nil { threads.insert(thread, at: 0); do { try saveCurrentHistory(in: store) } catch { threads.removeAll { $0.id == thread.id }; throw error } }
+        if existing == nil { threads.insert(thread, at: 0); do { try await saveCurrentHistory(in: store) } catch { threads.removeAll { $0.id == thread.id }; throw error } }
         selectedThreadID = thread.id; await cloakStore.acknowledgeIncoming(snapshot.id)
     }
     func importCloakCompanionThread(_ thread: ChatThread) { if let e = threads.first(where: { $0.cloakReceivedTransferID != nil && $0.cloakReceivedTransferID == thread.cloakReceivedTransferID }) { selectedThreadID = e.id; return }; insertAndSelect(thread) }
     func answerCloakQuestion(_ thread: ChatThread) { guard !isStreaming, let cur = threads.first(where: { $0.id == thread.id }), cur.cloakReceivedTransferID != nil, cur.messages.last?.role == .user, case .onDeviceInkling = cur.route else { return }; dispatch(ProposedTurn(thread: cur, sourceID: cur.id, clearsDraft: false)) }
     private func prepareSnapshot(in store: EncryptedChatStore) -> [ChatThread] { state.draftSaveTask?.cancel(); state.draftSaveTask = nil; rememberSavedHistory(at: store.fileURL); state.hasUnsavedHistoryChanges = false; return threads.map { var s = $0; if let t = state.drafts[$0.id]?.text { s.draftText = t.isEmpty ? nil : t }; return s } }
-    private func saveCurrentHistory(in store: EncryptedChatStore) throws { try store.save(prepareSnapshot(in: store)) }
+    private func saveCurrentHistory(in store: EncryptedChatStore) async throws {
+        let snapshot = prepareSnapshot(in: store)
+        do { try await Self.writeHistoryOffMain(snapshot, in: store) }
+        catch { state.hasUnsavedHistoryChanges = true; throw error }
+    }
+    @concurrent private static func writeHistoryOffMain(_ snapshot: [ChatThread], in store: EncryptedChatStore) async throws {
+        try store.save(snapshot)
+    }
     private func persistThreads() {
         guard let store = state.chatStore else { return }; let snapshot = prepareSnapshot(in: store), actor = state.persistenceActor, logger = Self.logger
         Task { [weak self] in guard let self else { return }; await actor.enqueue(store: store, snapshot: snapshot) { [weak self] error in logger.error("Failed to persist encrypted chat store: \(error.localizedDescription, privacy: .public)"); Task { @MainActor [weak self] in self?.state.hasUnsavedHistoryChanges = true } } }

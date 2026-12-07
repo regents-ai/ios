@@ -22,6 +22,33 @@ struct CloakControlDeckSheet: View {
     @State private var handoffReview: HandoffReview?
     @State private var handoffError: String?
     @State private var handoffBusy = false
+    @State private var pendingConfirmAction: DangerousDesktopAction?
+
+    private enum DangerousDesktopAction: Identifiable {
+        case lockLocalOnly, pauseApps, disconnectDesktop
+        var id: Int { hashValue }
+        var title: String {
+            switch self {
+            case .lockLocalOnly: "Lock Desktop to Local Only?"
+            case .pauseApps: "Stop CloakDoor Connected Apps?"
+            case .disconnectDesktop: "Disconnect Paired Desktop?"
+            }
+        }
+        var confirmLabel: String {
+            switch self {
+            case .lockLocalOnly: "Lock to Local Only"
+            case .pauseApps: "Stop Connected Apps"
+            case .disconnectDesktop: "Disconnect"
+            }
+        }
+        var message: String {
+            switch self {
+            case .lockLocalOnly: "This switches Cloak Desktop to Local Only and blocks cloud AI until changed directly on the desktop."
+            case .pauseApps: "Connected coding agents and apps on Cloak Desktop will be paused immediately."
+            case .disconnectDesktop: "This removes pairing credentials from this iPhone. You will need to scan a new QR code to reconnect."
+            }
+        }
+    }
 
     private struct HandoffReview: Identifiable { let snapshot: CloakTranscript, peerID: UUID, peerName: String, sourceThreadID: UUID?; var id: UUID { snapshot.id } }
     private var snap: InklingRuntimeSnapshot { chat.engineSnapshot }
@@ -61,9 +88,34 @@ struct CloakControlDeckSheet: View {
             .fileImporter(isPresented: $showingFolderImporter, allowedContentTypes: [.folder], allowsMultipleSelection: false) { if case .success(let u) = $0, let f = u.first { Task { await chat.importLocalCheckpointFolder(f) } } }
             .regentFastSheet(item: $handoffReview) { reviewSheet($0) }
             .alert("Cloak handoff", isPresented: Binding(get: { handoffError != nil && handoffReview == nil }, set: { if !$0 { handoffError = nil } })) { Button("OK") { handoffError = nil } } message: { Text(handoffError ?? "") }
+            .confirmationDialog(
+                pendingConfirmAction?.title ?? "",
+                isPresented: Binding(get: { pendingConfirmAction != nil }, set: { if !$0 { pendingConfirmAction = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingConfirmAction
+            ) { action in
+                Button(action.confirmLabel, role: .destructive) {
+                    pendingConfirmAction = nil
+                    commandCount += 1
+                    switch action {
+                    case .lockLocalOnly: runHandoff { _ = try await cloak.lockDesktopToLocalOnly() }
+                    case .pauseApps: runHandoff { _ = try await cloak.setAppsPaused(true) }
+                    case .disconnectDesktop: runHandoff { try await cloak.disconnect() }
+                    }
+                }
+                Button("Cancel", role: .cancel) { pendingConfirmAction = nil }
+            } message: { action in
+                Text(action.message)
+            }
             .task(id: scenePhase) {
                 guard scenePhase == .active, preferences.allowsLiveActions else { return }
-                while !Task.isCancelled { if !handoffBusy { await cloak.syncCloak(chat: chat) }; do { try await Task.sleep(for: .seconds(5)) } catch { return } }
+                while !Task.isCancelled {
+                    if !handoffBusy {
+                        await cloak.syncCloak(chat: chat)
+                        if cloak.isPairedAndConfirmed { await cloak.refreshCompanionState() }
+                    }
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                }
             }
         }.sensoryFeedback(.impact(weight: .light), trigger: commandCount).sensoryFeedback(.selection, trigger: preferences.privacyShieldPolicy.blockSecrets).regentSheet()
     }
@@ -100,7 +152,7 @@ struct CloakControlDeckSheet: View {
                 if let host = mac.tailscaleOrigin?.host ?? mac.lanOrigin?.host { Text(verbatim: host).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted) }
                 if !mac.confirmed { Text("Approve this iPhone in Cloak Desktop."); Button("Discard invitation", role: .destructive) { cloak.discardPendingPairing() } }
                 Button("Refresh desktop status") { Task { await cloak.syncCloak(chat: chat); await cloak.refreshCompanionState() } }
-                Button("Disconnect desktop", role: .destructive) { runHandoff { try await cloak.disconnect() } }.disabled(cloak.exchangingCloak || handoffBusy)
+                Button("Disconnect desktop", role: .destructive) { pendingConfirmAction = .disconnectDesktop }.disabled(cloak.exchangingCloak || handoffBusy)
                 if mac.confirmed {
                     if let thread = chat.activeThread, !thread.messages.isEmpty, thread.pendingCloakTransfer == nil {
                         Button("Review conversation for desktop") { prepareHandoff(thread, mac: mac, compare: false) }
@@ -139,8 +191,12 @@ struct CloakControlDeckSheet: View {
                     }
                 } trailing: {
                     Button {
-                        commandCount += 1
-                        runHandoff { _ = try await cloak.setAppsPaused(!control.appsPaused) }
+                        if control.appsPaused {
+                            commandCount += 1
+                            runHandoff { _ = try await cloak.setAppsPaused(false) }
+                        } else {
+                            pendingConfirmAction = .pauseApps
+                        }
                     } label: {
                         Label(control.appsPaused ? "Start" : "Stop", systemImage: control.appsPaused ? "play.fill" : "pause.fill")
                             .font(.regentSemiBold(12, relativeTo: .caption))
@@ -188,8 +244,7 @@ struct CloakControlDeckSheet: View {
                         .font(.regentMedium(13, relativeTo: .footnote)).foregroundStyle(Color.regentSuccess)
                 } else {
                     Button(role: .destructive) {
-                        commandCount += 1
-                        runHandoff { _ = try await cloak.lockDesktopToLocalOnly() }
+                        pendingConfirmAction = .lockLocalOnly
                     } label: {
                         Label("Lock Desktop to Local Only", systemImage: "lock.shield")
                     }.disabled(handoffBusy || !preferences.allowsLiveActions)
@@ -209,7 +264,7 @@ struct CloakControlDeckSheet: View {
             RegentSection("Waiting to send") {
                 ForEach(queued) { thread in
                     Text(thread.pendingCloakTransfer?.title ?? thread.title)
-                    Button("Cancel queued send", role: .destructive) { do { try chat.removeQueuedCloak(thread.id) } catch { handoffError = error.localizedDescription } }.disabled(cloak.exchangingCloak)
+                    Button("Cancel queued send", role: .destructive) { runHandoff { try await chat.removeQueuedCloak(thread.id) } }.disabled(cloak.exchangingCloak || handoffBusy)
                 }
             }
         }
@@ -251,7 +306,7 @@ struct CloakControlDeckSheet: View {
                     if let handoffError { Text(handoffError).foregroundStyle(Color.regentError) }
                     Button(item.sourceThreadID == nil ? "Continue on iPhone" : "Send to " + item.peerName) {
                         runHandoff {
-                            if let id = item.sourceThreadID { try chat.queueCloak(item.snapshot, from: id, to: item.peerID); handoffReview = nil; await cloak.syncCloak(chat: chat) }
+                            if let id = item.sourceThreadID { try await chat.queueCloak(item.snapshot, from: id, to: item.peerID); handoffReview = nil; await cloak.syncCloak(chat: chat) }
                             else { try await chat.openCloak(item.snapshot, from: item.peerID); handoffReview = nil; dismiss() }
                         }
                     }.disabled(handoffBusy)
