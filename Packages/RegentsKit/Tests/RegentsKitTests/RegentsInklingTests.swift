@@ -613,7 +613,7 @@ struct RegentsInklingTests {
         let originalSidecar = try Data(contentsOf: sidecarURL)
 
         let getDownloadRequests = OSAllocatedUnfairLock(initialState: 0)
-        MockWaitWiFiURLProtocol.register { request in
+        MockTransientProbeURLProtocol.register { request in
             let url = request.url!
             if url.path.contains("/tree/") {
                 return (200, ["Content-Length": "\(manifestData.count)"], manifestData)
@@ -624,10 +624,10 @@ struct RegentsInklingTests {
             getDownloadRequests.withLock { $0 += 1 }
             return (200, ["Content-Length": "\(payload.count)"], payload)
         }
-        defer { MockWaitWiFiURLProtocol.clear() }
+        defer { MockTransientProbeURLProtocol.clear() }
 
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.protocolClasses = [MockWaitWiFiURLProtocol.self]
+        cfg.protocolClasses = [MockTransientProbeURLProtocol.self]
         let session = URLSession(configuration: cfg)
 
         let manager = InklingModelManager(
@@ -653,6 +653,25 @@ struct RegentsInklingTests {
 }
 
 private final class MockWaitWiFiURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var handler: (@Sendable (URLRequest) -> (Int, [String: String], Data))?
+    static func register(_ block: @escaping @Sendable (URLRequest) -> (Int, [String: String], Data)) { lock.lock(); handler = block; lock.unlock() }
+    static func clear() { lock.lock(); handler = nil; lock.unlock() }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.lock.lock(); let block = Self.handler; Self.lock.unlock()
+        guard let block, let url = request.url else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
+        let (status, headers, body) = block(request)
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private final class MockTransientProbeURLProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var handler: (@Sendable (URLRequest) -> (Int, [String: String], Data))?
     static func register(_ block: @escaping @Sendable (URLRequest) -> (Int, [String: String], Data)) { lock.lock(); handler = block; lock.unlock() }
