@@ -260,6 +260,131 @@ struct CloakCompanionTests {
         #expect(approved.biometricVerified)
     }
 
+    @Test("Pillar 3 Private Money approvals decode RAILGUN, Privacy Pools v2, zkAPI, and PQ Frames and enforce fail-closed guards")
+    func pillar3PrivateMoneyApprovalsAndGuards() throws {
+        let json = """
+        {
+          "approvals": [
+            {
+              "id": "\(UUID().uuidString)",
+              "kind": "railgun_shielded",
+              "title": "RAILGUN Shielded Transfer",
+              "summary": "Unshield 25 USDC to Base",
+              "amountMicroUSD": 25000000,
+              "formattedAmount": "$25.00 USDC",
+              "sourceRail": "railgun",
+              "destinationRail": "base",
+              "reason": "RAILGUN shielded operation requires biometric co-sign",
+              "deviceName": "Mac Studio",
+              "status": "pending",
+              "createdAt": "2026-12-07T23:00:00Z",
+              "expiresAt": "2026-12-07T23:05:00Z",
+              "challengeNonce": "nonce-rg-1",
+              "privacyMetadata": {
+                "protocolBadge": "RAILGUN v3",
+                "proofCommitment": "0x1234567890abcdef1234567890abcdef",
+                "relayerFeeFormatted": "$0.12 USDC",
+                "torRouted": true,
+                "spendGuardrailCap": "$50.00 / day"
+              }
+            },
+            {
+              "id": "\(UUID().uuidString)",
+              "kind": "privacy_pools_v2",
+              "title": "Privacy Pools v2 Handoff",
+              "summary": "Base ppUSDC -> x402 withdrawal",
+              "amountMicroUSD": 12000000,
+              "formattedAmount": "$12.00 ppUSDC",
+              "sourceRail": "privacy_pools_v2",
+              "destinationRail": "x402",
+              "reason": "ASP-verified withdrawal",
+              "deviceName": "Mac Studio",
+              "status": "pending",
+              "createdAt": "2026-12-07T23:00:00Z",
+              "expiresAt": "2026-12-07T23:05:00Z",
+              "challengeNonce": "nonce-pp-2",
+              "privacyMetadata": {
+                "protocolBadge": "Privacy Pools v2",
+                "aspStatus": "pending",
+                "aspRoot": "0xaabbccddeeff00112233445566778899",
+                "formalModelRef": "PrivacyPoolsV2Lifecycle.tla"
+              }
+            },
+            {
+              "id": "\(UUID().uuidString)",
+              "kind": "zkapi_credential",
+              "title": "Mint zkAPI Anon Credential",
+              "summary": "Blinded one-time credential over Tor",
+              "amountMicroUSD": 5000000,
+              "formattedAmount": "$5.00 ETH",
+              "sourceRail": "zkapi",
+              "destinationRail": "tor_anon",
+              "reason": "Anonymous credential issuance",
+              "deviceName": "Linux Rig",
+              "status": "pending",
+              "createdAt": "2026-12-07T23:00:00Z",
+              "expiresAt": "2026-12-07T23:05:00Z",
+              "challengeNonce": "nonce-zk-3",
+              "privacyMetadata": {
+                "protocolBadge": "zkAPI Blinded",
+                "proofCommitment": "0xfeedfacecafebeef1122334455667788",
+                "torRouted": true
+              }
+            },
+            {
+              "id": "\(UUID().uuidString)",
+              "kind": "pq_frame_tx",
+              "title": "Post-Quantum Frame Tx",
+              "summary": "EIP-8141 LeanSPHINCS frame",
+              "amountMicroUSD": 10000000,
+              "formattedAmount": "$10.00 USDC",
+              "sourceRail": "pq_frames",
+              "destinationRail": "base",
+              "reason": "PQ Frame co-sign",
+              "deviceName": "Windows PC",
+              "status": "pending",
+              "createdAt": "2026-12-07T23:00:00Z",
+              "expiresAt": "2026-12-07T23:05:00Z",
+              "challengeNonce": "nonce-pq-4",
+              "privacyMetadata": {
+                "protocolBadge": "EIP-8141 · LeanSPHINCS-128s",
+                "pqScheme": "LeanSPHINCS-128s",
+                "frameNonce": 7,
+                "torRouted": false,
+                "formalModelRef": "PqFramesAccountLifecycle.tla"
+              }
+            }
+          ]
+        }
+        """
+
+        let decoded = try JSONDecoder().decode(CloakPendingApprovalsResponse.self, from: Data(json.utf8))
+        #expect(decoded.approvals.count == 4)
+
+        let rg = decoded.approvals[0]
+        #expect(rg.kind == .railgunShielded)
+        #expect(rg.kind.isPrivateMoneyRail)
+        #expect(rg.safetyBlockReason == nil)
+        #expect(rg.privacyMetadata?.shortProofCommitment == "0x12345678…abcdef")
+
+        // Fail-closed: pending ASP blocks Privacy Pools v2 approval on mobile
+        let pp = decoded.approvals[1]
+        #expect(pp.kind == .privacyPoolsV2)
+        #expect(pp.privacyMetadata?.isASPPending == true)
+        #expect(pp.safetyBlockReason != nil)
+
+        // zkAPI valid over Tor
+        let zk = decoded.approvals[2]
+        #expect(zk.kind == .zkapiCredential)
+        #expect(zk.safetyBlockReason == nil)
+
+        // Fail-closed: clearnet PQ Frame blocked on mobile
+        let pq = decoded.approvals[3]
+        #expect(pq.kind == .pqFrameTx)
+        #expect(pq.privacyMetadata?.frameNonce == 7)
+        #expect(pq.safetyBlockReason != nil)
+    }
+
     @Test("CloakVaultGuardianBundle verifies canonical SHA-256 envelope checksum and produces QR restore payload")
     func vaultGuardianIntegrityAndHealth() throws {
         let salt = Data(repeating: 0xAB, count: 32).base64EncodedString()

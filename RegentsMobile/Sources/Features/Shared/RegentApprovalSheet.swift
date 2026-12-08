@@ -36,10 +36,15 @@ struct RegentApprovalSheet: View {
     @State private var errorMessage: String?
     @State private var isExpired = false
 
+    private var cloakSafetyBlock: String? {
+        if case .cloakRemote(let r) = target { return r.safetyBlockReason }
+        return nil
+    }
+
     private var canAct: Bool {
         switch target {
         case .qrSignIn(let c): !isExpired && c.status == .pending && !denied && slidePhase != .confirmed
-        case .cloakRemote: !isExpired && cloak.isPairedAndConfirmed && !denied && slidePhase != .confirmed
+        case .cloakRemote(let r): !isExpired && r.safetyBlockReason == nil && cloak.isPairedAndConfirmed && !denied && slidePhase != .confirmed
         }
     }
 
@@ -48,8 +53,19 @@ struct RegentApprovalSheet: View {
             ScrollView {
                 VStack(spacing: RegentSpacing.section) {
                     headerSection(expired: isExpired)
+                    if case .cloakRemote(let r) = target, r.kind.isPrivateMoneyRail || r.privacyMetadata != nil {
+                        privateMoneyCard(r)
+                    }
                     detailsCard(expired: isExpired)
-                    if !target.isCloak { calloutRow("lock.shield.fill", color: .regentSuccess, text: "Approving signs in only this single session. Your Base Smart Account keys never leave your iPhone.", card: false) }
+                    if let block = cloakSafetyBlock {
+                        calloutRow("hand.raised.shield.fill", color: .regentError, text: block, card: true)
+                    } else if case .cloakRemote(let r) = target, r.kind.isPrivateMoneyRail {
+                        calloutRow("lock.shield.fill", color: .regentSuccess,
+                                   text: "Hardware \(RegentBiometricGate.hardwareLabel) co-signs only this single-use private-money intent. Shielded notes and spending keys never leave Cloak Desktop.",
+                                   card: false)
+                    } else if !target.isCloak {
+                        calloutRow("lock.shield.fill", color: .regentSuccess, text: "Approving signs in only this single session. Your Base Smart Account keys never leave your iPhone.", card: false)
+                    }
                     if let errorMessage { calloutRow("exclamationmark.triangle.fill", color: .regentError, text: errorMessage, card: true) }
                     actionControls(canAct: canAct, expired: isExpired)
                 }.padding(.horizontal, RegentSpacing.md).padding(.top, RegentSpacing.sm).padding(.bottom, RegentSpacing.bottomClearance)
@@ -136,6 +152,53 @@ struct RegentApprovalSheet: View {
             Text(label).font(.regentMono(12, relativeTo: .caption)).foregroundStyle(tone).monospacedDigit()
         }.padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.xs)
             .background(Color.regentTintFill(tone), in: Capsule()).accessibilityElement(children: .combine)
+    }
+
+    private func nonEmpty(_ s: String?) -> String? {
+        guard let v = s?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return nil }
+        return v
+    }
+
+    private func privateMoneyCard(_ r: CloakRemoteApprovalRequest) -> some View {
+        let meta = r.privacyMetadata
+        return VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+            HStack(spacing: RegentSpacing.xs) {
+                Text("Private Money Proof").regentEyebrowStyle(13)
+                Spacer(minLength: 0)
+                if let badge = nonEmpty(meta?.protocolBadge) {
+                    pillBadge(label: badge, tone: r.safetyBlockReason != nil ? .regentError : chapter.key)
+                }
+            }
+            RegentHairlines {
+                if let aspStatus = nonEmpty(meta?.aspStatus) {
+                    RegentFactRow("ASP status", value: aspStatus.capitalized, mono: true)
+                }
+                if let root = meta?.shortASPRoot {
+                    RegentFactRow("ASP root", value: root, mono: true)
+                }
+                if let commitment = meta?.shortProofCommitment {
+                    RegentFactRow(r.kind == .zkapiCredential ? "Nullifier commitment" : "ZK proof digest", value: commitment, mono: true)
+                }
+                if let fee = nonEmpty(meta?.relayerFeeFormatted) {
+                    RegentFactRow("Relayer fee", value: fee, mono: true)
+                }
+                if let pq = nonEmpty(meta?.pqScheme) {
+                    RegentFactRow("PQ signature", value: pq, mono: true)
+                }
+                if let nonce = meta?.frameNonce {
+                    RegentFactRow("Frame nonce", value: "#\(nonce)", mono: true)
+                }
+                if let tor = meta?.torRouted {
+                    RegentFactRow("Network path", value: tor ? "Isolated Tor circuit" : "Clearnet (blocked)")
+                }
+                if let cap = nonEmpty(meta?.spendGuardrailCap) {
+                    RegentFactRow("Spend guardrail", value: cap, mono: true)
+                }
+                if let model = nonEmpty(meta?.formalModelRef) {
+                    RegentFactRow("TLA+ invariant", value: model, mono: true)
+                }
+            }
+        }.regentCard(padding: RegentSpacing.md)
     }
 
     private func detailsCard(expired: Bool) -> some View {

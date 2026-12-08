@@ -512,25 +512,81 @@ public struct CloakLocalWalletsSummary: Codable, Sendable, Equatable {
 
 // MARK: - Remote Face ID Approvals
 
-public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hashable {
+public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
     case arcBridge = "arc_bridge", shieldedWithdrawal = "shielded_withdrawal", spendCapOverride = "spend_cap_override", walletTransfer = "wallet_transfer"
+    case railgunShielded = "railgun_shielded", privacyPoolsV2 = "privacy_pools_v2", zkapiCredential = "zkapi_credential", pqFrameTx = "pq_frame_tx"
 
     public var label: String {
         switch self {
-        case .arcBridge: "Arc Cross-Rail Bridge"; case .shieldedWithdrawal: "Shielded Withdrawal"
-        case .spendCapOverride: "Daily Cap Override"; case .walletTransfer: "Local Wallet Transfer"
+        case .arcBridge: "Arc Cross-Rail Bridge"
+        case .shieldedWithdrawal: "Shielded Withdrawal"
+        case .spendCapOverride: "Daily Cap Override"
+        case .walletTransfer: "Local Wallet Transfer"
+        case .railgunShielded: "RAILGUN Shielded"
+        case .privacyPoolsV2: "Privacy Pools v2"
+        case .zkapiCredential: "zkAPI Anon Credential"
+        case .pqFrameTx: "Post-Quantum Frame"
         }
     }
 
     public var systemSymbol: String {
         switch self {
-        case .arcBridge: "arrow.triangle.branch"; case .shieldedWithdrawal: "shield.lefthalf.filled"
-        case .spendCapOverride: "gauge.with.dots.needle.67percent"; case .walletTransfer: "arrow.up.right.circle.fill"
+        case .arcBridge: "arrow.triangle.branch"
+        case .shieldedWithdrawal: "shield.lefthalf.filled"
+        case .spendCapOverride: "gauge.with.dots.needle.67percent"
+        case .walletTransfer: "arrow.up.right.circle.fill"
+        case .railgunShielded: "shield.checkered"
+        case .privacyPoolsV2: "drop.halffull"
+        case .zkapiCredential: "key.viewfinder"
+        case .pqFrameTx: "atom"
+        }
+    }
+
+    public var isPrivateMoneyRail: Bool {
+        switch self {
+        case .shieldedWithdrawal, .railgunShielded, .privacyPoolsV2, .zkapiCredential, .pqFrameTx: true
+        case .arcBridge, .spendCapOverride, .walletTransfer: false
         }
     }
 }
 
 public enum CloakRemoteApprovalStatus: String, Codable, Sendable, Equatable, Hashable { case pending, approved, rejected, expired, cancelled }
+
+public struct CloakApprovalPrivacyMetadata: Codable, Sendable, Equatable, Hashable {
+    public let protocolBadge: String?
+    public let aspStatus: String?
+    public let aspRoot: String?
+    public let proofCommitment: String?
+    public let relayerFeeFormatted: String?
+    public let pqScheme: String?
+    public let frameNonce: UInt64?
+    public let torRouted: Bool?
+    public let spendGuardrailCap: String?
+    public let formalModelRef: String?
+
+    public init(
+        protocolBadge: String? = nil, aspStatus: String? = nil, aspRoot: String? = nil,
+        proofCommitment: String? = nil, relayerFeeFormatted: String? = nil, pqScheme: String? = nil,
+        frameNonce: UInt64? = nil, torRouted: Bool? = nil, spendGuardrailCap: String? = nil,
+        formalModelRef: String? = nil
+    ) {
+        self.protocolBadge = protocolBadge; self.aspStatus = aspStatus; self.aspRoot = aspRoot
+        self.proofCommitment = proofCommitment; self.relayerFeeFormatted = relayerFeeFormatted
+        self.pqScheme = pqScheme; self.frameNonce = frameNonce; self.torRouted = torRouted
+        self.spendGuardrailCap = spendGuardrailCap; self.formalModelRef = formalModelRef
+    }
+
+    public var isASPPending: Bool { aspStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "pending" }
+    public var isASPVerified: Bool { aspStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "verified" }
+    public var shortASPRoot: String? { Self.shortenHex(aspRoot) }
+    public var shortProofCommitment: String? { Self.shortenHex(proofCommitment) }
+
+    private static func shortenHex(_ raw: String?) -> String? {
+        guard let v = raw?.trimmedOrNil else { return nil }
+        guard v.count > 16 else { return v }
+        return "\(v.prefix(10))…\(v.suffix(6))"
+    }
+}
 
 public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
@@ -539,17 +595,20 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
     public let amountMicroUSD: UInt64
     public let destinationRail, destinationAddress: String?
     public let status: CloakRemoteApprovalStatus
+    public let privacyMetadata: CloakApprovalPrivacyMetadata?
 
     public init(
         id: UUID, kind: CloakRemoteApprovalKind, title: String, summary: String, amountMicroUSD: UInt64,
         formattedAmount: String, sourceRail: String, destinationRail: String? = nil, destinationAddress: String? = nil,
         reason: String, deviceName: String, status: CloakRemoteApprovalStatus = .pending,
-        createdAt: String, expiresAt: String, challengeNonce: String
+        createdAt: String, expiresAt: String, challengeNonce: String,
+        privacyMetadata: CloakApprovalPrivacyMetadata? = nil
     ) {
         self.id = id; self.kind = kind; self.title = title; self.summary = summary; self.amountMicroUSD = amountMicroUSD
         self.formattedAmount = formattedAmount; self.sourceRail = sourceRail; self.destinationRail = destinationRail
         self.destinationAddress = destinationAddress; self.reason = reason; self.deviceName = deviceName
         self.status = status; self.createdAt = createdAt; self.expiresAt = expiresAt; self.challengeNonce = challengeNonce
+        self.privacyMetadata = privacyMetadata
     }
 
     public var amountUSDC: BaseUSDC { BaseUSDC(microUnits: amountMicroUSD) }
@@ -557,6 +616,18 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
     public var createdAtDate: Date? { RegentsTimestamp.parse(createdAt) }
     public func isExpired(at now: Date = Date()) -> Bool { status == .expired || (expiresAtDate.map { $0 <= now } ?? false) }
     public var destinationShortDisplay: String? { destinationAddress.map { EVMAddress($0)?.shortDisplay ?? $0 } }
+
+    /// Fail-closed mobile guardrails: blocks approving a Privacy Pools v2 request with a pending ASP root
+    /// or a Post-Quantum Frame request flagged as non-Tor clearnet.
+    public var safetyBlockReason: String? {
+        if kind == .privacyPoolsV2, privacyMetadata?.isASPPending == true {
+            return "Blocked: Privacy Pools v2 Association Set (ASP) root is still pending verification."
+        }
+        if kind == .pqFrameTx, privacyMetadata?.torRouted == false {
+            return "Blocked: Post-quantum Frame transactions cannot bypass Cloak's Tor circuit."
+        }
+        return nil
+    }
 }
 
 public struct CloakPendingApprovalsResponse: Codable, Sendable, Equatable {

@@ -4,21 +4,26 @@
 [![Swift 6](https://img.shields.io/badge/swift-6-lightgrey)](https://swift.org)
 [![iOS 18+](https://img.shields.io/badge/iOS-18%2B-lightgrey)](https://www.apple.com/ios/)
 [![Chain: Base](https://img.shields.io/badge/chain-base-lightgrey)](https://base.org)
+[![TestFlight: 2.0.0 (22) Approved](https://img.shields.io/badge/TestFlight-2.0.0%20(22)%20Approved-brightgreen)](https://testflight.apple.com/join/3m3VVGjF)
 
-Regents Mobile, built by Regents Labs, is the native SwiftUI iPhone app for Regent users: a private AI chat & Regents assistant paired with a gasless Base USDC smart wallet, My Agents, and agent payment requests.
+**Regents Mobile (`2.0.0`, Build 22 · Public TestFlight Approved)** is the native SwiftUI iPhone companion built by Regents Labs alongside our flagship products **[Regents Cloak](https://regents.sh/cloak)** (`0.9.3 Beta` on macOS, Windows, and Linux) and **[Techtree](https://regents.sh/techtree)** — uniting on-device private AI, gasless Base USDC smart accounts, Cloak Desktop companion control & Pillar 3 private-money approvals, SIWA agent payment requests, and Techtree order tracking links in one native Swift 6 app.
+
+- **Public TestFlight (Build `2.0.0 (22)` Approved):** [testflight.apple.com/join/3m3VVGjF](https://testflight.apple.com/join/3m3VVGjF)
+- **Product page & AASA:** [regents.sh/ios](https://regents.sh/ios) · Universal Links Team/Bundle ID `367G3Z7G3J.com.regentslabs.mobile`
+- **Live mobile backend:** `regents-mobile-server` (`main-319cf67`, Direct APNs live + Direct FCM HTTP v1 ready, `85/85` tests green)
 
 > [!IMPORTANT]
-> The wallet moves real Base USDC. Funding an agent, paying an agent payment request, or signing an AI-drafted transfer (`draft_agent_payment`) always requires explicit human review and signing on the phone.
+> The wallet moves real Base USDC and co-signs Cloak Desktop private-money intents (RAILGUN, Privacy Pools v2, zkAPI credentials, and LeanSPHINCS / EIP-8141 Frames). Funding an agent, paying an agent request, signing an AI-drafted transfer (`draft_agent_payment`), or approving a Cloak Desktop private-money request always requires explicit Face ID / biometric confirmation on the phone.
 
 ## Architecture
 
-- **`RegentsMobile/`** — Native Swift 6 / SwiftUI iOS 18+ application (`RegentsMobile.xcodeproj`), four-tab IA (`Chat`, `Wallet`, `Agents`, `Requests`), native APNs push handling, Coinbase hosted buy and cash out, and embedded guest Apple Pay checkout, CoreImage QR codes, a single dark look with its own key colour for each tab and two Archivo faces for headings and numbers, and `increased-memory-limit` + `extended-virtual-addressing` entitlements for local MLX inference.
-- **`Packages/RegentsKit/`** — Modular SwiftPM package:
-  - `RegentsCore`: Base USDC exact integer math (`BaseUSDC`), validated `EVMAddress`, typed `RegentsAPIClient` matching `api-contract.openapiv3.yaml`, `InklingChatTemplate` + `InklingStreamParser`, local `RegentsToolExecutor`, and ChaCha20-Poly1305 `EncryptedChatStore`.
-  - `RegentsInkling` + `LookAtMyQuantInkling`: On-device `Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB` MLX engine (streaming cold-expert runtime for 8 GB+ Apple Silicon iPhones), hardware RAM gate, and resumable Hugging Face downloader with streaming SHA-256 verification and `isExcludedFromBackup = true`.
-  - `RegentsPrivateCloud`: Ephemeral direct-HTTPS `RemoteTransport` seam (inherits iOS system VPNs such as WireGuard or Orbot automatically; Apple iCloud Private Relay does not cover direct third-party app HTTPS), `VeniceClient` (`Private` & `TEE` models, API key + Base USDC EIP-3009 `x402` top-up), `BoundlessClient` (`/mpp/v1/models`, Cloak gateway + Tempo `USDC.e` MPP payer protocol), and device-only `PrivateCloudKeychain`.
-  - `RegentsWallet`: Privy Email/SMS OTP authentication (`PrivySDK`) + Coinbase CDP Base Smart Account (`CDPCore` with `CustomAuth`).
-- **`server/`** — Trimmed Express/TypeScript backend implementing the public operations in `api-contract.openapiv3.yaml` (plus private Prometheus `/metrics` on `METRICS_PORT`, Base portfolio/balances, Coinbase buy and cash-out quotes, receipts and status, My Agents & SIWA v2 pairing, Payment Requests, APNs push delivery, Coinbase ramp webhooks).
+- **`RegentsMobile/`** — Native Swift 6 / SwiftUI iOS 18+ application (`RegentsMobile.xcodeproj`), four-tab IA (`Chat`, `Wallet`, `Agents`, `Requests`), isolated `@Observable` domain stores (`NavigationRouter`, `WalletStore`, `ChatStore`, `AgentsStore`, `CloakCompanionStore`, `RegentPreferences`), `RegentSheetPresenter` (`140 ms` transitions), native APNs push handling, Coinbase App2App & Guest Apple Pay checkout, CoreImage QR codes, Cloak Desktop Companion v3 controls (cross-platform macOS/Windows/Linux, remote CloakDoor pause/resume, Darkbloom idle earn, one-way Local-only lock, Pillar 3 private-money Face ID approvals), and `increased-memory-limit` + `extended-virtual-addressing` entitlements for local MLX inference.
+- **`Packages/RegentsKit/`** — Modular SwiftPM package (`97`+ Swift Testing checks, `0` first-party warnings):
+  - `RegentsCore`: Base USDC exact integer math (`BaseUSDC`), validated `EVMAddress`, typed `RegentsAPIClient` matching `api-contract.openapiv3.yaml`, Cloak Companion v3 + Cloak Mesh SSE + Pillar 3 Private Money approval models (`CloakCompanionModels`), `InklingChatTemplate` + `InklingStreamParser`, local `RegentsToolExecutor`, and ChaCha20-Poly1305 `EncryptedChatStore`.
+  - `RegentsInkling` + `LookAtMyQuantInkling`: On-device `Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB` MLX engine (streaming cold-expert runtime for 8 GB+ Apple Silicon iPhones), hardware RAM gate, and 4-way parallel HTTP 206 Range downloader with `.part.json` resume state, streaming SHA-256 verification, and `isExcludedFromBackup = true`.
+  - `RegentsPrivateCloud`: Ephemeral direct-HTTPS `RemoteTransport` seam, `VeniceClient` (`Private` & `TEE` models, API key + Base USDC EIP-3009 `x402` top-up), `BoundlessClient` (`/mpp/v1/models`, Cloak gateway + Tempo `USDC.e` MPP payer protocol), Hybrid Auto inference cascade (Desktop Mesh → On-Device Inkling → Shielded Cloud), and device-only `PrivateCloudKeychain`.
+  - `RegentsWallet`: Privy Passkey / Email / SMS OTP authentication (`PrivySDK`) + Coinbase CDP Base Smart Account (`CDPCore` with `CustomAuth`).
+- **`server/`** — Express/TypeScript backend (`regents-mobile-server`, `85/85` tests) implementing `api-contract.openapiv3.yaml` (plus private Prometheus `/metrics` on `METRICS_PORT`, Base portfolio/balances, Coinbase buy/cash-out quotes, receipts & status, My Agents & SIWA v2 pairing, Payment Requests, Direct APNs + Direct FCM HTTP v1 zero-SDK push delivery, Redis CAS spend policies, and Coinbase ramp webhooks). To wire Firebase FCM secrets to Fly, run `./server/scripts/setup-fcm-fly.sh`.
 - **`Rust/boundless-mpp-ios/`** — Optional Rust C-FFI staticlib scaffold (`mpp = 0.20.0`, `tempo-alloy = 1.11.0`) for building an in-process Tempo mainnet (`chain 4217`) `USDC.e` MPP `BoundlessMPP.xcframework`.
 
 ## What You Can Do Today
