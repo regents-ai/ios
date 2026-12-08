@@ -182,7 +182,10 @@ struct RegentsAccountDetailSheet: View {
                 }
             }
             .regentGroupedList(.plain).navigationTitle("Regents Account").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .accountCard) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }.regentSheet(detents: [.medium, .large])
     }
 }

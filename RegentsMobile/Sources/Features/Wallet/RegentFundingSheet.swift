@@ -76,7 +76,12 @@ struct RegentFundingSheet: View {
         NavigationStack {
             Group { if isRamp { rampForm } else { scrollFlow } }.navigationTitle(sheetTitle).navigationBarTitleDisplayMode(.inline)
                 .onAppear { if !hydratedDraft, initialDraft == nil, case .ramp(let d) = mode { hydratedDraft = true; draft = d == .buy ? wallet.rampBuyDraft : wallet.rampSellDraft } }
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(mode == .onboarding ? "Skip" : (isRamp ? "Close" : "Cancel")) { finish() }.disabled(slidePhase == .signing || isBusy) } }
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        Button(mode == .onboarding ? "Skip" : (isRamp ? "Close" : "Cancel")) { finish() }.disabled(slidePhase == .signing || isBusy)
+                        RegentHelpButton(topic: .funding)
+                    }
+                }
                 .task { CapabilityCache.shared.warmUp(); if subdivision.isEmpty { subdivision = preferences.lastRampSubdivision }; if !isRamp { await preloadOptions() } }
                 .regentFastSheet(item: $guestCheckoutURL, onDismiss: { Task { await handleGuestDismiss() } }) { GuestApplePayCheckout(url: $0.url) { guestCheckoutURL = nil } }
         }.interactiveDismissDisabled(slidePhase == .signing || isBusy).overlay { RegentSettlementBurstView(active: slidePhase == .confirmed || celebratedFunding) }

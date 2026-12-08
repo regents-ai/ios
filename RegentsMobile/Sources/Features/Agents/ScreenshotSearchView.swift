@@ -93,7 +93,10 @@ private struct PairedScreenshotSearch: View {
             }
         }
         .regentGroupedList(.plain).scrollDismissesKeyboard(.interactively)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Refresh approved folders", systemImage: "arrow.clockwise") { reload = UUID() }.accessibilityIdentifier("screenshot-search-refresh") } }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .screenshots) }
+            ToolbarItem(placement: .topBarTrailing) { Button("Refresh approved folders", systemImage: "arrow.clockwise") { reload = UUID() }.accessibilityIdentifier("screenshot-search-refresh") }
+        }
         .task(id: reload) { await loadFolders() }
         .task(id: phase.pending?.id) {
             guard let search = phase.pending else { return }

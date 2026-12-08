@@ -49,6 +49,11 @@ struct RequestsTabView: View {
                 }
             }
             .navigationTitle("Requests").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    RegentHelpButton(topic: .requests)
+                }
+            }
             .task(id: router.deepLinkedPaymentRequestID) {
                 guard let newID = router.deepLinkedPaymentRequestID else { return }
                 await FirstFrameCommitGate.waitForNextFrame()

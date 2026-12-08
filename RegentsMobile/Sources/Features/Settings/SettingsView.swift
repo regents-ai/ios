@@ -117,7 +117,10 @@ struct SettingsView: View {
                 }
             }
             .regentGroupedList(.glows).navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .settings) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
             .fileImporter(isPresented: $showingFolderImporter, allowedContentTypes: [.folder], allowsMultipleSelection: false) {
                 if case .success(let urls) = $0, let folder = urls.first { Task { await chat.importLocalCheckpointFolder(folder) } }
             }

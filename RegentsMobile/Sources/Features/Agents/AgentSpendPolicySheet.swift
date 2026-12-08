@@ -52,7 +52,12 @@ struct AgentSpendPolicySheet: View {
                 }.padding(.horizontal, RegentSpacing.md).padding(.top, RegentSpacing.sm).padding(.bottom, RegentSpacing.bottomClearance)
             }
             .regentBackdrop(.plain).navigationTitle("Spend Guardrails").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(isSaving) } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }.disabled(isSaving)
+                    RegentHelpButton(topic: .spendPolicy)
+                }
+            }
             .sensoryFeedback(.selection, trigger: presetTick)
         }.regentSheet(detents: [.large])
     }

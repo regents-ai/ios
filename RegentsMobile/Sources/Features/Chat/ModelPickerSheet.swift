@@ -152,7 +152,10 @@ struct ModelPickerSheet: View {
             }
             .regentGroupedList(.plain).navigationTitle("Select Model").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Done") { dismiss() }
+                    RegentHelpButton(topic: .modelPicker)
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         Task {

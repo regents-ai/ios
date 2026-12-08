@@ -71,7 +71,12 @@ struct RegentApprovalSheet: View {
                 }.padding(.horizontal, RegentSpacing.md).padding(.top, RegentSpacing.sm).padding(.bottom, RegentSpacing.bottomClearance)
             }.regentBackdrop(.plain)
             .navigationTitle(target.isCloak ? "Approve on Desktop" : "Approve Sign-In").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(slidePhase == .signing || isDenying) } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Close") { dismiss() }.disabled(slidePhase == .signing || isDenying)
+                    RegentHelpButton(topic: .approval)
+                }
+            }
         }
         .task(id: target.id) {
             isExpired = target.isExpired(at: .now)

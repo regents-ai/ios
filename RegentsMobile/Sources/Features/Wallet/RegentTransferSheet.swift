@@ -61,7 +61,12 @@ struct RegentTransferSheet: View {
         NavigationStack {
             Group { if case .paymentRequest(let r) = mode { paymentRequestBody(r) } else { formBody } }
                 .navigationTitle(sheetTitle).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(isPaymentRequest ? "Close" : "Cancel") { dismiss() }.disabled(slidePhase == .signing || isWorking) } }
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        Button(isPaymentRequest ? "Close" : "Cancel") { dismiss() }.disabled(slidePhase == .signing || isWorking)
+                        RegentHelpButton(topic: .transfer)
+                    }
+                }
         }.interactiveDismissDisabled(slidePhase == .signing || isWorking)
         .regentFastSheet(item: $shortfallContext) { RegentFundingSheet(mode: .shortfall($0)) { Task { await wallet.refreshPortfolio() } } }
         .overlay { RegentSettlementBurstView(active: slidePhase == .confirmed) }.regentSheet(detents: isPaymentRequest ? [.large] : [.medium, .large])

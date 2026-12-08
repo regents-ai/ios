@@ -46,7 +46,10 @@ struct CloakVaultGuardianView: View {
                 .padding(.horizontal, RegentSpacing.md).padding(.vertical, RegentSpacing.md)
             }
             .regentBackdrop(.plain).navigationTitle("Vault Guardian").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .vaultGuardian) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
             .task { hasUnloadedShard = await CloakCompanionKeychain.hasStoredGuardianBundleOffMain() }
             .regentFastSheet(isPresented: $showingRestoreQR) {
                 if let restoreQRPayload, let bundle = storedBundle {
@@ -206,7 +209,10 @@ private struct CloakVaultRestoreQRSheet: View {
                     }
                 }.padding(RegentSpacing.lg)
             }.regentBackdrop(.plain).navigationTitle("Restore QR").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .vaultGuardian) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }.regentSheet(detents: [.medium, .large])
     }
 }

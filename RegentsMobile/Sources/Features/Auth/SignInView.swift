@@ -70,7 +70,12 @@ struct SignInView: View {
                 }.padding(RegentSpacing.lg).frame(maxWidth: .infinity, alignment: .leading)
             }
             .defaultScrollAnchor(.top, for: .alignment).regentBackdrop(.glows).foregroundStyle(.regentText).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(isSubmitting) } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Close") { dismiss() }.disabled(isSubmitting)
+                    RegentHelpButton(topic: .signIn)
+                }
+            }
         }
         .regentFastSheet(isPresented: $showingQRScanner) {
             RegentUniversalQRScannerSheet(title: "Scan QR Code", subtitle: "Pair Cloak Desktop, approve a regents.sh sign-in, connect an agent, or scan a Base address.") {

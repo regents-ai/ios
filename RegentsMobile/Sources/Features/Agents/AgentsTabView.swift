@@ -71,6 +71,9 @@ struct AgentsTabView: View {
             }
             .navigationTitle("Agents").navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    RegentHelpButton(topic: .agents)
+                }
                 if wallet.isSignedIn {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {

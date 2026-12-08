@@ -45,6 +45,7 @@ struct ChatTabView: View {
                 }
                 .padding(RegentSpacing.md).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .regentBackdrop(.field).navigationTitle("Chats").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .chat) } }
                 .alert("Start a separate chat history?", isPresented: $confirmingSeparateHistory) {
                     Button("Start separate history") { chat.startSeparateChatHistory() }; Button("Cancel", role: .cancel) {}
                 } message: { Text("Your previous encrypted history stays on this iPhone. Open Chat threads to retry it or save a copy.") }
@@ -72,7 +73,10 @@ struct ChatTabView: View {
             .regentBackdrop(chat.activeThread == nil && !chat.isHydratingHistory ? .field : .plain).regentFastNavigation()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Chat threads", systemImage: "sidebar.left") { router.present(.threadList) }.accessibilityHint("Search or reopen an encrypted conversation.") }
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Chat threads", systemImage: "sidebar.left") { router.present(.threadList) }.accessibilityHint("Search or reopen an encrypted conversation.")
+                    RegentHelpButton(topic: .chat)
+                }
                 ToolbarItem(placement: .principal) {
                     Button { router.present(.modelPicker) } label: {
                         HStack(spacing: RegentSpacing.tight) {

@@ -105,7 +105,10 @@ struct InferenceInspectorSheet: View {
             }
             .regentGroupedList(.plain).navigationTitle("Model Controls").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                    RegentHelpButton(topic: .modelPicker)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Apply") {
                         var updated = parameters

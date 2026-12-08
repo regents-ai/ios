@@ -172,7 +172,12 @@ struct RootTabView: View {
                 UnifiedActivityView(items: wallet.unifiedActivity.isEmpty ? UnifiedActivityItem.mergeLocal(ramps: wallet.rampActivity, requests: wallet.paymentRequests) : wallet.unifiedActivity,
                                     isLoading: wallet.isLoadingUnifiedActivity, hideBalances: preferences.hideBalances, hasMore: wallet.unifiedActivityNextCursor != nil,
                                     onRefresh: { await wallet.refreshUnifiedActivity(reset: true) }, onLoadMore: { await wallet.refreshUnifiedActivity(reset: false) })
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { router.dismissModal() } } }
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        Button("Done") { router.dismissModal() }
+                        RegentHelpButton(topic: .activity)
+                    }
+                }
             }.environment(\.regentChapter, .lime).regentSheet(detents: [.large])
         case .vaultGuardian:
             CloakVaultGuardianView(transport: cloak.transport, requireBiometric: preferences.requireBiometricForSigning).environment(\.regentChapter, activeChapter)
@@ -197,7 +202,10 @@ struct RootTabView: View {
                 ScrollView {
                     ConnectedVaultsDrawer(onOpenVeniceTopUp: { router.present(.veniceTopUp) }, onOpenCloakHandoff: { router.selectedTab = .chat; router.present(.controlDeck) }).padding()
                 }.regentBackdrop(.plain).navigationTitle("Connected Vaults").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { router.dismissModal() } } }
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .connectedVaults) }
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { router.dismissModal() } }
+                    }
             }.environment(\.regentChapter, .lime).regentSheet()
         case .settings: SettingsView().environment(\.regentChapter, activeChapter)
         case .accountCard:

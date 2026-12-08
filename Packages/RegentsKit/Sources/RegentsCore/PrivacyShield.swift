@@ -65,6 +65,26 @@ public enum SecretTripwire {
             return SecretFinding(kind: rule.kind)
         }
     }
+
+    public static func scrub(_ text: String) -> (scrubbed: String, count: Int) {
+        guard !text.isEmpty else { return (text, 0) }
+        var current = text
+        var total = 0
+        for rule in rules {
+            let range = NSRange(location: 0, length: (current as NSString).length)
+            let matches = rule.regex.numberOfMatches(in: current, options: [], range: range)
+            if matches > 0 {
+                total += matches
+                current = rule.regex.stringByReplacingMatches(
+                    in: current,
+                    options: [],
+                    range: range,
+                    withTemplate: "[REDACTED_\(rule.kind.uppercased().replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: "/", with: "_"))]"
+                )
+            }
+        }
+        return (current, total)
+    }
 }
 
 public struct RedactionMap: Sendable, Equatable {

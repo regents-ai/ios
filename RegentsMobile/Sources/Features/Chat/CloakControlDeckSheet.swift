@@ -84,7 +84,10 @@ struct CloakControlDeckSheet: View {
                 }
             }
             .regentGroupedList(.plain).navigationTitle("Control Deck").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .controlDeck) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
             .fileImporter(isPresented: $showingFolderImporter, allowedContentTypes: [.folder], allowsMultipleSelection: false) { if case .success(let u) = $0, let f = u.first { Task { await chat.importLocalCheckpointFolder(f) } } }
             .regentFastSheet(item: $handoffReview) { reviewSheet($0) }
             .alert("Cloak handoff", isPresented: Binding(get: { handoffError != nil && handoffReview == nil }, set: { if !$0 { handoffError = nil } })) { Button("OK") { handoffError = nil } } message: { Text(handoffError ?? "") }
