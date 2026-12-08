@@ -39,18 +39,51 @@ final class ChatStore {
         }
     }
     private struct ProposedTurn { let thread: ChatThread; let sourceID: UUID; let clearsDraft: Bool }
-    private struct LocalHydrationResult: Sendable { let localMemory: LocalMemoryStore.Contents, veniceAPIKey, boundlessGatewayURL, boundlessGatewayKey: String; let historyResult: Result<(EncryptedChatStore, [ChatThread]), Error> }
+    private struct CloudCatalogSnapshot: Codable, Sendable {
+        let veniceModels: [VeniceModel]
+        let boundlessModels: [BoundlessModel]
+    }
+    private struct LocalHydrationResult: Sendable {
+        let localMemory: LocalMemoryStore.Contents, veniceAPIKey, boundlessGatewayURL, boundlessGatewayKey: String
+        let cachedCatalog: RegentCachedSnapshot<CloudCatalogSnapshot>?
+        let historyResult: Result<(EncryptedChatStore, [ChatThread]), Error>
+    }
     private enum HistoryOpenMode { case initial, existing, separate }
     private struct InternalState {
         let persistenceActor = ChatStorePersistenceActor()
+        let catalogCache = RegentDiskSnapshotStore<CloudCatalogSnapshot>(
+            fileURL: RegentDiskSnapshotStore<CloudCatalogSnapshot>.defaultCacheURL(filename: "cloud-catalogs.v1.json")
+        )
+        var catalogCachedAt: Date?
         var hydrationTask: Task<Void, Never>?, chatStore: EncryptedChatStore?, hasUnsavedHistoryChanges = false
         var pendingChatWalletApprovals = 0, streamingRedaction: RedactionMap?, streamingTask: Task<Void, Never>?
         var pendingTurn: (proposed: ProposedTurn, source: ChatThread)?, drafts: [UUID: ChatDraft] = [:]
         var draftSaveTask: Task<Void, Never>?, modelStateTask: Task<Void, Never>?, telemetryTask: Task<Void, Never>?
+        var sharedRemoteTransport: DirectHTTPSTransport?
+        var veniceClient: VeniceClient?
+        var boundlessClient: BoundlessClient?
     }
 
     let preferences: RegentPreferences, hardwareStatus: InklingHardwareStatus, inklingEngine = InklingEngine(), modelManager: InklingModelManager
-    let localMemoryStore = LocalMemoryStore(), speechPlayer = LocalSpeechPlayer(), veniceClient = VeniceClient(), boundlessClient = BoundlessClient()
+    let localMemoryStore = LocalMemoryStore(), speechPlayer = LocalSpeechPlayer()
+    var veniceClient: VeniceClient {
+        if let existing = state.veniceClient { return existing }
+        let client = VeniceClient(transport: ensureRemoteTransport())
+        state.veniceClient = client
+        return client
+    }
+    var boundlessClient: BoundlessClient {
+        if let existing = state.boundlessClient { return existing }
+        let client = BoundlessClient(transport: ensureRemoteTransport())
+        state.boundlessClient = client
+        return client
+    }
+    private func ensureRemoteTransport() -> DirectHTTPSTransport {
+        if let existing = state.sharedRemoteTransport { return existing }
+        let created = DirectHTTPSTransport(networkPosture: { RegentNetworkState.shared.posture })
+        state.sharedRemoteTransport = created
+        return created
+    }
     var localMemory: LocalMemoryStore.Contents = .init()
     private(set) var modelInstallState: InklingModelInstallState = .notInstalled
     private(set) var engineSnapshot: InklingRuntimeSnapshot = .initial()
@@ -74,6 +107,7 @@ final class ChatStore {
     @ObservationIgnored weak var wallet: WalletStore?
     @ObservationIgnored weak var agentsStore: AgentsStore?
     @ObservationIgnored weak var cloakStore: CloakCompanionStore?
+    @ObservationIgnored weak var networkMonitor: RegentNetworkMonitor?
     @ObservationIgnored var onModelStateChanged: (@MainActor (InklingModelInstallState) -> Void)?
     @ObservationIgnored var onRequestCloudReview: (@MainActor () -> Void)?
 
@@ -97,13 +131,13 @@ final class ChatStore {
             hardwareStatus = InklingHardwareGate.evaluate(isSimulator: false, hasMetal: true, physicalMemoryBytes: 8_000_000_000)
             modelManager = InklingModelManager(storage: .init(baseDirectory: FileManager.default.temporaryDirectory.appending(path: "RegentsShowcase")))
         } else {
-            modelManager = InklingModelManager(); hardwareStatus = InklingHardwareGate.current(); let savedID = preferences.chatHistoryID
+            modelManager = InklingModelManager(deferDiskInspection: true); hardwareStatus = InklingHardwareGate.current(); let savedID = preferences.chatHistoryID
             if let savedID, let id = UUID(uuidString: savedID) { chatHistoryURL = chatHistoryURL.deletingLastPathComponent().appending(path: "\(id.uuidString).sealed") }
             if savedID == nil { let t = makeDefaultThread(); threads = [t]; selectedThreadID = t.id } else { isHydratingHistory = true }
-            let url = chatHistoryURL, first = savedID == nil, mem = localMemoryStore
+            let url = chatHistoryURL, first = savedID == nil, mem = localMemoryStore, catalogCache = state.catalogCache
             let initialPolicy = preferences.allowedConnections, manager = modelManager
             Task { await manager.setAllowedConnections(initialPolicy) }
-            state.hydrationTask = Task(priority: .userInitiated) { [weak self] in await self?.hydrateLocalState(historyURL: url, firstOpen: first, memoryStore: mem) }
+            state.hydrationTask = Task(priority: .userInitiated) { [weak self] in await self?.hydrateLocalState(historyURL: url, firstOpen: first, memoryStore: mem, catalogCache: catalogCache) }
             startObservingStreams()
         }
     }
@@ -112,7 +146,17 @@ final class ChatStore {
     private func messageIndices(threadID: UUID?, messageID: UUID?) -> (Int, Int)? { guard let t = threadIndex(threadID), let mID = messageID, let m = threads[t].messages.firstIndex(where: { $0.id == mID }) else { return nil }; return (t, m) }
     private func insertAndSelect(_ thread: ChatThread, persist: Bool = true) { threads.insert(thread, at: 0); selectedThreadID = thread.id; if persist { persistThreads() } }
     private func mutateThread(_ id: UUID, _ body: (inout ChatThread) -> Void) { guard let i = threadIndex(id) else { return }; body(&threads[i]); threads[i].updatedAt = Date(); persistThreads() }
-    private func requireRemoteAI(for route: InferenceRoute) -> Bool { guard !route.privacyBoundary.leavesDevice || preferences.allowedConnections.allowsRemoteAI else { router?.errorMessage = preferences.allowedConnections.refusalMessage(for: route.shortProviderName); return false }; return true }
+    private func requireRemoteAI(for route: InferenceRoute) -> Bool {
+        guard !route.privacyBoundary.leavesDevice || preferences.allowedConnections.allowsRemoteAI else {
+            router?.errorMessage = preferences.allowedConnections.refusalMessage(for: route.shortProviderName)
+            return false
+        }
+        if route.privacyBoundary.leavesDevice, let posture = networkMonitor?.posture, !posture.isOnline {
+            router?.errorMessage = "You’re offline. Switch to On-Device Inkling or reconnect to use \(route.shortProviderName)."
+            return false
+        }
+        return true
+    }
     private func runModelOp(preview: (() -> Void)? = nil, _ op: () async throws -> String) async {
         #if DEBUG
         if !preferences.allowsLiveActions { preview?(); return }
@@ -127,18 +171,30 @@ final class ChatStore {
     }
     private func makeDefaultThread() -> ChatThread { ChatThread(title: "New Chat", route: (hardwareStatus.canRunOnDevice || hardwareStatus.isSimulatorMock) ? .onDeviceInkling(effort: .medium) : .venice(modelID: "llama-3.3-70b", modelName: "Llama 3.3 70B", tier: .private), toolsEnabled: false) }
 
-    @concurrent private static func loadLocalStateOffMain(historyURL: URL, firstOpen: Bool, memoryStore: LocalMemoryStore) async -> LocalHydrationResult {
+    @concurrent private static func loadLocalStateOffMain(
+        historyURL: URL, firstOpen: Bool, memoryStore: LocalMemoryStore,
+        catalogCache: RegentDiskSnapshotStore<CloudCatalogSnapshot>
+    ) async -> LocalHydrationResult {
         let mem = memoryStore.load(), v = PrivateCloudKeychain.loadString(for: .veniceAPIKey) ?? "", bURL = PrivateCloudKeychain.loadString(for: .boundlessGatewayURL) ?? "", bKey = PrivateCloudKeychain.loadString(for: .boundlessGatewayKey) ?? ""
+        let cachedCatalog = catalogCache.load()
         let res: Result<(EncryptedChatStore, [ChatThread]), Error>
         do { let s = EncryptedChatStore(fileURL: historyURL, key: try PrivateCloudKeychain.loadOrCreateChatKey(forHistoryAt: historyURL, allowCreation: firstOpen)); res = .success((s, try s.load(allowMissingFile: firstOpen))) }
         catch { res = .failure(error) }
-        return LocalHydrationResult(localMemory: mem, veniceAPIKey: v, boundlessGatewayURL: bURL, boundlessGatewayKey: bKey, historyResult: res)
+        return LocalHydrationResult(localMemory: mem, veniceAPIKey: v, boundlessGatewayURL: bURL, boundlessGatewayKey: bKey, cachedCatalog: cachedCatalog, historyResult: res)
     }
 
-    private func hydrateLocalState(historyURL: URL, firstOpen: Bool, memoryStore: LocalMemoryStore) async {
+    private func hydrateLocalState(
+        historyURL: URL, firstOpen: Bool, memoryStore: LocalMemoryStore,
+        catalogCache: RegentDiskSnapshotStore<CloudCatalogSnapshot>
+    ) async {
         async let cloakLoad: Void = cloakStore?.hydrate() ?? ()
-        let result = await Self.loadLocalStateOffMain(historyURL: historyURL, firstOpen: firstOpen, memoryStore: memoryStore); _ = await cloakLoad
+        let result = await Self.loadLocalStateOffMain(historyURL: historyURL, firstOpen: firstOpen, memoryStore: memoryStore, catalogCache: catalogCache); _ = await cloakLoad
         if localMemory.isEmpty { localMemory = result.localMemory }
+        if let cached = result.cachedCatalog {
+            if veniceModels.isEmpty { veniceModels = cached.payload.veniceModels }
+            if boundlessModels.isEmpty { boundlessModels = cached.payload.boundlessModels }
+            state.catalogCachedAt = cached.savedAt
+        }
         preferences.applyHydratedKeychain(veniceAPIKey: result.veniceAPIKey, boundlessGatewayURL: result.boundlessGatewayURL, boundlessGatewayKey: result.boundlessGatewayKey)
         defer { isHydratingHistory = false }; guard state.chatStore == nil else { return }
         switch result.historyResult {
@@ -215,18 +271,53 @@ final class ChatStore {
     func verifyInstalledCheckpoint() async { await runModelOp { let n = try await modelManager.verifyInstalledCheckpoint(); return "Verified SHA-256 across all \(n) checkpoint files." } }
     func saveLocalMemory(_ updated: LocalMemoryStore.Contents) { localMemory = updated; guard preferences.allowsLiveActions else { return }; do { try localMemoryStore.save(updated); router?.showToast("Saved local-only USER.md & MEMORY.md.") } catch { router?.errorMessage = error.localizedDescription } }
 
+    func refreshPrivateCloudCatalogsIfStale() async {
+        let posture = networkMonitor?.posture ?? .onlineWiFi
+        guard posture.isOnline else { return }
+        if let savedAt = state.catalogCachedAt,
+           !veniceModels.isEmpty,
+           Date().timeIntervalSince(savedAt) < posture.recommendedCatalogRefreshInterval {
+            await refreshVeniceBalance()
+            return
+        }
+        await refreshPrivateCloudCatalogs()
+    }
+
     func refreshPrivateCloudCatalogs() async {
-        guard preferences.allowsLiveActions, preferences.allowedConnections.allowsRemoteAI else { return }; isLoadingCloudCatalogs = true; defer { isLoadingCloudCatalogs = false }
-        async let v: [VeniceModel]? = try? await veniceClient.fetchModels(includeAnonymous: false); async let b: [BoundlessModel]? = try? await boundlessClient.fetchModels()
-        if let f = await v { veniceModels = f }; if let f = await b { boundlessModels = f }; await refreshVeniceBalance()
+        let posture = networkMonitor?.posture ?? .onlineWiFi
+        guard preferences.allowsLiveActions, preferences.allowedConnections.allowsRemoteAI, posture.isOnline else { return }
+        isLoadingCloudCatalogs = true; defer { isLoadingCloudCatalogs = false }
+        let vClient = veniceClient, bClient = boundlessClient
+        async let v: [VeniceModel]? = try? await vClient.fetchModels(includeAnonymous: false)
+        async let b: [BoundlessModel]? = try? await bClient.fetchModels()
+        var updated = false
+        if let f = await v { veniceModels = f; updated = true }
+        if let f = await b { boundlessModels = f; updated = true }
+        if updated {
+            let now = Date()
+            state.catalogCachedAt = now
+            let snapshot = CloudCatalogSnapshot(veniceModels: veniceModels, boundlessModels: boundlessModels)
+            let cache = state.catalogCache
+            Task.detached(priority: .utility) { _ = try? cache.save(snapshot, savedAt: now) }
+        }
+        await refreshVeniceBalance()
     }
     func resolveVeniceAuth() async throws -> VeniceAuth {
         let key = preferences.veniceAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !preferences.useVeniceWalletX402, !key.isEmpty { return .apiKey(key) }
-        if let c = wallet?.walletController, wallet?.isSignedIn == true { return .wallet(try await c.makeVeniceWalletSigner()) }
+        if let c = wallet?.walletController, wallet?.isSignedIn == true, wallet?.hasLiveSession == true { return .wallet(try await c.makeVeniceWalletSigner()) }
         if !key.isEmpty { return .apiKey(key) }; throw VeniceError.invalidCredentials
     }
-    func refreshVeniceBalance() async { guard preferences.allowedConnections.allowsRemoteAI, let auth = try? await resolveVeniceAuth() else { veniceBalance = nil; return }; veniceBalance = try? await veniceClient.fetchBalance(auth: auth) }
+    func refreshVeniceBalance() async {
+        let posture = networkMonitor?.posture ?? .onlineWiFi
+        guard posture.isOnline, preferences.allowedConnections.allowsRemoteAI, let auth = try? await resolveVeniceAuth() else {
+            if !preferences.allowedConnections.allowsRemoteAI { veniceBalance = nil }
+            return
+        }
+        if let fetched = try? await veniceClient.fetchBalance(auth: auth) {
+            veniceBalance = fetched
+        }
+    }
     func topUpVeniceWithBaseUSDC(amount: BaseUSDC) async throws -> VeniceTopUpReceipt {
         guard let c = wallet?.walletController else { throw RegentsWalletError.notConfigured }
         let receipt = try await veniceClient.topUpWithBaseUSDC(amount: amount, terms: try await veniceClient.fetchTopUpTerms(), signer: try await c.makeVeniceWalletSigner())
@@ -316,6 +407,7 @@ final class ChatStore {
         let hasLAN = paired?.lanOrigin != nil || !(cloakStore?.discoveredMacs.isEmpty ?? true)
         let hasTailscale = paired?.tailscaleOrigin != nil
         let isInklingReady = modelInstallState.isInstalled || hardwareStatus.isSimulatorMock
+        let posture = networkMonitor?.posture ?? .onlineWiFi
         return CloakHybridCascadePlanner.plan(CloakHybridCascadeContext(
             allowedConnections: preferences.allowedConnections,
             isPairedDesktopConfirmed: isPairedConfirmed,
@@ -325,7 +417,9 @@ final class ChatStore {
             preferredDesktopModel: preferredDesktopModel,
             isOnDeviceInklingInstalled: isInklingReady,
             onDeviceEffort: effort,
-            fallbackCloudRoute: defaultCloudFallbackRoute()
+            fallbackCloudRoute: defaultCloudFallbackRoute(),
+            isInternetOnline: posture.isOnline,
+            isLocalWiFiAvailable: posture.isWiFi || posture.isOnline
         ))
     }
 

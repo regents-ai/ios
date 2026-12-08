@@ -33,12 +33,29 @@ final class AppModel {
         let isPreview = !router.allowsLiveActions
         preferences = RegentPreferences(isPreview: isPreview)
         isAppLocked = !isPreview && preferences.requireBiometricAppLock
+        if !isPreview {
+            // Start NWPathMonitor immediately on a background utility queue so live
+            // Airplane Mode / Low Data Mode posture is known before bootstrap begins.
+            networkMonitor.startIfNeeded()
+        }
         wallet = WalletStore(isPreview: isPreview)
         chat = ChatStore(preferences: preferences, isPreview: isPreview)
-        wallet.router = router; wallet.agentsStore = agentsStore; wallet.preferences = preferences
-        agentsStore.wallet = wallet; agentsStore.router = router
-        chat.router = router; chat.wallet = wallet; chat.agentsStore = agentsStore; chat.cloakStore = cloak
+        wallet.router = router; wallet.agentsStore = agentsStore; wallet.preferences = preferences; wallet.networkMonitor = networkMonitor
+        agentsStore.wallet = wallet; agentsStore.router = router; agentsStore.networkMonitor = networkMonitor
+        chat.router = router; chat.wallet = wallet; chat.agentsStore = agentsStore; chat.cloakStore = cloak; chat.networkMonitor = networkMonitor
         cloak.transport.allowedConnectionsProvider = { [weak preferences] in preferences?.allowedConnections ?? .cloudAllowed }
+        cloak.transport.networkPostureProvider = { [weak networkMonitor] in networkMonitor?.posture ?? .onlineWiFi }
+        networkMonitor.onConnectivityRestored = { [weak self] in
+            guard let self, self.allowsLiveActions else { return }
+            Task { await self.handleConnectivityRestored() }
+        }
+        networkMonitor.onWiFiRestored = { [weak self] in
+            guard let self, self.allowsLiveActions else { return }
+            self.cloak.startLANDiscovery()
+            if self.cloak.isPairedAndConfirmed {
+                Task { await self.cloak.refreshCompanionState() }
+            }
+        }
         preferences.onHideBalancesChanged = { [weak self] in
             guard let self else { return }
             self.syncWidgets()
@@ -49,7 +66,10 @@ final class AppModel {
         }
         preferences.onAppLockDisabled = { [weak self] in self?.isAppLocked = false; self?.appLockError = nil; self?.flushDeferredRoutesAfterUnlock() }
         preferences.onAllowedConnectionsChanged = { [weak chat] policy in Task { await chat?.modelManager.setAllowedConnections(policy) } }
-        agentsStore.onAgentsChanged = { [weak self] in self?.syncWidgets() }
+        agentsStore.onAgentsChanged = { [weak self] in
+            self?.wallet.persistOfflineSnapshot()
+            self?.syncWidgets()
+        }
         wallet.onSyncWidgets = { [weak self] in self?.syncWidgets() }
         wallet.onSyncRampLiveActivity = { [weak self] txs in
             guard let self else { return }
@@ -75,12 +95,84 @@ final class AppModel {
     }
 
     func bootstrap() async {
-        CapabilityCache.shared.warmUp()
-        await chat.modelManager.setAllowedConnections(preferences.allowedConnections)
-        await chat.awaitInitialHydration(); cloak.startLANDiscovery()
-        await wallet.restoreSessionIfConfigured()
-        if cloak.isPairedAndConfirmed { await cloak.refreshCompanionState() }
-        if preferences.allowedConnections.allowsRemoteAI { await chat.refreshPrivateCloudCatalogs() }
+        // Phase 1: Parallel off-main disk hydration (chat threads, local memory, cached wallet/agents/catalogs, Cloak state).
+        async let policySync: Void = chat.modelManager.setAllowedConnections(preferences.allowedConnections)
+        async let chatHydration: Void = chat.awaitInitialHydration()
+        async let walletCacheHydration: Void = wallet.hydrateOfflineSnapshotIfNeeded()
+        _ = await (policySync, chatHydration, walletCacheHydration)
+
+        let posture = networkMonitor.posture
+        if posture.isWiFi || posture.isOnline {
+            cloak.startLANDiscovery()
+        }
+
+        // Phase 2: Parallel network-aware live sync (fails fast / skips cleanly in Airplane Mode).
+        let shouldSyncCloak = cloak.isPairedAndConfirmed && (posture.isWiFi || posture.isOnline)
+        let shouldSyncCatalogs = preferences.allowedConnections.allowsRemoteAI && posture.isOnline
+        async let walletRestore: Void = wallet.restoreSessionIfConfigured()
+        async let cloakSync: Void = refreshCloakIfNeeded(shouldSyncCloak)
+        async let catalogSync: Void = refreshCatalogsIfNeeded(shouldSyncCatalogs)
+        _ = await (walletRestore, cloakSync, catalogSync)
+    }
+
+    func handleForegroundTransition() async {
+        let posture = networkMonitor.posture
+        let canReachLAN = posture.isWiFi || posture.isOnline
+        if canReachLAN {
+            cloak.startLANDiscovery()
+        }
+        let shouldSyncCloakState = cloak.isPairedAndConfirmed && canReachLAN
+        let shouldRestoreWallet = posture.isOnline && wallet.needsLiveSessionRestore
+        let shouldRefreshWallet = posture.isOnline && !shouldRestoreWallet && wallet.isSignedIn
+
+        async let inbox: Void = chat.ingestSharedInbox()
+        async let localModel: Void = refreshLocalModelState()
+        async let cloakDeliveries: Void = syncCloakDeliveriesIfNeeded(canReachLAN)
+        async let cloakState: Void = refreshCloakIfNeeded(shouldSyncCloakState)
+        async let walletSync: Void = syncWalletOnResume(shouldRestore: shouldRestoreWallet, shouldRefresh: shouldRefreshWallet, force: false)
+        _ = await (inbox, localModel, cloakDeliveries, cloakState, walletSync)
+    }
+
+    func handleConnectivityRestored() async {
+        let posture = networkMonitor.posture
+        guard posture.isOnline else { return }
+        cloak.startLANDiscovery()
+        let shouldRestoreWallet = wallet.needsLiveSessionRestore
+        let shouldRefreshWallet = !shouldRestoreWallet && wallet.isSignedIn
+        let shouldSyncCloak = cloak.isPairedAndConfirmed
+        let shouldSyncCatalogs = preferences.allowedConnections.allowsRemoteAI
+
+        async let walletSync: Void = syncWalletOnResume(shouldRestore: shouldRestoreWallet, shouldRefresh: shouldRefreshWallet, force: true)
+        async let cloakSync: Void = refreshCloakIfNeeded(shouldSyncCloak, force: true)
+        async let catalogs: Void = refreshCatalogsIfNeeded(shouldSyncCatalogs)
+        _ = await (walletSync, cloakSync, catalogs)
+    }
+
+    private func refreshLocalModelState() async {
+        _ = await chat.modelManager.refreshLocalState()
+    }
+
+    private func syncCloakDeliveriesIfNeeded(_ enabled: Bool) async {
+        guard enabled else { return }
+        await cloak.syncCloak(chat: chat)
+    }
+
+    private func refreshCloakIfNeeded(_ enabled: Bool, force: Bool = false) async {
+        guard enabled else { return }
+        await cloak.refreshCompanionState(force: force)
+    }
+
+    private func refreshCatalogsIfNeeded(_ enabled: Bool) async {
+        guard enabled else { return }
+        await chat.refreshPrivateCloudCatalogsIfStale()
+    }
+
+    private func syncWalletOnResume(shouldRestore: Bool, shouldRefresh: Bool, force: Bool) async {
+        if shouldRestore {
+            await wallet.restoreSessionIfConfigured()
+        } else if shouldRefresh {
+            await wallet.refreshAllRegentsData(force: force)
+        }
     }
 
     func handleBackgroundTransition() async {

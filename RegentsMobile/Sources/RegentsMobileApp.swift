@@ -22,6 +22,7 @@ private struct PreviewPresentationHost: UIViewControllerRepresentable {
 struct RegentsMobileApp: App {
     @UIApplicationDelegateAdaptor(RegentsAppDelegate.self) private var appDelegate
     @State private var model = AppModel()
+    @State private var hasLeftForeground = false
     @Environment(\.scenePhase) private var scenePhase
 
     private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "App")
@@ -48,25 +49,31 @@ struct RegentsMobileApp: App {
                 .environment(model.cloak).environment(appDelegate.memoryTerminations)
                 .preferredColorScheme(.dark).tint(Color.regentChrome)
                 .task {
-                    CapabilityCache.shared.warmUp(); guard model.allowsLiveActions else { return }
+                    guard model.allowsLiveActions else { return }
                     await FirstFrameCommitGate.waitForNextFrame()
+                    CapabilityCache.shared.warmUp()
                     appDelegate.attach(model: model); RegentsAppRouteRelay.shared.attach(model: model)
                     model.networkMonitor.startIfNeeded()
                     model.router.refreshHomeScreenQuickActions(waitingPaymentRequestCount: model.wallet.waitingPaymentRequestCount)
                     if model.isAppLocked { Task { await model.unlockAppWithBiometrics() } }
-                    await model.bootstrap(); await model.chat.ingestSharedInbox(); model.syncWidgets()
+                    await model.bootstrap()
+                    await model.chat.ingestSharedInbox()
+                    model.syncWidgets()
                 }
                 .onOpenURL { model.handleIncomingURL($0) }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in Task { await model.chat.handleMemoryWarning() } }
                 .onChange(of: scenePhase) { _, newPhase in
                     guard model.allowsLiveActions else { return }
-                    if newPhase == .background { Task { await model.handleBackgroundTransition() }; return }
-                    guard newPhase == .active else { return }
-                    CapabilityCache.shared.refresh(); model.evaluateAppLockOnForeground(); model.cloak.startLANDiscovery()
-                    Task { await model.cloak.syncCloak(chat: model.chat) }
-                    Task { if model.cloak.isPairedAndConfirmed { await model.cloak.refreshCompanionState() } }
-                    Task { await model.chat.ingestSharedInbox() }
-                    Task { _ = await model.chat.modelManager.refreshLocalState(); if model.wallet.isSignedIn { await model.wallet.refreshAllRegentsData() } }
+                    if newPhase == .background {
+                        hasLeftForeground = true
+                        Task { await model.handleBackgroundTransition() }
+                        return
+                    }
+                    guard newPhase == .active, hasLeftForeground else { return }
+                    hasLeftForeground = false
+                    CapabilityCache.shared.refresh()
+                    model.evaluateAppLockOnForeground()
+                    Task { await model.handleForegroundTransition() }
                 }
                 .overlay {
                     let showCurtain = model.isAppLocked || (model.allowsLiveActions && scenePhase != .active

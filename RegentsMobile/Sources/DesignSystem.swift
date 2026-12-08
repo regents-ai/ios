@@ -42,25 +42,29 @@ final class CapabilityCache {
     private(set) var biometricKind: BiometricKind = .none
     private(set) var isoCountries: [(code: String, name: String)] = []
     @ObservationIgnored private var hasWarmed = false
+    @ObservationIgnored private var lastRefreshedAt: Date = .distantPast
     @ObservationIgnored private var probeTask: Task<Void, Never>?
     @ObservationIgnored private var countriesTask: Task<Void, Never>?
     private init() {}
 
     func warmUp() {
-        guard !hasWarmed else { return }; hasWarmed = true; refresh()
+        guard !hasWarmed else { return }; hasWarmed = true; refresh(force: true)
         if isoCountries.isEmpty {
-            countriesTask = Task { let loaded = await Self.buildISOCountriesOffMain(); if !Task.isCancelled { self.isoCountries = loaded } }
+            countriesTask = Task(priority: .utility) { let loaded = await Self.buildISOCountriesOffMain(); if !Task.isCancelled { self.isoCountries = loaded } }
         }
     }
 
-    func refresh() {
+    func refresh(force: Bool = false) {
+        let now = Date()
+        guard force || now.timeIntervalSince(lastRefreshedAt) >= 2.0 else { return }
+        lastRefreshedAt = now
         let installation = CoinbaseAppCheckout.Installation.detect(), canCoinbase = installation == .current
         let canApplePay = PKPaymentAuthorizationController.canMakePayments()
         if coinbaseInstallation != installation { coinbaseInstallation = installation }
         if canUseCoinbaseApp != canCoinbase { canUseCoinbaseApp = canCoinbase }
         if canMakeApplePayPayments != canApplePay { canMakeApplePayPayments = canApplePay }
         probeTask?.cancel()
-        probeTask = Task { let kind = await Self.probeBiometricKindOffMain(); if !Task.isCancelled, self.biometricKind != kind { self.biometricKind = kind } }
+        probeTask = Task(priority: .utility) { let kind = await Self.probeBiometricKindOffMain(); if !Task.isCancelled, self.biometricKind != kind { self.biometricKind = kind } }
     }
 
     @concurrent private static func probeBiometricKindOffMain() async -> BiometricKind {

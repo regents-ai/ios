@@ -15,16 +15,34 @@ public struct RegentsAPIClient: Sendable {
     public let baseURL: URL
     private let tokenProvider: TokenProvider
     private let loadData: DataLoader
+    private let retryPolicy: RegentsRetryPolicy
+    private let networkPosture: (@Sendable () -> RegentNetworkPosture)?
 
-    public init(baseURL: URL, tokenProvider: @escaping TokenProvider, session: URLSession = RegentsAPIClient.defaultSession) {
+    public init(
+        baseURL: URL,
+        tokenProvider: @escaping TokenProvider,
+        session: URLSession = RegentsAPIClient.defaultSession,
+        retryPolicy: RegentsRetryPolicy = .default,
+        networkPosture: (@Sendable () -> RegentNetworkPosture)? = nil
+    ) {
         self.baseURL = baseURL
         self.tokenProvider = tokenProvider
         self.loadData = { try await session.data(for: $0) }
+        self.retryPolicy = retryPolicy
+        self.networkPosture = networkPosture
     }
 
-    public init(baseURL: URL, tokenProvider: @escaping TokenProvider, dataLoader: @escaping DataLoader) {
+    public init(
+        baseURL: URL,
+        tokenProvider: @escaping TokenProvider,
+        retryPolicy: RegentsRetryPolicy = .default,
+        networkPosture: (@Sendable () -> RegentNetworkPosture)? = nil,
+        dataLoader: @escaping DataLoader
+    ) {
         self.baseURL = baseURL
         self.tokenProvider = tokenProvider
+        self.retryPolicy = retryPolicy
+        self.networkPosture = networkPosture
         self.loadData = dataLoader
     }
 
@@ -301,11 +319,31 @@ public struct RegentsAPIClient: Sendable {
     private func sendRawData(
         _ method: String, _ path: String, query: [URLQueryItem], accept: String, extraHeaders: [String: String], bodyData: Data?
     ) async throws(RegentsAPIError) -> Data {
+        if let posture = networkPosture?(), !posture.isOnline {
+            throw .offline
+        }
         let token: String?
-        do { token = try await tokenProvider() } catch { throw .unauthenticated }
+        do { token = try await tokenProvider() } catch {
+            if RegentsRetryPolicy.isOfflineError(error) { throw .offline }
+            throw .unauthenticated
+        }
         guard let token, !token.isEmpty else { throw .unauthenticated }
         guard let url = RegentsHTTP.buildURL(base: baseURL, path: path, query: query) else { throw .invalidURL }
-        let request = RegentsHTTP.makeJSONRequest(url: url, method: method, bearerToken: token, accept: accept, extraHeaders: extraHeaders, bodyData: bodyData)
-        return try await RegentsHTTP.sendRaw(request: request, loader: loadData)
+        let timeout: TimeInterval = {
+            if RegentsRetryPolicy.isIdempotentMethod(method) {
+                return networkPosture?().recommendedAPIReadTimeout ?? 18
+            }
+            return 30
+        }()
+        let request = RegentsHTTP.makeJSONRequest(
+            url: url, method: method, bearerToken: token, accept: accept,
+            extraHeaders: extraHeaders, bodyData: bodyData, timeout: timeout
+        )
+        return try await RegentsHTTP.sendRaw(
+            request: request,
+            loader: loadData,
+            retryPolicy: retryPolicy,
+            networkPosture: networkPosture
+        )
     }
 }

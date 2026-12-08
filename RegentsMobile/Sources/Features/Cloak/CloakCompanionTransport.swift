@@ -147,6 +147,12 @@ final class CloakCompanionTransport {
     private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "CloakCompanion")
     private struct EmptyBody: Encodable {}
 
+    private struct CompanionCacheSnapshot: Codable, Sendable {
+        let walletsSummary: CloakLocalWalletsSummary?
+        let controlStatus: CloakRemoteControlStatus?
+        let remoteModels: [CloakMeshModel]
+    }
+
     private(set) var pairedMac: CloakPairedMacEndpoint?
     private(set) var discoveredMacs: [CloakDiscoveredMac] = []
     private(set) var activeRoute: CloakTransportRoute = .offline
@@ -160,6 +166,11 @@ final class CloakCompanionTransport {
     var lastError: String?
 
     @ObservationIgnored var allowedConnectionsProvider: @MainActor () -> AllowedConnectionsPolicy = { .cloudAllowed }
+    @ObservationIgnored var networkPostureProvider: @MainActor () -> RegentNetworkPosture = { .onlineWiFi }
+    @ObservationIgnored private let snapshotStore = RegentDiskSnapshotStore<CompanionCacheSnapshot>(
+        fileURL: RegentDiskSnapshotStore<CompanionCacheSnapshot>.defaultCacheURL(filename: "cloak-companion.v1.json")
+    )
+    @ObservationIgnored private var lastCompanionRefreshAt: Date = .distantPast
     @ObservationIgnored private var hasHydrated = false
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var activeResolvers: [String: NWConnection] = [:]
@@ -179,9 +190,16 @@ final class CloakCompanionTransport {
 
     func hydrate() async {
         guard !hasHydrated else { return }; hasHydrated = true
-        let (saved, legacy) = await Self.loadStoredAndLegacyOffMain()
-        if let saved { pairedMac = saved; activeRoute = saved.lastResolvedRoute ?? .offline }
-        else if let legacy {
+        let store = snapshotStore
+        let (saved, legacy, cached) = await Self.loadStoredAndLegacyOffMain(snapshotStore: store)
+        if let saved {
+            pairedMac = saved; activeRoute = saved.lastResolvedRoute ?? .offline
+            if let cached, cached.ownerKey == saved.id.uuidString {
+                if walletsSummary == nil { walletsSummary = cached.payload.walletsSummary }
+                if controlStatus == nil { controlStatus = cached.payload.controlStatus }
+                if remoteModels.isEmpty { remoteModels = cached.payload.remoteModels }
+            }
+        } else if let legacy {
             let migrated = CloakPairedMacEndpoint(
                 id: legacy.id, deviceName: legacy.name,
                 lanOrigin: CloakEndpointValidator.validatedLANOrigin(legacy.origin.absoluteString),
@@ -193,13 +211,25 @@ final class CloakCompanionTransport {
         if legacy != nil { Task.detached(priority: .utility) { PrivateCloudKeychain.delete(.cloakPeer) } }
     }
 
+    private func persistCompanionSnapshot() {
+        guard let mac = pairedMac, mac.confirmed else { return }
+        let snap = CompanionCacheSnapshot(walletsSummary: walletsSummary, controlStatus: controlStatus, remoteModels: remoteModels)
+        let store = snapshotStore, ownerKey = mac.id.uuidString
+        Task.detached(priority: .utility) { _ = try? store.save(snap, ownerKey: ownerKey) }
+    }
+
     @concurrent
-    private static func loadStoredAndLegacyOffMain() async -> (CloakPairedMacEndpoint?, LegacyCloakPeerConnection?) {
+    private static func loadStoredAndLegacyOffMain(
+        snapshotStore: RegentDiskSnapshotStore<CompanionCacheSnapshot>
+    ) async -> (CloakPairedMacEndpoint?, LegacyCloakPeerConnection?, RegentCachedSnapshot<CompanionCacheSnapshot>?) {
         (CloakCompanionKeychain.loadPairedEndpoint(),
-         PrivateCloudKeychain.loadData(for: .cloakPeer).flatMap { try? RegentsJSON.decode(LegacyCloakPeerConnection.self, from: $0) })
+         PrivateCloudKeychain.loadData(for: .cloakPeer).flatMap { try? RegentsJSON.decode(LegacyCloakPeerConnection.self, from: $0) },
+         snapshotStore.load())
     }
 
     func startLANDiscovery() {
+        let posture = networkPostureProvider()
+        guard posture.isWiFi || posture.isOnline else { return }
         guard browser == nil else { return }
         let params = NWParameters(); params.includePeerToPeer = true
         let nwBrowser = NWBrowser(for: .bonjourWithTXTRecord(type: CloakCompanionProtocol.bonjourServiceType, domain: "local."), using: params)
@@ -370,22 +400,34 @@ final class CloakCompanionTransport {
     }
 
     func disconnectLocally() {
+        let store = snapshotStore
+        Task.detached(priority: .utility) { store.clear() }
+        lastCompanionRefreshAt = .distantPast
         CloakCompanionKeychain.deletePairedEndpointAsync(); pairedMac = nil; walletsSummary = nil; controlStatus = nil; pendingApprovals = []; remoteModels = []; activeRoute = .offline
     }
 
     // MARK: - Companion & Screenshot Endpoints
 
-    func refreshCompanionState() async {
-        guard isPairedAndConfirmed, !isRefreshing else { return }
+    func refreshCompanionState(force: Bool = false) async {
+        let posture = networkPostureProvider()
+        guard isPairedAndConfirmed, !isRefreshing, (posture.isWiFi || posture.isOnline) else {
+            if !posture.isWiFi && !posture.isOnline { activeRoute = .offline }
+            return
+        }
+        let now = Date()
+        guard force || now.timeIntervalSince(lastCompanionRefreshAt) >= 5.0 else { return }
+        lastCompanionRefreshAt = now
         isRefreshing = true; defer { isRefreshing = false }; lastError = nil
         async let s: CloakLocalWalletsSummary? = try? await fetchWalletsSummary()
         async let a: [CloakRemoteApprovalRequest]? = try? await fetchPendingApprovals()
         async let c: CloakRemoteControlStatus? = try? await fetchControlStatus()
         async let m: [CloakMeshModel]? = try? await fetchRemoteModels()
-        if let summary = await s { walletsSummary = summary }
+        var changed = false
+        if let summary = await s { walletsSummary = summary; changed = true }
         if let approvals = await a { pendingApprovals = approvals.filter { $0.status == .pending && !$0.isExpired() } }
-        if let control = await c { controlStatus = control }
-        if let models = await m { remoteModels = models }
+        if let control = await c { controlStatus = control; changed = true }
+        if let models = await m { remoteModels = models; changed = true }
+        if changed { persistCompanionSnapshot() }
     }
 
     func fetchRemoteModels() async throws -> [CloakMeshModel] {
@@ -496,8 +538,17 @@ final class CloakCompanionTransport {
                 guard let mac = self.pairedMac, mac.confirmed else {
                     continuation.finish(throwing: CloakCompanionTransportError.notPaired); return
                 }
-                let allowTailscale = self.allowedConnectionsProvider() != .localOnly
+                let posture = self.networkPostureProvider()
+                let allowLAN = posture.isWiFi || posture.isOnline
+                let allowTailscale = posture.isOnline && self.allowedConnectionsProvider() != .localOnly
                 let candidates = mac.resolvedCandidates(discoveredMacs: [], preferLAN: true, allowTailscale: allowTailscale)
+                    .filter { candidate in
+                        switch candidate.route {
+                        case .lan: allowLAN
+                        case .tailscale: allowTailscale
+                        case .offline: false
+                        }
+                    }
                 guard !candidates.isEmpty else {
                     self.activeRoute = .offline
                     continuation.finish(throwing: CloakCompanionTransportError.unreachable(mac.deviceName))
@@ -606,13 +657,27 @@ final class CloakCompanionTransport {
     private func performRequest(mac: CloakPairedMacEndpoint, method: String, path: String, body: Data? = nil,
                                 authorizationOverride: String? = nil, responseLimit: Int? = nil,
                                 timeoutOverride: TimeInterval? = nil) async throws -> (Int, Data, HTTPURLResponse, CloakTransportRoute) {
-        let allowTailscale = allowedConnectionsProvider() != .localOnly
+        let posture = networkPostureProvider()
+        let allowLAN = posture.isWiFi || posture.isOnline
+        let allowTailscale = posture.isOnline && allowedConnectionsProvider() != .localOnly
         let candidates = mac.resolvedCandidates(discoveredMacs: [], preferLAN: true, allowTailscale: allowTailscale)
-        guard !candidates.isEmpty else { throw CloakCompanionTransportError.unreachable(mac.deviceName) }
+            .filter { candidate in
+                switch candidate.route {
+                case .lan: allowLAN
+                case .tailscale: allowTailscale
+                case .offline: false
+                }
+            }
+        guard !candidates.isEmpty else {
+            activeRoute = .offline
+            throw CloakCompanionTransportError.unreachable(mac.deviceName)
+        }
         for candidate in candidates {
             var req = URLRequest(url: candidate.origin.appendingPathComponent("v1").appendingPathComponent(path))
-            req.httpMethod = method; req.httpBody = body; req.timeoutInterval = timeoutOverride ?? (candidate.route == .lan ? 3.5 : 8.0)
+            req.httpMethod = method; req.httpBody = body
+            req.timeoutInterval = timeoutOverride ?? (candidate.route == .lan ? 3.5 : (posture.isConstrained ? 12.0 : 8.0))
             req.setValue("Bearer \(authorizationOverride ?? mac.token)", forHTTPHeaderField: "Authorization")
+            req.setValue("gzip, deflate", forHTTPHeaderField: "Accept-Encoding")
             if body != nil { req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
             do {
                 let (data, response) = if let responseLimit { try await Self.limitedResponse(for: req, session: session, limit: responseLimit) }

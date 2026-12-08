@@ -22,7 +22,7 @@ public struct RegentsWalletConfig: Sendable, Equatable {
     }
 }
 
-public struct SignedInWalletSession: Sendable, Equatable {
+public struct SignedInWalletSession: Codable, Sendable, Equatable {
     public let privyUserID: String
     public let linkedEmail: String?
     public let linkedPhone: String?
@@ -90,14 +90,14 @@ public actor RegentsWalletController {
         return created
     }
 
-    /// Initializes the CDP client with Privy->Backend custom JWT auth and restores
-    /// any existing Privy + CDP wallet session on Base (no Solana account creation).
+    /// Restores any existing Privy + CDP wallet session on Base (no Solana account creation).
+    /// Checks Privy auth state FIRST so signed-out users never spin up the Coinbase CDP client.
     public func restoreSession() async throws -> SignedInWalletSession? {
         let privy = await ensurePrivy()
-        let client = try await ensureCDPClient()
         switch await privy.getAuthState() {
         case .authenticated(let user):
             activeUser = user
+            let client = try await ensureCDPClient()
             try await ensureCDPAuthenticated(client: client)
             return makeSessionSnapshot(privyUser: user)
         default:
@@ -199,7 +199,11 @@ public actor RegentsWalletController {
     }
 
     public nonisolated func makeAPIClient() -> RegentsAPIClient {
-        RegentsAPIClient(baseURL: config.apiBaseURL) { [self] in try await self.privyAccessToken() }
+        RegentsAPIClient(
+            baseURL: config.apiBaseURL,
+            tokenProvider: { [self] in try await self.privyAccessToken() },
+            networkPosture: { RegentNetworkState.shared.posture }
+        )
     }
 
     public func currentSession() -> SignedInWalletSession? {

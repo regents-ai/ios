@@ -8,7 +8,7 @@ public struct APIErrorEnvelope: Decodable, Sendable, Equatable {
 }
 
 public enum RegentsAPIError: Error, LocalizedError, Sendable, Equatable {
-    case unauthenticated, invalidURL
+    case unauthenticated, invalidURL, offline
     case http(status: Int, code: String, message: String)
     case decoding(String), transport(String)
 
@@ -16,9 +16,31 @@ public enum RegentsAPIError: Error, LocalizedError, Sendable, Equatable {
         switch self {
         case .unauthenticated: "Sign in to continue."
         case .invalidURL: "Server URL is invalid."
+        case .offline: "You’re offline. Showing your last saved data until you reconnect."
         case .http(_, _, let message): message
         case .decoding(let detail): "Unexpected server response (\(detail))."
         case .transport(let detail): "Network error: \(detail)"
+        }
+    }
+
+    /// True when the error represents offline / airplane mode or transient network loss
+    /// (background refreshes should keep cached data visible rather than popping modal alerts).
+    public var isConnectivityError: Bool {
+        switch self {
+        case .offline:
+            return true
+        case .transport(let detail):
+            let lower = detail.lowercased()
+            return lower.contains("offline")
+                || lower.contains("timed out")
+                || lower.contains("network connection was lost")
+                || lower.contains("cannot connect")
+                || lower.contains("could not connect")
+                || lower.contains("not connected")
+                || lower.contains("data connection")
+                || lower.contains("dns")
+        default:
+            return false
         }
     }
 }

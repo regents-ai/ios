@@ -147,7 +147,7 @@ public struct OpenAIToolCallAccumulator: Sendable {
 
 // MARK: - Boundless (Tempo USDC.e MPP + Cloak Gateway Seam)
 
-public struct BoundlessModel: Sendable, Equatable, Identifiable {
+public struct BoundlessModel: Codable, Sendable, Equatable, Identifiable {
     public let id: String; public let ownedBy: String
     public let inputUSDPerMillion: Double; public let outputUSDPerMillion: Double
     public var displayName: String { id.split(separator: "/").last.map(String.init) ?? id }

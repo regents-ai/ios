@@ -11,11 +11,20 @@ final class AgentsStore {
     private(set) var isRefreshingAgents = false
     @ObservationIgnored weak var wallet: WalletStore?
     @ObservationIgnored weak var router: NavigationRouter?
+    @ObservationIgnored weak var networkMonitor: RegentNetworkMonitor?
     @ObservationIgnored var onAgentsChanged: (() -> Void)?
 
     private func requireAPI() throws -> RegentsAPIClient {
+        if let posture = networkMonitor?.posture, !posture.isOnline {
+            throw RegentsAPIError.offline
+        }
         guard let api = wallet?.apiClient else { throw RegentsWalletError.notSignedIn }
         return api
+    }
+
+    func hydrateCachedAgents(_ cached: [MobileAgent]) {
+        guard agents.isEmpty, !cached.isEmpty else { return }
+        agents = cached
     }
 
     func writingModelOrders(session: SignedInWalletSession?, walletController: RegentsWalletController?, allowsLiveActions: Bool) -> WritingModelOrders {
@@ -28,12 +37,14 @@ final class AgentsStore {
         }
     }
 
-    func refreshAgents() async {
-        guard let api = wallet?.apiClient else { return }
+    func refreshAgents(silentOnConnectivity: Bool = false) async {
+        guard networkMonitor?.posture.isOnline ?? true, wallet?.hasLiveSession ?? true, let api = wallet?.apiClient else { return }
         isRefreshingAgents = true; defer { isRefreshingAgents = false }
         do {
             let response = try await api.listAgents()
             agents = response.agents; agentBalancesAvailable = response.balancesAvailable; onAgentsChanged?()
+        } catch let apiError as RegentsAPIError where apiError.isConnectivityError && (silentOnConnectivity || !agents.isEmpty) {
+            return
         } catch { router?.errorMessage = error.localizedDescription }
     }
 

@@ -2,6 +2,7 @@ import RegentsCore
 import SwiftUI
 
 struct RequestsTabView: View {
+    @Environment(AppModel.self) private var model
     @Environment(NavigationRouter.self) private var router
     @Environment(WalletStore.self) private var wallet
 
@@ -13,10 +14,16 @@ struct RequestsTabView: View {
             Group {
                 if !wallet.isSignedIn {
                     emptyScrollState(title: "Payment requests", detail: "Sign in to review Base USDC requests. Each payment needs your signature.", actionTitle: "Sign In") { router.present(.signIn) }
+                } else if wallet.paymentRequests.isEmpty && !model.networkMonitor.posture.isOnline {
+                    emptyScrollState(title: "You’re offline", detail: "Reconnect to check for new Base USDC payment requests from your paired agents.", actionTitle: "Open Chat") { router.selectedTab = .chat }
                 } else if wallet.paymentRequests.isEmpty && wallet.requestsLoadState == .loaded {
                     emptyScrollState(title: "You’re all caught up", detail: "When a paired agent requests USDC, you’ll see the amount and recipient here.", actionTitle: "View Agents") { router.selectedTab = .agents }
                 } else {
                     List {
+                        if !model.networkMonitor.posture.isOnline || model.networkMonitor.posture.isConstrained {
+                            RegentConnectionBanner(posture: model.networkMonitor.posture, lastSyncedAt: wallet.lastSyncedAt)
+                                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                        }
                         if case .failed(let message) = wallet.requestsLoadState {
                             RegentEmptyState(title: "Couldn’t load requests", detail: message, actionTitle: "Retry") { Task { await wallet.refreshPaymentRequests() } }
                                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -27,7 +34,18 @@ struct RequestsTabView: View {
                         requestSection("History", items: resolvedRequests)
                     }
                     .listStyle(.plain).regentGroupedList(.glows)
-                    .refreshable { if router.allowsLiveActions { await wallet.refreshPaymentRequests() } }
+                    .refreshable {
+                        guard router.allowsLiveActions else { return }
+                        guard model.networkMonitor.posture.isOnline else {
+                            router.showToast("You’re offline. Showing saved requests.")
+                            return
+                        }
+                        if wallet.needsLiveSessionRestore {
+                            await wallet.restoreSessionIfConfigured()
+                        } else {
+                            await wallet.refreshPaymentRequests()
+                        }
+                    }
                 }
             }
             .navigationTitle("Requests").navigationBarTitleDisplayMode(.inline)

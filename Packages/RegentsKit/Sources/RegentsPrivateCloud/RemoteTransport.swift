@@ -25,14 +25,15 @@ public struct RemoteHTTPResponse: Sendable {
     }
 }
 
-public enum RemoteTransportError: Error, LocalizedError, Sendable {
-    case insecureScheme, nonHTTPResponse, responseTooLarge, unreachable(String)
+public enum RemoteTransportError: Error, LocalizedError, Sendable, Equatable {
+    case insecureScheme, nonHTTPResponse, responseTooLarge, offline, unreachable(String)
 
     public var errorDescription: String? {
         switch self {
         case .insecureScheme: "Only HTTPS connections are allowed for private remote models."
         case .nonHTTPResponse: "The remote server did not return an HTTP response."
         case .responseTooLarge: "The remote response exceeded the safety size limit."
+        case .offline: "You’re offline. Switch to On-Device Inkling or reconnect to use Private Cloud."
         case .unreachable(let detail): "Connection failed: \(detail)"
         }
     }
@@ -54,22 +55,63 @@ public extension RemoteTransport {
         decodingError: (any Error) -> any Error,
         httpError: (Int, Data) -> any Error
     ) async throws -> T {
-        let response = try await send(request)
-        let data = try await response.readAll()
-        guard expectedStatus.contains(response.status) else { throw httpError(response.status, data) }
-        do { return try RegentsJSON.decode(T.self, from: data) }
-        catch { throw decodingError(error) }
+        let maxRetries = RegentsRetryPolicy.isIdempotentMethod(request.method) ? 1 : 0
+        var attempt = 0
+        while true {
+            let response: RemoteHTTPResponse
+            do {
+                response = try await send(request)
+            } catch let error as RemoteTransportError {
+                if case .offline = error { throw error }
+                if attempt < maxRetries {
+                    attempt += 1
+                    try await Task.sleep(for: .milliseconds(350))
+                    continue
+                }
+                throw error
+            } catch {
+                if attempt < maxRetries && RegentsRetryPolicy.isTransientTransportError(error) {
+                    attempt += 1
+                    try await Task.sleep(for: .milliseconds(350))
+                    continue
+                }
+                throw error
+            }
+
+            let data = try await response.readAll()
+            if !expectedStatus.contains(response.status) {
+                if attempt < maxRetries && RegentsRetryPolicy.isTransientHTTPStatus(response.status) {
+                    attempt += 1
+                    try await Task.sleep(for: .milliseconds(450))
+                    continue
+                }
+                throw httpError(response.status, data)
+            }
+            do { return try RegentsJSON.decode(T.self, from: data) }
+            catch { throw decodingError(error) }
+        }
     }
 }
 
 /// Ephemeral direct-HTTPS transport (no persistent cookies, no disk cache, no redirects).
 public final class DirectHTTPSTransport: RemoteTransport, Sendable {
     private let session: URLSession
+    private let streamingTimeout: TimeInterval
+    private let networkPosture: (@Sendable () -> RegentNetworkPosture)?
 
-    public init(timeout: TimeInterval = 90) {
+    public init(
+        timeout: TimeInterval = 90,
+        networkPosture: (@Sendable () -> RegentNetworkPosture)? = nil
+    ) {
+        self.streamingTimeout = timeout
+        self.networkPosture = networkPosture
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil; config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil; config.urlCache = nil
+        config.waitsForConnectivity = false
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
+        config.httpMaximumConnectionsPerHost = 4
         config.timeoutIntervalForRequest = timeout; config.timeoutIntervalForResource = timeout * 3
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
         self.session = URLSession(configuration: config, delegate: RequestDelegate(), delegateQueue: nil)
@@ -83,13 +125,26 @@ public final class DirectHTTPSTransport: RemoteTransport, Sendable {
 
     private func send(_ request: RemoteHTTPRequest, delegate: RequestDelegate?) async throws -> RemoteHTTPResponse {
         guard request.url.scheme?.lowercased() == "https" else { throw RemoteTransportError.insecureScheme }
-        var urlRequest = URLRequest(url: request.url)
+        if let posture = networkPosture?(), !posture.isOnline {
+            throw RemoteTransportError.offline
+        }
+        let isIdempotentRead = RegentsRetryPolicy.isIdempotentMethod(request.method)
+        let requestTimeout = isIdempotentRead
+            ? (networkPosture?().recommendedAPIReadTimeout ?? min(streamingTimeout, 20))
+            : streamingTimeout
+        var urlRequest = URLRequest(url: request.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: requestTimeout)
         urlRequest.httpMethod = request.method; urlRequest.httpBody = request.body
         for (key, value) in request.headers { urlRequest.setValue(value, forHTTPHeaderField: key) }
+        if isIdempotentRead && urlRequest.value(forHTTPHeaderField: "Accept-Encoding") == nil {
+            urlRequest.setValue("gzip, deflate", forHTTPHeaderField: "Accept-Encoding")
+        }
 
         let bytes: URLSession.AsyncBytes; let rawResponse: URLResponse
         do { (bytes, rawResponse) = try await session.bytes(for: urlRequest, delegate: delegate) }
-        catch { throw RemoteTransportError.unreachable(error.localizedDescription) }
+        catch {
+            if RegentsRetryPolicy.isOfflineError(error) { throw RemoteTransportError.offline }
+            throw RemoteTransportError.unreachable(error.localizedDescription)
+        }
         guard let http = rawResponse as? HTTPURLResponse else { throw RemoteTransportError.nonHTTPResponse }
         await delegate?.confirmedUpload(bytes.task.countOfBytesSent)?.value
 

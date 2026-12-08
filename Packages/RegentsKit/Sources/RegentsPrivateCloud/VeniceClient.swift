@@ -14,7 +14,7 @@ public struct VeniceWalletSigner: Sendable {
 
 public enum VeniceAuth: Sendable { case apiKey(String), wallet(VeniceWalletSigner) }
 
-public struct VeniceModel: Sendable, Equatable, Identifiable {
+public struct VeniceModel: Codable, Sendable, Equatable, Identifiable {
     public let id: String; public let name: String; public let tier: CloudPrivacyTier
     public let offline: Bool; public let remapped: Bool; public let contextTokens: Int
     public let inputUSDPerMillion: Decimal; public let outputUSDPerMillion: Decimal; public let supportsTools: Bool

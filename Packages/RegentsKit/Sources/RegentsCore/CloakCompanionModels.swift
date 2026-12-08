@@ -1390,6 +1390,8 @@ public struct CloakHybridCascadeContext: Sendable, Equatable {
     public let isOnDeviceInklingInstalled: Bool
     public let onDeviceEffort: ReasoningEffort
     public let fallbackCloudRoute: InferenceRoute?
+    public let isInternetOnline: Bool
+    public let isLocalWiFiAvailable: Bool
 
     public init(
         allowedConnections: AllowedConnectionsPolicy,
@@ -1400,7 +1402,9 @@ public struct CloakHybridCascadeContext: Sendable, Equatable {
         preferredDesktopModel: String? = nil,
         isOnDeviceInklingInstalled: Bool,
         onDeviceEffort: ReasoningEffort = .medium,
-        fallbackCloudRoute: InferenceRoute? = nil
+        fallbackCloudRoute: InferenceRoute? = nil,
+        isInternetOnline: Bool = true,
+        isLocalWiFiAvailable: Bool = true
     ) {
         self.allowedConnections = allowedConnections
         self.isPairedDesktopConfirmed = isPairedDesktopConfirmed
@@ -1411,6 +1415,8 @@ public struct CloakHybridCascadeContext: Sendable, Equatable {
         self.isOnDeviceInklingInstalled = isOnDeviceInklingInstalled
         self.onDeviceEffort = onDeviceEffort
         self.fallbackCloudRoute = fallbackCloudRoute
+        self.isInternetOnline = isInternetOnline
+        self.isLocalWiFiAvailable = isLocalWiFiAvailable
     }
 }
 
@@ -1428,29 +1434,29 @@ public enum CloakHybridCascadeDecision: Sendable, Equatable {
 
 public enum CloakHybridCascadePlanner {
     /// Selects the deterministic local-first inference route for Auto / Hybrid mode:
-    /// 1. Paired Cloak Desktop / GPU Rig when reachable (LAN-only under `.localOnly`, LAN -> Tailscale otherwise).
-    /// 2. On-Device Inkling (MLX) when installed (zero-network, private).
-    /// 3. Privacy-Shielded Cloud (Venice TEE / Boundless) ONLY when `allowedConnections != .localOnly` and neither local option is available.
+    /// 1. Paired Cloak Desktop / GPU Rig when reachable (LAN-only under `.localOnly` or when internet is offline; LAN -> Tailscale when online).
+    /// 2. On-Device Inkling (MLX) when installed (zero-network, Airplane-Mode ready).
+    /// 3. Privacy-Shielded Cloud (Venice TEE / Boundless) ONLY when online, `allowedConnections != .localOnly`, and neither local option is available.
     public static func plan(_ ctx: CloakHybridCascadeContext) -> CloakHybridCascadeDecision {
         let allowedCloudFallback: InferenceRoute? = {
-            guard ctx.allowedConnections.allowsRemoteAI,
+            guard ctx.isInternetOnline,
+                  ctx.allowedConnections.allowsRemoteAI,
                   let route = ctx.fallbackCloudRoute,
                   route.privacyBoundary.leavesDevice else { return nil }
             return route
         }()
 
+        let canUseLAN = ctx.isLocalWiFiAvailable && ctx.hasLANOrigin
+        let canUseTailscale = ctx.isInternetOnline && ctx.allowedConnections != .localOnly && ctx.hasTailscaleOrigin
+
         if ctx.isPairedDesktopConfirmed {
-            let desktopRoute: CloakTransportRoute? = switch ctx.allowedConnections {
-            case .localOnly:
-                (ctx.desktopActiveRoute == .lan && ctx.hasLANOrigin) ? .lan : nil
-            case .cloudAllowed:
-                switch ctx.desktopActiveRoute {
-                case .lan where ctx.hasLANOrigin: .lan
-                case .tailscale where ctx.hasTailscaleOrigin: .tailscale
-                case .lan where ctx.hasTailscaleOrigin: .tailscale
-                case .tailscale where ctx.hasLANOrigin: .lan
-                default: nil
-                }
+            let desktopRoute: CloakTransportRoute? = switch ctx.desktopActiveRoute {
+            case .lan:
+                canUseLAN ? .lan : (canUseTailscale ? .tailscale : nil)
+            case .tailscale:
+                canUseTailscale ? .tailscale : (canUseLAN ? .lan : nil)
+            case .offline:
+                nil
             }
             if let desktopRoute {
                 return .cloakDesktop(
@@ -1470,6 +1476,9 @@ public enum CloakHybridCascadePlanner {
             return .privateCloud(cloud)
         }
 
+        if !ctx.isInternetOnline {
+            return .unavailable("You’re offline. Install On-Device Inkling for Airplane Mode chat, or reconnect to use Private Cloud.")
+        }
         if ctx.allowedConnections == .localOnly {
             return .unavailable("No local model is ready. Install On-Device Inkling or connect to your paired Cloak Desktop over local Wi-Fi.")
         }

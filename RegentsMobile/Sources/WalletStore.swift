@@ -13,10 +13,26 @@ final class WalletStore {
     private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "WalletStore")
     enum RequestsLoadState: Equatable { case idle, loading, loaded, failed(String) }
 
+    private struct WalletOfflineSnapshot: Codable, Sendable {
+        let session: SignedInWalletSession
+        let portfolio: BasePortfolio?
+        let agents: [MobileAgent]
+        let paymentRequests: [MobilePaymentRequest]
+        let accountSummary: RegentsAccountSummary?
+        let spendPolicies: [RegentSpendPolicy]
+        let unifiedActivity: [UnifiedActivityItem]
+    }
+
     private struct InternalState {
+        let snapshotStore = RegentDiskSnapshotStore<WalletOfflineSnapshot>(
+            fileURL: RegentDiskSnapshotStore<WalletOfflineSnapshot>.defaultCacheURL(filename: "wallet-snapshot.v1.json")
+        )
+        var hasHydratedOfflineSnapshot = false
+        var hasVerifiedLiveSession = false
+        var lastFullRefreshAt: Date = .distantPast
         var rampRefreshID: UUID?, activeRampBrowser: RampBrowser?, transferCheckCache: [UUID: Bool] = [:]
         var latestRequestsRefresh: UUID?, pendingDeviceTokenHex: String?
-        weak var router: NavigationRouter?, agentsStore: AgentsStore?, preferences: RegentPreferences?
+        weak var router: NavigationRouter?, agentsStore: AgentsStore?, preferences: RegentPreferences?, networkMonitor: RegentNetworkMonitor?
         var onBeforeRampCheckout: (@MainActor () async -> Void)?, onSyncWidgets: (@MainActor () -> Void)?
         var onSyncRampLiveActivity: (@MainActor ([RampTransaction]) -> Void)?, onSignOutExtra: (@MainActor () -> Void)?
     }
@@ -27,6 +43,8 @@ final class WalletStore {
 
     private(set) var session: SignedInWalletSession?
     private(set) var isRestoringSession = false
+    private(set) var isUsingOfflineCache = false
+    private(set) var lastSyncedAt: Date?
     private(set) var portfolio: BasePortfolio?
     private(set) var isRefreshingWallet = false
     private(set) var accountSummary: RegentsAccountSummary?
@@ -48,7 +66,12 @@ final class WalletStore {
     var router: NavigationRouter? { get { state.router } set { state.router = newValue } }
     var agentsStore: AgentsStore? { get { state.agentsStore } set { state.agentsStore = newValue } }
     var preferences: RegentPreferences? { get { state.preferences } set { state.preferences = newValue } }
+    var networkMonitor: RegentNetworkMonitor? { get { state.networkMonitor } set { state.networkMonitor = newValue } }
     private var allowsExternalNetwork: Bool { (preferences?.allowedConnections ?? .cloudAllowed) != .localOnly }
+    private var currentPosture: RegentNetworkPosture { networkMonitor?.posture ?? .onlineWiFi }
+    private var isOnline: Bool { currentPosture.isOnline }
+    var hasLiveSession: Bool { state.hasVerifiedLiveSession }
+    var needsLiveSessionRestore: Bool { !state.hasVerifiedLiveSession && walletController != nil && allowsExternalNetwork }
     var onBeforeRampCheckout: (@MainActor () async -> Void)? { get { state.onBeforeRampCheckout } set { state.onBeforeRampCheckout = newValue } }
     var onSyncWidgets: (@MainActor () -> Void)? { get { state.onSyncWidgets } set { state.onSyncWidgets = newValue } }
     var onSyncRampLiveActivity: (@MainActor ([RampTransaction]) -> Void)? { get { state.onSyncRampLiveActivity } set { state.onSyncRampLiveActivity = newValue } }
@@ -93,6 +116,9 @@ final class WalletStore {
         guard allowsExternalNetwork else {
             throw RegentsAPIError.transport(AllowedConnectionsPolicy.localOnly.refusalMessage(for: "Regents Wallet"))
         }
+        guard isOnline else {
+            throw RegentsAPIError.offline
+        }
     }
     private func requireController() throws -> RegentsWalletController {
         try requireExternalNetwork()
@@ -105,66 +131,186 @@ final class WalletStore {
         return api
     }
 
+    // MARK: - Offline Snapshot Cache (Non-Secret Stale-While-Revalidate)
+
+    func hydrateOfflineSnapshotIfNeeded() async {
+        guard allowsLiveActions, !state.hasHydratedOfflineSnapshot else { return }
+        state.hasHydratedOfflineSnapshot = true
+        let store = state.snapshotStore
+        guard let cached = await Self.loadSnapshotOffMain(from: store) else { return }
+        guard !state.hasVerifiedLiveSession else { return }
+        let snap = cached.payload
+        session = snap.session
+        portfolio = snap.portfolio
+        agentsStore?.hydrateCachedAgents(snap.agents)
+        paymentRequests = snap.paymentRequests
+        if !snap.paymentRequests.isEmpty { requestsLoadState = .loaded }
+        accountSummary = snap.accountSummary
+        spendPolicies = snap.spendPolicies
+        unifiedActivity = snap.unifiedActivity
+        lastSyncedAt = cached.savedAt
+        isUsingOfflineCache = true
+        onSyncWidgets?()
+        router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
+    }
+
+    func persistOfflineSnapshot() {
+        guard allowsLiveActions, state.hasVerifiedLiveSession, let session else { return }
+        let snapshot = WalletOfflineSnapshot(
+            session: session,
+            portfolio: portfolio,
+            agents: agentsStore?.agents ?? [],
+            paymentRequests: paymentRequests,
+            accountSummary: accountSummary,
+            spendPolicies: spendPolicies,
+            unifiedActivity: unifiedActivity
+        )
+        let now = Date()
+        lastSyncedAt = now
+        let store = state.snapshotStore
+        let ownerKey = session.privyUserID
+        Task.detached(priority: .utility) { _ = try? store.save(snapshot, ownerKey: ownerKey, savedAt: now) }
+    }
+
+    @concurrent private static func loadSnapshotOffMain(
+        from store: RegentDiskSnapshotStore<WalletOfflineSnapshot>
+    ) async -> RegentCachedSnapshot<WalletOfflineSnapshot>? {
+        store.load()
+    }
+
     // MARK: - Auth & Refresh
 
-    func restoreSessionIfConfigured() async { guard allowsExternalNetwork, let wc = walletController else { return }; isRestoringSession = true; defer { isRestoringSession = false }; do { session = try await wc.restoreSession(); if session != nil { await finishSignInRefresh() } } catch { Self.logger.error("Session restore failed: \(error.localizedDescription, privacy: .public)") } }
+    func restoreSessionIfConfigured() async {
+        guard allowsExternalNetwork, isOnline, let wc = walletController, !isRestoringSession else { return }
+        isRestoringSession = true; defer { isRestoringSession = false }
+        do {
+            let restored = try await wc.restoreSession()
+            if let restored {
+                session = restored
+                state.hasVerifiedLiveSession = true
+                isUsingOfflineCache = false
+                await finishSignInRefresh()
+            } else {
+                // Privy explicitly reported unauthenticated — wipe any stale offline display cache.
+                state.hasVerifiedLiveSession = false
+                isUsingOfflineCache = false
+                session = nil
+                portfolio = nil
+                agentsStore?.clearOnSignOut()
+                paymentRequests = []
+                accountSummary = nil
+                spendPolicies = []
+                unifiedActivity = []
+                lastSyncedAt = nil
+                requestsLoadState = .idle
+                let store = state.snapshotStore
+                Task.detached(priority: .utility) { store.clear() }
+            }
+        } catch {
+            // Transient network error on slow/flaky link: keep cached read-only display state visible.
+            Self.logger.error("Session restore failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
     func sendEmailOTP(to email: String) async throws { try await requireController().sendEmailCode(to: email) }
-    func verifyEmailOTP(_ code: String, email: String) async throws { session = try await requireController().verifyEmailCode(code, email: email); await finishSignInRefresh() }
+    func verifyEmailOTP(_ code: String, email: String) async throws { session = try await requireController().verifyEmailCode(code, email: email); state.hasVerifiedLiveSession = true; isUsingOfflineCache = false; await finishSignInRefresh() }
     func sendSMSOTP(to phone: String) async throws { try await requireController().sendSMSCode(to: phone) }
-    func verifySMSOTP(_ code: String, phone: String) async throws { session = try await requireController().verifySMSCode(code, phoneE164: phone); await finishSignInRefresh() }
-    func signInWithApple() async throws { session = try await requireController().signInWithApple(); await finishSignInRefresh() }
-    func signInWithPasskey(createIfNeeded: Bool = true) async throws { session = try await requireController().signInWithPasskey(createIfNeeded: createIfNeeded); await finishSignInRefresh() }
-    private func finishSignInRefresh() async { await refreshAllRegentsData(); await flushPendingPushToken() }
+    func verifySMSOTP(_ code: String, phone: String) async throws { session = try await requireController().verifySMSCode(code, phoneE164: phone); state.hasVerifiedLiveSession = true; isUsingOfflineCache = false; await finishSignInRefresh() }
+    func signInWithApple() async throws { session = try await requireController().signInWithApple(); state.hasVerifiedLiveSession = true; isUsingOfflineCache = false; await finishSignInRefresh() }
+    func signInWithPasskey(createIfNeeded: Bool = true) async throws { session = try await requireController().signInWithPasskey(createIfNeeded: createIfNeeded); state.hasVerifiedLiveSession = true; isUsingOfflineCache = false; await finishSignInRefresh() }
+    private func finishSignInRefresh() async { await refreshAllRegentsData(force: true); await flushPendingPushToken() }
 
     func signOut() async {
         onSignOutExtra?(); if let walletController { await walletController.signOut() }
+        state.hasVerifiedLiveSession = false; isUsingOfflineCache = false; lastSyncedAt = nil; state.lastFullRefreshAt = .distantPast
+        let store = state.snapshotStore
+        Task.detached(priority: .utility) { store.clear() }
         session = nil; portfolio = nil; router?.walletPath = []; rampActivity = []; rampActivityError = nil; rampActivityLoading = false
         state.rampRefreshID = nil; state.activeRampBrowser?.cancel(); agentsStore?.clearOnSignOut(); paymentRequests = []
         accountSummary = nil; spendPolicies = []; unifiedActivity = []; unifiedActivityNextCursor = nil; router?.clearPendingRoutingState()
         requestsLoadState = .idle; state.latestRequestsRefresh = nil; router?.showToast("Signed out."); onSyncWidgets?()
     }
 
-    func refreshAllRegentsData() async {
-        guard isSignedIn, allowsExternalNetwork else { return }
-        async let w: Void = refreshPortfolio(); async let a: Void = agentsStore?.refreshAgents() ?? ()
-        async let r: Void = refreshPaymentRequests(); async let ramps: Void = refreshRampActivity()
-        async let acct: Void = refreshAccountSummary(); async let policies: Void = refreshSpendPolicies()
-        async let activity: Void = refreshUnifiedActivity(reset: true)
-        _ = await (w, a, r, ramps, acct, policies, activity)
+    func refreshAllRegentsData(force: Bool = false) async {
+        guard isSignedIn, state.hasVerifiedLiveSession, allowsExternalNetwork, isOnline else { return }
+        let now = Date()
+        guard force || now.timeIntervalSince(state.lastFullRefreshAt) >= 8.0 else { return }
+        state.lastFullRefreshAt = now
+
+        // Tier 1 (above-the-fold priority): balances, paired agents, waiting payment requests.
+        async let w: Void = refreshPortfolio(silentOnConnectivity: !force)
+        async let a: Void = agentsStore?.refreshAgents(silentOnConnectivity: !force) ?? ()
+        async let r: Void = refreshPaymentRequests(silentOnConnectivity: !force)
+        _ = await (w, a, r)
+
+        guard isSignedIn, isOnline else { return }
+        // Tier 2 (secondary background): account summary, spend policies, ramps, unified activity.
+        // On Low Data Mode, skip automatic unified activity download until opened on demand.
+        let fetchActivity = force || !currentPosture.isConstrained || unifiedActivity.isEmpty
+        async let acct: Void = refreshAccountSummary()
+        async let policies: Void = refreshSpendPolicies()
+        async let ramps: Void = refreshRampActivity()
+        async let activity: Void = {
+            if fetchActivity { await self.refreshUnifiedActivity(reset: true) }
+        }()
+        _ = await (acct, policies, ramps, activity)
+        persistOfflineSnapshot()
     }
 
-    func refreshPortfolio() async {
-        guard allowsExternalNetwork, let api = apiClient, let smart = session?.smartAccountAddress else { return }
+    func refreshPortfolio(silentOnConnectivity: Bool = false) async {
+        guard allowsExternalNetwork, isOnline, state.hasVerifiedLiveSession, let api = apiClient, let smart = session?.smartAccountAddress else { return }
         isRefreshingWallet = true; defer { isRefreshingWallet = false }
         do {
             var wallets = [smart]; if let eoa = session?.ownerEOAAddress, eoa.lowercased != smart.lowercased { wallets.append(eoa) }
-            portfolio = try await api.fetchPortfolio(wallets: wallets); onSyncWidgets?()
+            portfolio = try await api.fetchPortfolio(wallets: wallets)
+            isUsingOfflineCache = false
+            persistOfflineSnapshot()
+            onSyncWidgets?()
+        } catch let apiError as RegentsAPIError where apiError.isConnectivityError && (silentOnConnectivity || portfolio != nil) {
+            Self.logger.debug("Portfolio refresh deferred while offline/slow: \(apiError.localizedDescription, privacy: .public)")
         } catch { router?.errorMessage = error.localizedDescription }
     }
-    func refreshAccountSummary() async { guard allowsLiveActions, allowsExternalNetwork, let api = apiClient else { return }; isRefreshingAccount = true; defer { isRefreshingAccount = false }; do { accountSummary = try await api.fetchAccountSummary(walletAddress: session?.smartAccountAddress) } catch { Self.logger.debug("Account summary unavailable: \(error.localizedDescription, privacy: .public)") } }
-    func refreshSpendPolicies() async { guard allowsLiveActions, allowsExternalNetwork, let api = apiClient else { return }; do { spendPolicies = try await api.listSpendPolicies() } catch { Self.logger.debug("Spend policies unavailable: \(error.localizedDescription, privacy: .public)") } }
+    func refreshAccountSummary() async {
+        guard allowsLiveActions, allowsExternalNetwork, isOnline, state.hasVerifiedLiveSession, let api = apiClient else { return }
+        isRefreshingAccount = true; defer { isRefreshingAccount = false }
+        do { accountSummary = try await api.fetchAccountSummary(walletAddress: session?.smartAccountAddress); persistOfflineSnapshot() }
+        catch { Self.logger.debug("Account summary unavailable: \(error.localizedDescription, privacy: .public)") }
+    }
+    func refreshSpendPolicies() async {
+        guard allowsLiveActions, allowsExternalNetwork, isOnline, state.hasVerifiedLiveSession, let api = apiClient else { return }
+        do { spendPolicies = try await api.listSpendPolicies(); persistOfflineSnapshot() }
+        catch { Self.logger.debug("Spend policies unavailable: \(error.localizedDescription, privacy: .public)") }
+    }
     func refreshUnifiedActivity(reset: Bool = true) async {
         guard allowsLiveActions else { return }
-        guard allowsExternalNetwork, let api = apiClient else { unifiedActivity = UnifiedActivityItem.mergeLocal(ramps: rampActivity, requests: paymentRequests); unifiedActivityNextCursor = nil; return }
+        guard allowsExternalNetwork, isOnline, state.hasVerifiedLiveSession, let api = apiClient else {
+            if unifiedActivity.isEmpty { unifiedActivity = UnifiedActivityItem.mergeLocal(ramps: rampActivity, requests: paymentRequests) }
+            unifiedActivityNextCursor = nil; return
+        }
         let cursor = reset ? nil : unifiedActivityNextCursor; if !reset && cursor == nil { return }
         isLoadingUnifiedActivity = true; defer { isLoadingUnifiedActivity = false }
         do {
-            let page = try await api.fetchUnifiedActivity(cursor: cursor, limit: 50)
+            let page = try await api.fetchUnifiedActivity(cursor: cursor, limit: currentPosture.isConstrained ? 25 : 50)
             if reset { unifiedActivity = page.items } else { let ids = Set(unifiedActivity.map(\.id)); unifiedActivity.append(contentsOf: page.items.filter { !ids.contains($0.id) }) }
             unifiedActivityNextCursor = page.nextCursor
+            if reset { persistOfflineSnapshot() }
         } catch {
             if reset && unifiedActivity.isEmpty { unifiedActivity = UnifiedActivityItem.mergeLocal(ramps: rampActivity, requests: paymentRequests) }
             Self.logger.debug("Unified activity unavailable: \(error.localizedDescription, privacy: .public)")
         }
     }
-    func refreshPaymentRequests() async {
-        guard allowsExternalNetwork, let userID = session?.privyUserID, let api = apiClient else { return }
-        let refreshID = UUID(); state.latestRequestsRefresh = refreshID; requestsLoadState = .loading
+    func refreshPaymentRequests(silentOnConnectivity: Bool = false) async {
+        guard allowsExternalNetwork, isOnline, state.hasVerifiedLiveSession, let userID = session?.privyUserID, let api = apiClient else { return }
+        let refreshID = UUID(); state.latestRequestsRefresh = refreshID
+        if paymentRequests.isEmpty { requestsLoadState = .loading }
         do {
             let result = try await api.listPaymentRequests()
             guard session?.privyUserID == userID, state.latestRequestsRefresh == refreshID else { return }
-            paymentRequests = result; requestsLoadState = .loaded; onSyncWidgets?()
+            paymentRequests = result; requestsLoadState = .loaded; persistOfflineSnapshot(); onSyncWidgets?()
             router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
+        } catch let apiError as RegentsAPIError where apiError.isConnectivityError && (silentOnConnectivity || !paymentRequests.isEmpty) {
+            guard session?.privyUserID == userID, state.latestRequestsRefresh == refreshID else { return }
+            if !paymentRequests.isEmpty { requestsLoadState = .loaded }
+            Self.logger.debug("Payment requests refresh deferred while offline/slow: \(apiError.localizedDescription, privacy: .public)")
         } catch {
             guard session?.privyUserID == userID, state.latestRequestsRefresh == refreshID else { return }
             requestsLoadState = .failed(error.localizedDescription)
@@ -255,19 +401,23 @@ final class WalletStore {
         rampActivity.removeAll { $0.id == receipt.id }; rampActivity.append(receipt); rampActivity.sort { $0.createdAt > $1.createdAt }; onSyncRampLiveActivity?(rampActivity)
     }
     func refreshRampActivity() async {
-        guard allowsLiveActions, allowsExternalNetwork, let api = apiClient, let owner = session, let wallet = owner.smartAccountAddress, !rampActivityLoading else { return }
+        guard allowsLiveActions, allowsExternalNetwork, isOnline, state.hasVerifiedLiveSession, let api = apiClient, let owner = session, let wallet = owner.smartAccountAddress, !rampActivityLoading else { return }
         let refresh = UUID(); state.rampRefreshID = refresh; rampActivityLoading = true; defer { if state.rampRefreshID == refresh { rampActivityLoading = false } }
         do {
             let owned = (try await api.rampActivity()).filter { $0.walletAddress.lowercased == wallet.lowercased }
             guard session == owner, refresh == state.rampRefreshID else { return }
             owned.forEach { storeRamp($0) }
-            let pending = owned.filter { [.pending, .transferRequired, .submitted].contains($0.status) }.sorted { $0.createdAt > $1.createdAt }.prefix(5)
+            let maxDetails = max(1, currentPosture.maxConcurrentSecondaryRequests)
+            let pending = owned.filter { [.pending, .transferRequired, .submitted].contains($0.status) }.sorted { $0.createdAt > $1.createdAt }.prefix(maxDetails)
             let updated = await withTaskGroup(of: Bool.self) { group in
                 for item in pending { group.addTask { [weak self] in guard let self else { return false }; return (try? await self.refreshRamp(id: item.id)) != nil } }
                 var all = true; for await ok in group where !ok { all = false }; return all
             }
             guard session == owner, refresh == state.rampRefreshID else { return }
             rampActivityError = updated ? nil : "Some receipts couldn’t be updated. Your last known status is shown."
+        } catch let apiError as RegentsAPIError where apiError.isConnectivityError {
+            guard session == owner, refresh == state.rampRefreshID else { return }
+            if rampActivity.isEmpty { rampActivityError = nil }
         } catch { guard session == owner, refresh == state.rampRefreshID else { return }; rampActivityError = "Activity couldn’t be loaded." }
     }
     func refreshRamp(id: UUID) async throws -> RampTransaction {

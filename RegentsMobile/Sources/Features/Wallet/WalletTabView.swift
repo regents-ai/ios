@@ -21,6 +21,9 @@ struct WalletTabView: View {
         NavigationStack(path: $routerBindable.walletPath) {
             ScrollView {
                 VStack(spacing: RegentSpacing.section) {
+                    if !model.networkMonitor.posture.isOnline || model.networkMonitor.posture.isConstrained {
+                        RegentConnectionBanner(posture: model.networkMonitor.posture, lastSyncedAt: wallet.lastSyncedAt)
+                    }
                     if !wallet.isSignedIn { signedOutCard } else {
                         balanceHero; actionButtonsRow
                         ConnectedVaultsDrawer(onOpenVeniceTopUp: { router.present(.veniceTopUp) }, onOpenCloakHandoff: { router.selectedTab = .chat; router.present(.controlDeck) })
@@ -31,11 +34,18 @@ struct WalletTabView: View {
             .defaultScrollAnchor(wallet.isSignedIn ? .top : .center, for: .alignment).regentBackdrop(.glows).regentFastNavigation()
             .refreshable {
                 guard router.allowsLiveActions else { return }
-                await wallet.refreshPortfolio(); await wallet.refreshRampActivity(); await wallet.refreshUnifiedActivity(reset: true)
-                await chat.refreshVeniceBalance(); if cloak.isPairedAndConfirmed { await cloak.refreshCompanionState() }
+                guard model.networkMonitor.posture.isOnline else {
+                    router.showToast("You’re offline. Showing saved wallet data.")
+                    return
+                }
+                if wallet.needsLiveSessionRestore {
+                    await wallet.restoreSessionIfConfigured()
+                } else {
+                    await wallet.refreshPortfolio(); await wallet.refreshRampActivity(); await wallet.refreshUnifiedActivity(reset: true)
+                }
+                await chat.refreshVeniceBalance(); if cloak.isPairedAndConfirmed { await cloak.refreshCompanionState(force: true) }
             }
             .navigationTitle("Base Wallet").navigationBarTitleDisplayMode(.inline)
-            .task(id: wallet.session?.smartAccountAddress) { if wallet.isSignedIn { await wallet.refreshRampActivity() } }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { router.present(.qrScanner) } label: { Image(systemName: "qrcode.viewfinder") }

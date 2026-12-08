@@ -111,7 +111,7 @@ public enum InklingModelError: Error, LocalizedError, Sendable, Equatable {
     case checksumMismatch(file: String, expected: String, actual: String)
     case sizeMismatch(file: String, expected: Int64, actual: Int64)
     case invalidJSON(file: String)
-    case missingRequiredFiles([String]), cancelled, localOnlyBlocked
+    case missingRequiredFiles([String]), cancelled, localOnlyBlocked, offline
 
     public var errorDescription: String? {
         switch self {
@@ -129,6 +129,7 @@ public enum InklingModelError: Error, LocalizedError, Sendable, Equatable {
         case .missingRequiredFiles(let missing): "Checkpoint is incomplete; missing: \(missing.joined(separator: ", "))."
         case .cancelled: "Model download paused."
         case .localOnlyBlocked: "Model downloads are blocked while Allowed Connections is set to 'On this iPhone only'."
+        case .offline: "You’re offline. Connect to Wi-Fi or cellular to download Inkling 2 Mini."
         }
     }
 }
@@ -503,6 +504,10 @@ public enum InklingParallelRangeDownloader {
     }
 
     public static func makeDedicatedSegmentSession() -> URLSession {
+        makeDedicatedSegmentSession(allowsExpensive: false, allowsConstrained: false)
+    }
+
+    public static func makeDedicatedSegmentSession(allowsExpensive: Bool, allowsConstrained: Bool) -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.httpCookieStorage = nil
         cfg.httpShouldSetCookies = false
@@ -510,24 +515,30 @@ public enum InklingParallelRangeDownloader {
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.httpMaximumConnectionsPerHost = 1
         cfg.waitsForConnectivity = true
-        cfg.allowsExpensiveNetworkAccess = false
-        cfg.allowsConstrainedNetworkAccess = false
-        cfg.timeoutIntervalForRequest = 60
+        cfg.allowsExpensiveNetworkAccess = allowsExpensive
+        cfg.allowsConstrainedNetworkAccess = allowsConstrained
+        cfg.timeoutIntervalForRequest = allowsConstrained ? 90 : 60
         cfg.timeoutIntervalForResource = 60 * 60
         return URLSession(configuration: cfg)
     }
 
     /// Downloads `url` into `partURL` using up to `segmentCount` parallel HTTP `Range` streams,
     /// each backed by its own `URLSession` instance to avoid HTTP/2 single-connection multiplexing.
-    /// Persists atomic `.part.json` resume checkpoints and validates HTTP `206 Content-Range` strictly.
+    /// Persists atomic `.part.json` resume checkpoints, validates HTTP `206 Content-Range` strictly,
+    /// and automatically retries transient segment drops from the exact checkpointed byte offset.
     public static func download(
         url: URL,
         entry: HuggingFaceTreeEntry,
         partURL: URL,
         totalBytes: Int64,
         segmentCount: Int = InklingParallelDownloadPlan.defaultSegmentCount,
+        maxSegmentRetries: Int = 2,
         storage: InklingModelStorage? = nil,
         sessionFactory: @escaping @Sendable () -> URLSession = makeDedicatedSegmentSession,
+        retryDelay: @escaping @Sendable (Int) async throws -> Void = { attempt in
+            let delaySeconds = min(pow(2.0, Double(attempt)), 8.0)
+            try await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+        },
         onProgress: @escaping @Sendable (Int64) -> Void = { _ in }
     ) async throws {
         try Task.checkCancellation()
@@ -565,18 +576,20 @@ public enum InklingParallelRangeDownloader {
         onProgress(plan.totalCompletedBytes)
         if plan.isComplete { return }
 
-        let incompleteSegments = plan.segments.filter { !$0.isComplete }
+        let incompleteIndices = plan.segments.filter { !$0.isComplete }.map(\.index)
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
-                for segment in incompleteSegments {
+                for segmentIndex in incompleteIndices {
                     group.addTask {
-                        try await downloadSegment(
+                        try await downloadSegmentWithRetry(
                             url: url,
                             filePath: entry.path,
-                            segment: segment,
+                            segmentIndex: segmentIndex,
                             totalBytes: totalBytes,
                             partURL: partURL,
+                            maxRetries: max(0, maxSegmentRetries),
                             sessionFactory: sessionFactory,
+                            retryDelay: retryDelay,
                             coordinator: coordinator,
                             onProgress: onProgress
                         )
@@ -592,6 +605,63 @@ public enum InklingParallelRangeDownloader {
             try? coordinator.flushCheckpoint(force: true)
             throw error
         }
+    }
+
+    private static func downloadSegmentWithRetry(
+        url: URL,
+        filePath: String,
+        segmentIndex: Int,
+        totalBytes: Int64,
+        partURL: URL,
+        maxRetries: Int,
+        sessionFactory: @Sendable () -> URLSession,
+        retryDelay: @Sendable (Int) async throws -> Void,
+        coordinator: ParallelPlanCoordinator,
+        onProgress: @escaping @Sendable (Int64) -> Void
+    ) async throws {
+        var attempt = 0
+        while true {
+            try Task.checkCancellation()
+            guard let currentSegment = coordinator.segmentSnapshot(at: segmentIndex), !currentSegment.isComplete else {
+                return
+            }
+            do {
+                try await downloadSegment(
+                    url: url,
+                    filePath: filePath,
+                    segment: currentSegment,
+                    totalBytes: totalBytes,
+                    partURL: partURL,
+                    sessionFactory: sessionFactory,
+                    coordinator: coordinator,
+                    onProgress: onProgress
+                )
+                return
+            } catch {
+                try? coordinator.flushCheckpoint(force: true)
+                guard attempt < maxRetries, isRetryableSegmentError(error) else {
+                    throw error
+                }
+                try await retryDelay(attempt)
+                attempt += 1
+            }
+        }
+    }
+
+    private static func isRetryableSegmentError(_ error: any Error) -> Bool {
+        if error is CancellationError { return false }
+        if let modelErr = error as? InklingModelError {
+            switch modelErr {
+            case .rangeResponseUnsupported(_, let status), .httpFailure(_, let status):
+                return RegentsRetryPolicy.isTransientHTTPStatus(status)
+            case .sizeMismatch:
+                // Truncated mid-stream drop on slow/flaky link — safe to resume from flushed checkpoint.
+                return true
+            default:
+                return false
+            }
+        }
+        return RegentsRetryPolicy.isTransientTransportError(error)
     }
 
     private static func downloadSegment(
@@ -651,16 +721,22 @@ public enum InklingParallelRangeDownloader {
             try? coordinator.flushCheckpoint(force: forceCheckpoint)
         }
 
-        for try await byte in bytes {
-            try Task.checkCancellation()
-            receivedForSegment += 1
-            if receivedForSegment > expectedBytes {
-                throw InklingModelError.sizeMismatch(file: filePath, expected: expectedBytes, actual: receivedForSegment)
+        do {
+            for try await byte in bytes {
+                try Task.checkCancellation()
+                receivedForSegment += 1
+                if receivedForSegment > expectedBytes {
+                    throw InklingModelError.sizeMismatch(file: filePath, expected: expectedBytes, actual: receivedForSegment)
+                }
+                buffer.append(byte)
+                if buffer.count >= writeBufferBytes {
+                    try flushBuffer(forceCheckpoint: false)
+                }
             }
-            buffer.append(byte)
-            if buffer.count >= writeBufferBytes {
-                try flushBuffer(forceCheckpoint: false)
-            }
+        } catch {
+            // Persist any already-buffered bytes before retrying so resume skips them.
+            try? flushBuffer(forceCheckpoint: true)
+            throw error
         }
 
         try flushBuffer(forceCheckpoint: true)
@@ -687,6 +763,13 @@ private final class ParallelPlanCoordinator: Sendable {
     var isComplete: Bool { state.withLock { $0.plan.isComplete } }
     var totalCompletedBytes: Int64 { state.withLock { $0.plan.totalCompletedBytes } }
 
+    func segmentSnapshot(at index: Int) -> InklingRangeSegment? {
+        state.withLock { s in
+            guard index >= 0 && index < s.plan.segments.count else { return nil }
+            return s.plan.segments[index]
+        }
+    }
+
     func recordAdvance(segmentIndex: Int, deltaBytes: Int64) -> Int64 {
         state.withLock { s in
             if segmentIndex >= 0 && segmentIndex < s.plan.segments.count {
@@ -709,28 +792,6 @@ private final class ParallelPlanCoordinator: Sendable {
     }
 }
 
-private final class NetworkPathEligibilityMonitor: Sendable {
-    private let monitor = NWPathMonitor()
-    private let queue = DispatchQueue(label: "dev.regents.mobile.inkling-path-monitor", qos: .utility)
-    private let eligible = OSAllocatedUnfairLock(initialState: false)
-
-    init() {
-        monitor.pathUpdateHandler = { [weak self] path in
-            let ok = path.status == .satisfied && !path.isExpensive && !path.isConstrained
-            self?.eligible.withLock { $0 = ok }
-        }
-        monitor.start(queue: queue)
-    }
-
-    deinit {
-        monitor.cancel()
-    }
-
-    var isUnconstrainedWiFi: Bool {
-        eligible.withLock { $0 }
-    }
-}
-
 // MARK: - Resumable Checkpoint Download Manager
 
 public actor InklingModelManager {
@@ -739,16 +800,18 @@ public actor InklingModelManager {
     private static let maxConcurrentDownloads = 4
 
     public nonisolated let storage: InklingModelStorage
-    private let manifestSession: URLSession
-    private let downloadSession: URLSession
-    private let backgroundCoordinator: BackgroundDownloadCoordinator?
-    private let networkMonitor: NetworkPathEligibilityMonitor?
-    private let isParallelRangeNetworkEligible: @Sendable () -> Bool
-    private let segmentSessionFactory: @Sendable () -> URLSession
+    private let injectedSession: URLSession?
+    private var lazyManifestSession: URLSession?
+    private var lazyDownloadSession: URLSession?
+    private var lazyBackgroundCoordinator: BackgroundDownloadCoordinator?
+    private let networkPostureProvider: (@Sendable () -> RegentNetworkPosture)?
+    private let isParallelRangeNetworkEligibleOverride: (@Sendable () -> Bool)?
+    private let segmentSessionFactoryOverride: (@Sendable () -> URLSession)?
     private let parallelRangeThresholdBytes: Int64
     private let parallelSegmentCount: Int
     private var allowedConnections: AllowedConnectionsPolicy = .cloudAllowed
     private var activeTask: Task<Void, Never>?
+    private var hasInspectedDisk: Bool
     private var state: InklingModelInstallState
     private var continuations: [UUID: AsyncStream<InklingModelInstallState>.Continuation] = [:]
 
@@ -758,52 +821,72 @@ public actor InklingModelManager {
         parallelRangeThresholdBytes: Int64 = InklingParallelDownloadPlan.defaultMinimumFileSizeBytes,
         parallelSegmentCount: Int = InklingParallelDownloadPlan.defaultSegmentCount,
         isParallelRangeNetworkEligible: (@Sendable () -> Bool)? = nil,
-        segmentSessionFactory: (@Sendable () -> URLSession)? = nil
+        segmentSessionFactory: (@Sendable () -> URLSession)? = nil,
+        networkPostureProvider: (@Sendable () -> RegentNetworkPosture)? = nil,
+        deferDiskInspection: Bool = false
     ) {
         self.storage = storage
+        self.injectedSession = session
         self.parallelRangeThresholdBytes = parallelRangeThresholdBytes
         self.parallelSegmentCount = max(1, parallelSegmentCount)
-        if let session {
-            self.manifestSession = session
-            self.downloadSession = session
-            self.backgroundCoordinator = nil
-            self.networkMonitor = nil
-            self.isParallelRangeNetworkEligible = isParallelRangeNetworkEligible ?? { false }
-            self.segmentSessionFactory = segmentSessionFactory ?? InklingParallelRangeDownloader.makeDedicatedSegmentSession
+        self.isParallelRangeNetworkEligibleOverride = isParallelRangeNetworkEligible
+        self.segmentSessionFactoryOverride = segmentSessionFactory
+        if let networkPostureProvider {
+            self.networkPostureProvider = networkPostureProvider
+        } else if session == nil {
+            self.networkPostureProvider = { RegentNetworkState.shared.posture }
         } else {
-            let manifestConfig = URLSessionConfiguration.ephemeral
-            manifestConfig.httpCookieStorage = nil
-            manifestConfig.httpShouldSetCookies = false
-            manifestConfig.urlCache = nil
-            manifestConfig.waitsForConnectivity = true
-            manifestConfig.timeoutIntervalForRequest = 60
-            self.manifestSession = URLSession(configuration: manifestConfig)
-
-            let coordinator = BackgroundDownloadCoordinator()
-            let bgConfig = URLSessionConfiguration.background(withIdentifier: Self.backgroundSessionIdentifier)
-            bgConfig.isDiscretionary = false
-            bgConfig.sessionSendsLaunchEvents = true
-            bgConfig.waitsForConnectivity = true
-            bgConfig.allowsExpensiveNetworkAccess = true
-            bgConfig.allowsConstrainedNetworkAccess = true
-            bgConfig.httpMaximumConnectionsPerHost = 6
-            bgConfig.urlCache = nil
-            bgConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
-            bgConfig.timeoutIntervalForRequest = 60
-            bgConfig.timeoutIntervalForResource = 60 * 60
-            self.backgroundCoordinator = coordinator
-            self.downloadSession = URLSession(configuration: bgConfig, delegate: coordinator, delegateQueue: nil)
-            if let override = isParallelRangeNetworkEligible {
-                self.networkMonitor = nil
-                self.isParallelRangeNetworkEligible = override
-            } else {
-                let monitor = NetworkPathEligibilityMonitor()
-                self.networkMonitor = monitor
-                self.isParallelRangeNetworkEligible = { monitor.isUnconstrainedWiFi }
-            }
-            self.segmentSessionFactory = segmentSessionFactory ?? InklingParallelRangeDownloader.makeDedicatedSegmentSession
+            self.networkPostureProvider = nil
         }
-        self.state = storage.inspectInstalledState()
+        self.hasInspectedDisk = !deferDiskInspection
+        self.state = deferDiskInspection ? .notInstalled : storage.inspectInstalledState()
+    }
+
+    private func ensureManifestSession() -> URLSession {
+        if let injectedSession { return injectedSession }
+        if let existing = lazyManifestSession { return existing }
+        let manifestConfig = URLSessionConfiguration.ephemeral
+        manifestConfig.httpCookieStorage = nil
+        manifestConfig.httpShouldSetCookies = false
+        manifestConfig.urlCache = nil
+        manifestConfig.waitsForConnectivity = false
+        manifestConfig.allowsExpensiveNetworkAccess = true
+        manifestConfig.allowsConstrainedNetworkAccess = true
+        manifestConfig.timeoutIntervalForRequest = 30
+        let created = URLSession(configuration: manifestConfig)
+        lazyManifestSession = created
+        return created
+    }
+
+    private func ensureDownloadSession() -> (session: URLSession, coordinator: BackgroundDownloadCoordinator?) {
+        if let injectedSession { return (injectedSession, nil) }
+        if let existing = lazyDownloadSession { return (existing, lazyBackgroundCoordinator) }
+        let coordinator = BackgroundDownloadCoordinator()
+        let bgConfig = URLSessionConfiguration.background(withIdentifier: Self.backgroundSessionIdentifier)
+        bgConfig.isDiscretionary = false
+        bgConfig.sessionSendsLaunchEvents = true
+        bgConfig.waitsForConnectivity = true
+        bgConfig.allowsExpensiveNetworkAccess = true
+        bgConfig.allowsConstrainedNetworkAccess = true
+        bgConfig.httpMaximumConnectionsPerHost = 4
+        bgConfig.urlCache = nil
+        bgConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
+        bgConfig.timeoutIntervalForRequest = 60
+        bgConfig.timeoutIntervalForResource = 60 * 60
+        let created = URLSession(configuration: bgConfig, delegate: coordinator, delegateQueue: nil)
+        lazyBackgroundCoordinator = coordinator
+        lazyDownloadSession = created
+        return (created, coordinator)
+    }
+
+    private func ensureDiskStateInspectedIfNeeded() {
+        guard !hasInspectedDisk else { return }
+        hasInspectedDisk = true
+        guard case .notInstalled = state else { return }
+        let refreshed = storage.inspectInstalledState()
+        if refreshed != state {
+            updateState(refreshed)
+        }
     }
 
     public func setAllowedConnections(_ policy: AllowedConnectionsPolicy) {
@@ -813,9 +896,13 @@ public actor InklingModelManager {
         }
     }
 
-    public func currentState() -> InklingModelInstallState { state }
+    public func currentState() -> InklingModelInstallState {
+        ensureDiskStateInspectedIfNeeded()
+        return state
+    }
 
     public func refreshLocalState() -> InklingModelInstallState {
+        hasInspectedDisk = true
         guard !state.isActive else { return state }
         let refreshed = storage.inspectInstalledState()
         updateState(refreshed)
@@ -823,6 +910,7 @@ public actor InklingModelManager {
     }
 
     public func stateStream() -> AsyncStream<InklingModelInstallState> {
+        ensureDiskStateInspectedIfNeeded()
         let id = UUID()
         let snapshot = state
         return AsyncStream { continuation in
@@ -841,7 +929,8 @@ public actor InklingModelManager {
 
     public func registerBackgroundEventsCompletionHandler(identifier: String, completionHandler: @escaping @Sendable () -> Void) {
         guard identifier == Self.backgroundSessionIdentifier else { completionHandler(); return }
-        if let coordinator = backgroundCoordinator {
+        let (_, coordinator) = ensureDownloadSession()
+        if let coordinator {
             coordinator.setBackgroundEventsCompletionHandler(completionHandler)
         } else if activeTask == nil {
             completionHandler()
@@ -851,6 +940,10 @@ public actor InklingModelManager {
     public func startDownload() {
         guard allowedConnections != .localOnly else {
             updateState(.failed(InklingModelError.localOnlyBlocked.localizedDescription))
+            return
+        }
+        if let posture = networkPostureProvider?(), !posture.isOnline {
+            updateState(.failed(InklingModelError.offline.localizedDescription))
             return
         }
         guard activeTask == nil else { return }
@@ -961,6 +1054,9 @@ public actor InklingModelManager {
     private func runDownloadPipeline() async {
         do {
             guard allowedConnections != .localOnly else { throw InklingModelError.localOnlyBlocked }
+            if let posture = networkPostureProvider?(), !posture.isOnline {
+                throw InklingModelError.offline
+            }
             updateState(.checkingManifest)
             try storage.ensureModelDirectoryExcludedFromBackup()
 
@@ -1005,20 +1101,35 @@ public actor InklingModelManager {
             )
             updateState(.downloading(tracker.snapshot(currentFile: pending.first?.entry.path ?? "")))
 
-            let downloadSession = self.downloadSession
-            let manifestSession = self.manifestSession
-            let coordinator = self.backgroundCoordinator
+            let (downloadSession, coordinator) = ensureDownloadSession()
+            let manifestSession = ensureManifestSession()
             let storage = self.storage
-            let isNetworkEligible = self.isParallelRangeNetworkEligible
-            let segmentSessionFactory = self.segmentSessionFactory
+            let postureProvider = self.networkPostureProvider
+            let eligibilityOverride = self.isParallelRangeNetworkEligibleOverride
+            let isNetworkEligible: @Sendable () -> Bool = {
+                if let eligibilityOverride { return eligibilityOverride() }
+                if let posture = postureProvider?() {
+                    return posture.isOnline && !posture.isExpensive && !posture.isConstrained
+                }
+                return false
+            }
+            let currentPosture = postureProvider?() ?? .onlineWiFi
+            let effectiveParallelSegments = max(1, min(self.parallelSegmentCount, max(1, currentPosture.recommendedDownloadSegments)))
+            let effectiveStandardConcurrency = max(1, min(Self.maxConcurrentDownloads, max(1, currentPosture.recommendedDownloadSegments)))
+            let segmentSessionFactory = self.segmentSessionFactoryOverride ?? {
+                let p = postureProvider?() ?? .onlineWiFi
+                return InklingParallelRangeDownloader.makeDedicatedSegmentSession(
+                    allowsExpensive: p.isExpensive,
+                    allowsConstrained: p.isConstrained
+                )
+            }
             let parallelThreshold = self.parallelRangeThresholdBytes
-            let parallelSegments = self.parallelSegmentCount
             let emitProgress: @Sendable (InklingDownloadProgress) -> Void = { [weak self] progress in
                 Task { await self?.updateState(.downloading(progress)) }
             }
 
-            // Partition large eligible weight files (run 1 file at a time across 4 parallel HTTP Range streams)
-            // from smaller/standard files (run up to 4 files concurrently) so active socket count stays bounded at 4.
+            // Partition large eligible weight files (1 file at a time across adaptive Range streams)
+            // from smaller/standard files (bounded to adaptive concurrency for slow/constrained links).
             var parallelEligible: [(entry: HuggingFaceTreeEntry, destination: URL)] = []
             var standardPending: [(entry: HuggingFaceTreeEntry, destination: URL)] = []
             for item in pending {
@@ -1040,7 +1151,7 @@ public actor InklingModelManager {
                     entry: item.entry, destination: item.destination, session: downloadSession,
                     manifestSession: manifestSession, coordinator: coordinator, storage: storage,
                     tracker: tracker, allowParallelRanges: isNetworkEligible(),
-                    parallelThresholdBytes: parallelThreshold, parallelSegmentCount: parallelSegments,
+                    parallelThresholdBytes: parallelThreshold, parallelSegmentCount: effectiveParallelSegments,
                     segmentSessionFactory: segmentSessionFactory, emitProgress: emitProgress
                 )
             }
@@ -1054,12 +1165,12 @@ public actor InklingModelManager {
                             entry: item.entry, destination: item.destination, session: downloadSession,
                             manifestSession: manifestSession, coordinator: coordinator, storage: storage,
                             tracker: tracker, allowParallelRanges: false,
-                            parallelThresholdBytes: parallelThreshold, parallelSegmentCount: parallelSegments,
+                            parallelThresholdBytes: parallelThreshold, parallelSegmentCount: effectiveParallelSegments,
                             segmentSessionFactory: segmentSessionFactory, emitProgress: emitProgress
                         )
                     }
                 }
-                for _ in 0 ..< min(Self.maxConcurrentDownloads, standardPending.count) { enqueueNext() }
+                for _ in 0 ..< min(effectiveStandardConcurrency, standardPending.count) { enqueueNext() }
                 while try await group.next() != nil { enqueueNext() }
             }
 
@@ -1083,15 +1194,47 @@ public actor InklingModelManager {
 
     public func fetchManifest() async throws -> [HuggingFaceTreeEntry] {
         guard allowedConnections != .localOnly else { throw InklingModelError.localOnlyBlocked }
+        if let posture = networkPostureProvider?(), !posture.isOnline {
+            throw InklingModelError.offline
+        }
+        let session = ensureManifestSession()
         var request = URLRequest(url: storage.spec.treeAPIURL)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await manifestSession.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
-            throw InklingModelError.httpFailure(file: "tree/\(storage.spec.revision)", statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0)
+        request.setValue("gzip, deflate", forHTTPHeaderField: "Accept-Encoding")
+        request.timeoutInterval = networkPostureProvider?().recommendedAPIReadTimeout ?? 20
+
+        let policy = RegentsRetryPolicy.default
+        var attempt = 0
+        while true {
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request)
+            } catch {
+                if RegentsRetryPolicy.isOfflineError(error) { throw InklingModelError.offline }
+                if attempt < policy.maxIdempotentRetries && RegentsRetryPolicy.isTransientTransportError(error) {
+                    let delay = policy.delaySeconds(attempt: attempt)
+                    attempt += 1
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    continue
+                }
+                throw error
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if (200 ..< 300).contains(status) {
+                return try RegentsJSON.decode([HuggingFaceTreeEntry].self, from: data)
+                    .filter(\.isDownloadableFile)
+                    .sorted { $0.path < $1.path }
+            }
+            if attempt < policy.maxIdempotentRetries && RegentsRetryPolicy.isTransientHTTPStatus(status) {
+                let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
+                let delay = policy.delaySeconds(attempt: attempt, retryAfterHeader: retryAfter)
+                attempt += 1
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                continue
+            }
+            throw InklingModelError.httpFailure(file: "tree/\(storage.spec.revision)", statusCode: status)
         }
-        return try RegentsJSON.decode([HuggingFaceTreeEntry].self, from: data)
-            .filter(\.isDownloadableFile)
-            .sorted { $0.path < $1.path }
     }
 
     private func existingInstalledBytes(for manifest: [HuggingFaceTreeEntry]) -> Int64 {

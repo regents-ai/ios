@@ -58,6 +58,14 @@ struct ChatDetailView: View {
             if !model.networkMonitor.posture.isOnline {
                 RegentOfflineStatusPill(showSwitchToLocalAction: !isLocalRoute) { chat.requestRouteChange(.onDeviceInkling(effort: .medium), for: thread.id) }
                     .padding(.horizontal, RegentSpacing.content).padding(.top, RegentSpacing.xxs).transition(RegentMotion.transition(reduceMotion: reduceMotion))
+            } else if model.networkMonitor.posture.isConstrained && !isLocalRoute {
+                RegentOfflineStatusPill(
+                    showSwitchToLocalAction: true,
+                    customTitle: model.networkMonitor.posture.constrainedBannerLabel,
+                    symbol: "antenna.radiowaves.left.and.right.slash",
+                    accent: .regentTextMuted
+                ) { chat.requestRouteChange(.onDeviceInkling(effort: .medium), for: thread.id) }
+                    .padding(.horizontal, RegentSpacing.content).padding(.top, RegentSpacing.xxs).transition(RegentMotion.transition(reduceMotion: reduceMotion))
             }
             if needsModelDownload {
                 OnDeviceDownloadBanner(openControlDeck: openControlDeck)

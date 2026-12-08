@@ -35,7 +35,7 @@ final class CloakCompanionStore {
 
     func startLANDiscovery() { transport.startLANDiscovery() }
     func stopLANDiscovery() { transport.stopLANDiscovery() }
-    func refreshCompanionState() async { await transport.refreshCompanionState() }
+    func refreshCompanionState(force: Bool = false) async { await transport.refreshCompanionState(force: force) }
     func fetchRemoteModels() async throws -> [CloakMeshModel] { try await transport.fetchRemoteModels() }
     func setAppsPaused(_ paused: Bool) async throws -> CloakRemoteControlStatus { try await transport.setAppsPaused(paused) }
     func setEarnServing(provider: String, start: Bool) async throws -> CloakRemoteControlStatus { try await transport.setEarnServing(provider: provider, start: start) }

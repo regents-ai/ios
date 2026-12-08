@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public enum RegentAppLockPolicy {
     public static let defaultGraceInterval: TimeInterval = 30
@@ -55,15 +56,78 @@ public struct RegentNetworkPosture: Equatable, Sendable {
     public let isOnline: Bool
     public let isExpensive: Bool
     public let isConstrained: Bool
+    public let isWiFi: Bool
 
-    public init(isOnline: Bool, isExpensive: Bool, isConstrained: Bool) {
-        self.isOnline = isOnline; self.isExpensive = isExpensive; self.isConstrained = isConstrained
+    public init(isOnline: Bool, isExpensive: Bool, isConstrained: Bool, isWiFi: Bool = false) {
+        self.isOnline = isOnline
+        self.isExpensive = isExpensive
+        self.isConstrained = isConstrained
+        self.isWiFi = isWiFi
     }
 
-    public static let onlineWiFi = RegentNetworkPosture(isOnline: true, isExpensive: false, isConstrained: false)
-    public static let offline = RegentNetworkPosture(isOnline: false, isExpensive: false, isConstrained: false)
+    public static let onlineWiFi = RegentNetworkPosture(isOnline: true, isExpensive: false, isConstrained: false, isWiFi: true)
+    public static let offline = RegentNetworkPosture(isOnline: false, isExpensive: false, isConstrained: false, isWiFi: false)
+
     public var shouldWarnBeforeLargeDownload: Bool { isOnline && (isExpensive || isConstrained) }
+    public var isLowBandwidth: Bool { isOnline && (isExpensive || isConstrained) }
     public var offlineBannerLabel: String? { isOnline ? nil : "Offline · On-Device Ready" }
+    public var constrainedBannerLabel: String? { (isOnline && isConstrained) ? "Low Data Mode · Lean Sync" : nil }
+
+    /// Adaptive API read timeout (longer on constrained/cellular links so slow responses succeed).
+    public var recommendedAPIReadTimeout: TimeInterval {
+        if isConstrained { return 25 }
+        if isExpensive { return 20 }
+        return 15
+    }
+
+    /// Adaptive parallel download segment count for large checkpoint downloads.
+    /// Avoids TCP congestion thrashing on slow cellular / Low Data Mode links.
+    public var recommendedDownloadSegments: Int {
+        guard isOnline else { return 0 }
+        if isConstrained { return 1 }
+        if isExpensive { return 2 }
+        return 4
+    }
+
+    /// Minimum age before auto-refreshing Venice/Boundless model catalogs on launch.
+    public var recommendedCatalogRefreshInterval: TimeInterval {
+        if isConstrained { return 7200 }
+        if isExpensive { return 3600 }
+        return 1800
+    }
+
+    /// Maximum concurrent secondary receipt polls during wallet refresh.
+    public var maxConcurrentSecondaryRequests: Int {
+        if !isOnline { return 0 }
+        if isConstrained { return 1 }
+        if isExpensive { return 2 }
+        return 5
+    }
+}
+
+/// Thread-safe, lock-protected live network posture shared from `NWPathMonitor` to
+/// `RegentsAPIClient`, `DirectHTTPSTransport`, and `InklingModelManager`.
+public final class RegentNetworkState: Sendable {
+    public static let shared = RegentNetworkState()
+    private let storage: OSAllocatedUnfairLock<RegentNetworkPosture>
+
+    public init(initial: RegentNetworkPosture = .onlineWiFi) {
+        self.storage = OSAllocatedUnfairLock(initialState: initial)
+    }
+
+    public var posture: RegentNetworkPosture {
+        storage.withLock { $0 }
+    }
+
+    @discardableResult
+    public func update(_ next: RegentNetworkPosture) -> (previous: RegentNetworkPosture, changed: Bool) {
+        storage.withLock { current in
+            let prev = current
+            guard prev != next else { return (prev, false) }
+            current = next
+            return (prev, true)
+        }
+    }
 }
 
 public enum RegentCommandPaletteMatcher {

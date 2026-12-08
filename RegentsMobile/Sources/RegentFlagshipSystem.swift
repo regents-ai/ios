@@ -6,17 +6,41 @@ import UIKit
 @MainActor @Observable
 final class RegentNetworkMonitor {
     private(set) var posture: RegentNetworkPosture = .onlineWiFi
-    private var monitor: NWPathMonitor?
-    private let queue = DispatchQueue(label: "com.regentslabs.mobile.network", qos: .utility)
+    private(set) var hasInitialPath = false
+    @ObservationIgnored var onConnectivityRestored: (@MainActor () -> Void)?
+    @ObservationIgnored var onWiFiRestored: (@MainActor () -> Void)?
+    @ObservationIgnored private var monitor: NWPathMonitor?
+    @ObservationIgnored private let queue = DispatchQueue(label: "com.regentslabs.mobile.network", qos: .utility)
 
     func startIfNeeded() {
         guard monitor == nil else { return }
         let pathMonitor = NWPathMonitor()
         pathMonitor.pathUpdateHandler = { [weak self] path in
-            let next = RegentNetworkPosture(isOnline: path.status == .satisfied, isExpensive: path.isExpensive, isConstrained: path.isConstrained)
-            Task { @MainActor [weak self] in guard let self, self.posture != next else { return }; self.posture = next }
+            let next = RegentNetworkPosture(
+                isOnline: path.status == .satisfied,
+                isExpensive: path.isExpensive,
+                isConstrained: path.isConstrained,
+                isWiFi: path.usesInterfaceType(.wifi)
+            )
+            let (previous, changed) = RegentNetworkState.shared.update(next)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let wasInitialized = self.hasInitialPath
+                self.hasInitialPath = true
+                if self.posture != next {
+                    self.posture = next
+                }
+                if wasInitialized && changed {
+                    if !previous.isOnline && next.isOnline {
+                        self.onConnectivityRestored?()
+                    } else if !previous.isWiFi && next.isWiFi {
+                        self.onWiFiRestored?()
+                    }
+                }
+            }
         }
-        pathMonitor.start(queue: queue); monitor = pathMonitor
+        pathMonitor.start(queue: queue)
+        monitor = pathMonitor
     }
 
     func stop() { monitor?.cancel(); monitor = nil }
@@ -62,16 +86,59 @@ struct RegentPrivacyCurtainView: View {
 }
 
 struct RegentOfflineStatusPill: View {
-    let showSwitchToLocalAction: Bool, onSwitchToLocal: () -> Void
+    let showSwitchToLocalAction: Bool
+    var customTitle: String? = nil
+    var symbol: String = "wifi.slash"
+    var accent: Color = .regentWarning
+    let onSwitchToLocal: () -> Void
+
     var body: some View {
         HStack(spacing: RegentSpacing.xs) {
-            Image(systemName: "wifi.slash").font(.regentIconSmallBold).foregroundStyle(Color.regentWarning)
-            Text("Offline · On-Device Ready").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentChrome).lineLimit(1)
+            Image(systemName: symbol).font(.regentIconSmallBold).foregroundStyle(accent)
+            Text(customTitle ?? "Offline · On-Device Ready").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentChrome).lineLimit(1)
             Spacer(minLength: RegentSpacing.xxs)
             if showSwitchToLocalAction {
                 Button("Use Inkling", action: onSwitchToLocal).font(.regentSemiBold(12, relativeTo: .caption)).foregroundStyle(.regentAccent).buttonStyle(.plain)
             }
         }.padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.xs).background(Color.regentSurface, in: Capsule()).accessibilityElement(children: .combine)
+    }
+}
+
+struct RegentConnectionBanner: View {
+    let posture: RegentNetworkPosture
+    let lastSyncedAt: Date?
+
+    private var bannerText: String? {
+        if !posture.isOnline {
+            if let lastSyncedAt {
+                let relative = lastSyncedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+                return "Offline · Saved \(relative)"
+            }
+            return "Offline · Showing saved data"
+        }
+        if posture.isConstrained {
+            return posture.constrainedBannerLabel
+        }
+        return nil
+    }
+
+    var body: some View {
+        if let text = bannerText {
+            HStack(spacing: RegentSpacing.xs) {
+                Image(systemName: posture.isOnline ? "antenna.radiowaves.left.and.right.slash" : "airplane")
+                    .font(.regentIconSmallBold)
+                    .foregroundStyle(posture.isOnline ? Color.regentTextMuted : Color.regentWarning)
+                Text(text)
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.regentChrome)
+                    .lineLimit(1)
+                Spacer(minLength: RegentSpacing.xxs)
+            }
+            .padding(.horizontal, RegentSpacing.cardInset)
+            .padding(.vertical, RegentSpacing.xs)
+            .background(Color.regentSurface, in: Capsule())
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 

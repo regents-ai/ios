@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 
 struct AgentsTabView: View {
+    @Environment(AppModel.self) private var model
     @Environment(NavigationRouter.self) private var router
     @Environment(WalletStore.self) private var wallet
     @Environment(AgentsStore.self) private var agentsStore
@@ -17,6 +18,10 @@ struct AgentsTabView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !model.networkMonitor.posture.isOnline || model.networkMonitor.posture.isConstrained {
+                    RegentConnectionBanner(posture: model.networkMonitor.posture, lastSyncedAt: wallet.lastSyncedAt)
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
                 if router.allowsLiveActions || writingPreviewCheckout != nil {
                     RegentSection("Techtree") {
                         NavigationLink { writingTrainingDestination } label: { Label("Tweet Writer", systemImage: "pencil.and.list.clipboard") }.accessibilityIdentifier("writing-training-open")
@@ -52,7 +57,18 @@ struct AgentsTabView: View {
                 }
             }
             .listStyle(.plain).regentGroupedList(.glows).regentFastNavigation()
-            .refreshable { guard wallet.isSignedIn, router.allowsLiveActions else { return }; await agentsStore.refreshAgents(); await wallet.refreshSpendPolicies() }
+            .refreshable {
+                guard wallet.isSignedIn, router.allowsLiveActions else { return }
+                guard model.networkMonitor.posture.isOnline else {
+                    router.showToast("You’re offline. Showing saved agents.")
+                    return
+                }
+                if wallet.needsLiveSessionRestore {
+                    await wallet.restoreSessionIfConfigured()
+                } else {
+                    await agentsStore.refreshAgents(); await wallet.refreshSpendPolicies()
+                }
+            }
             .navigationTitle("Agents").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if wallet.isSignedIn {
