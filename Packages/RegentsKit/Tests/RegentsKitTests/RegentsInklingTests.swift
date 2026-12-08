@@ -484,6 +484,191 @@ struct RegentsInklingTests {
         #expect(ranges.contains("bytes=\(seededPlan.segments[2].startByte)-\(seededPlan.segments[2].endByte)"))
         #expect(ranges.contains("bytes=\(seededPlan.segments[3].startByte)-\(seededPlan.segments[3].endByte)"))
     }
+
+    @Test("Wait for Wi-Fi starts zero downloads and preserves paused parallel .part and .part.json checkpoint intact")
+    func waitForWiFiPreservesPausedParallelCheckpointWithZeroDownloads() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appending(path: "inkling-wait-wifi-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let spec = InklingCheckpointSpec(
+            repoID: "test/inkling-wait-wifi",
+            revision: InklingCheckpointSpec.pinnedInkling2MiniRevision,
+            localFolderName: "inkling-wait-wifi",
+            minimumFreeDiskBytes: 1_000_000,
+            requiredFiles: ["tiny.safetensors"]
+        )
+        let storage = InklingModelStorage(baseDirectory: tmp, spec: spec)
+        try storage.ensureModelDirectoryExcludedFromBackup()
+
+        let totalSize = 32_768
+        let payload = Data((0 ..< totalSize).map { UInt8(($0 &* 13 &+ 7) & 0xFF) })
+        let sha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        let destination = try storage.safeDestinationURL(for: "tiny.safetensors")
+        let partURL = destination.appendingPathExtension("part")
+        let sidecarURL = InklingParallelDownloadPlan.sidecarURL(for: partURL)
+
+        var seededPlan = InklingParallelDownloadPlan.makePlan(
+            filePath: "tiny.safetensors",
+            totalBytes: Int64(totalSize),
+            expectedSHA256: sha,
+            segmentCount: 4
+        )
+        var partialFile = Data(repeating: 0, count: totalSize)
+        let seg0End = Int(seededPlan.segments[0].endByte)
+        partialFile.replaceSubrange(0 ... seg0End, with: payload[0 ... seg0End])
+        seededPlan.segments[0].completedBytes = seededPlan.segments[0].totalBytes
+        try partialFile.write(to: partURL)
+        try seededPlan.writeAtomically(to: sidecarURL)
+        let originalPart = try Data(contentsOf: partURL)
+        let originalSidecar = try Data(contentsOf: sidecarURL)
+
+        let requestCount = OSAllocatedUnfairLock(initialState: 0)
+        MockWaitWiFiURLProtocol.register { _ in
+            requestCount.withLock { $0 += 1 }
+            return (200, [:], Data())
+        }
+        defer { MockWaitWiFiURLProtocol.clear() }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockWaitWiFiURLProtocol.self]
+        let session = URLSession(configuration: cfg)
+
+        let cellularPosture = RegentNetworkPosture(isOnline: true, isExpensive: true, isConstrained: false)
+        let manager = InklingModelManager(
+            storage: storage,
+            session: session,
+            parallelRangeThresholdBytes: 16_384,
+            parallelSegmentCount: 4,
+            networkPostureProvider: { cellularPosture }
+        )
+
+        // 1. User chooses "Wait for Wi-Fi" -> zero network requests, checkpoint intact, paused state reflects saved bytes.
+        await manager.waitForWiFi()
+        #expect(requestCount.withLock { $0 } == 0)
+        #expect(FileManager.default.fileExists(atPath: partURL.path))
+        #expect(FileManager.default.fileExists(atPath: sidecarURL.path))
+        #expect(try Data(contentsOf: partURL) == originalPart)
+        #expect(try Data(contentsOf: sidecarURL) == originalSidecar)
+        if case .paused(let savedBytes, _) = await manager.currentState() {
+            #expect(savedBytes == seededPlan.totalCompletedBytes)
+        } else {
+            Issue.record("Expected .paused state preserving saved parallel bytes under Wait for Wi-Fi")
+        }
+
+        // 2. Calling default startDownload() (.wifiOnly) on cellular MUST still issue zero requests and keep checkpoint intact.
+        await manager.startDownload()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(requestCount.withLock { $0 } == 0)
+        #expect(FileManager.default.fileExists(atPath: partURL.path))
+        #expect(FileManager.default.fileExists(atPath: sidecarURL.path))
+        #expect(try Data(contentsOf: partURL) == originalPart)
+        #expect(try Data(contentsOf: sidecarURL) == originalSidecar)
+        if case .paused(let savedBytes, _) = await manager.currentState() {
+            #expect(savedBytes == seededPlan.totalCompletedBytes)
+        } else {
+            Issue.record("Expected .paused state after default wifiOnly startDownload on cellular")
+        }
+    }
+
+    @Test("Transient HEAD probe failure preserves paused parallel checkpoint without falling back to metered single-stream download")
+    func transientProbeFailurePreservesParallelCheckpoint() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appending(path: "inkling-probe-err-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let spec = InklingCheckpointSpec(
+            repoID: "test/inkling-probe-err",
+            revision: InklingCheckpointSpec.pinnedInkling2MiniRevision,
+            localFolderName: "inkling-probe-err",
+            minimumFreeDiskBytes: 1_000_000,
+            requiredFiles: ["tiny.safetensors"]
+        )
+        let storage = InklingModelStorage(baseDirectory: tmp, spec: spec)
+        try storage.ensureModelDirectoryExcludedFromBackup()
+
+        let totalSize = 32_768
+        let payload = Data((0 ..< totalSize).map { UInt8(($0 &* 29 &+ 3) & 0xFF) })
+        let sha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        let entry = HuggingFaceTreeEntry(
+            type: "file", path: "tiny.safetensors", size: Int64(totalSize),
+            lfs: .init(oid: sha, size: Int64(totalSize))
+        )
+        let manifestData = try RegentsJSON.encode([entry])
+
+        let destination = try storage.safeDestinationURL(for: "tiny.safetensors")
+        let partURL = destination.appendingPathExtension("part")
+        let sidecarURL = InklingParallelDownloadPlan.sidecarURL(for: partURL)
+
+        var seededPlan = InklingParallelDownloadPlan.makePlan(
+            filePath: "tiny.safetensors",
+            totalBytes: Int64(totalSize),
+            expectedSHA256: sha,
+            segmentCount: 4
+        )
+        var partialFile = Data(repeating: 0, count: totalSize)
+        let seg0End = Int(seededPlan.segments[0].endByte)
+        partialFile.replaceSubrange(0 ... seg0End, with: payload[0 ... seg0End])
+        seededPlan.segments[0].completedBytes = seededPlan.segments[0].totalBytes
+        try partialFile.write(to: partURL)
+        try seededPlan.writeAtomically(to: sidecarURL)
+        let originalSidecar = try Data(contentsOf: sidecarURL)
+
+        let getDownloadRequests = OSAllocatedUnfairLock(initialState: 0)
+        MockWaitWiFiURLProtocol.register { request in
+            let url = request.url!
+            if url.path.contains("/tree/") {
+                return (200, ["Content-Length": "\(manifestData.count)"], manifestData)
+            }
+            if request.httpMethod == "HEAD" {
+                return (503, [:], Data())
+            }
+            getDownloadRequests.withLock { $0 += 1 }
+            return (200, ["Content-Length": "\(payload.count)"], payload)
+        }
+        defer { MockWaitWiFiURLProtocol.clear() }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockWaitWiFiURLProtocol.self]
+        let session = URLSession(configuration: cfg)
+
+        let manager = InklingModelManager(
+            storage: storage,
+            session: session,
+            parallelRangeThresholdBytes: 16_384,
+            parallelSegmentCount: 4,
+            networkPostureProvider: { .onlineWiFi }
+        )
+
+        await manager.startDownload(networkPolicy: .wifiOnly)
+        var ended = false
+        for await state in await manager.stateStream() {
+            if case .failed = state { ended = true; break }
+            if case .installed = state { Issue.record("Should not have fallen back to full single-stream GET on transient 503 HEAD"); break }
+        }
+        #expect(ended)
+        #expect(getDownloadRequests.withLock { $0 } == 0)
+        #expect(FileManager.default.fileExists(atPath: partURL.path))
+        #expect(FileManager.default.fileExists(atPath: sidecarURL.path))
+        #expect(try Data(contentsOf: sidecarURL) == originalSidecar)
+    }
+}
+
+private final class MockWaitWiFiURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var handler: (@Sendable (URLRequest) -> (Int, [String: String], Data))?
+    static func register(_ block: @escaping @Sendable (URLRequest) -> (Int, [String: String], Data)) { lock.lock(); handler = block; lock.unlock() }
+    static func clear() { lock.lock(); handler = nil; lock.unlock() }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.lock.lock(); let block = Self.handler; Self.lock.unlock()
+        guard let block, let url = request.url else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
+        let (status, headers, body) = block(request)
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 private final class Mock200StripURLProtocol: URLProtocol, @unchecked Sendable {

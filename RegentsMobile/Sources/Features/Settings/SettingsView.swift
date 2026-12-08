@@ -128,6 +128,10 @@ struct SettingsView: View {
                 Button("Delete 9.45 GB Checkpoint", role: .destructive) { Task { await chat.inklingEngine.unload(); try? await chat.modelManager.deleteModel() } }
                 Button("Cancel", role: .cancel) {}
             } message: { Text("This frees local disk space. You can re-download or import the checkpoint anytime.") }
+            .confirmationDialog("Download 9.45 GB over cellular?", isPresented: $confirmCellularDownload, titleVisibility: .visible) {
+                Button("Download Anyway") { Task { await chat.modelManager.startDownload(networkPolicy: .allowMetered) } }
+                Button("Wait for Wi-Fi", role: .cancel) { Task { await chat.modelManager.waitForWiFi() } }
+            } message: { Text("Inkling 2 Mini weights are 9.45 GB and may use significant cellular data or Low Data Mode allowance.") }
         }.regentSheet()
     }
 
@@ -160,17 +164,20 @@ struct SettingsView: View {
             }
         case .paused(let downloaded, _):
             LabeledContent("Partial Download", value: ByteFormatters.formatBytes(downloaded)).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
-            Button("Resume Download") { Task { await chat.modelManager.startDownload() } }
+            Button("Resume Download") { requestInklingDownload() }
             Button("Delete Partial Files", role: .destructive) { confirmDeleteWeights = true }
         case .failed(let message):
-            Text(message).font(.regentBody(12)).foregroundStyle(Color.regentError); Button("Retry Download") { Task { await chat.modelManager.startDownload() } }
+            Text(message).font(.regentBody(12)).foregroundStyle(Color.regentError); Button("Retry Download") { requestInklingDownload() }
         case .notInstalled:
-            Button("Download Inkling for offline chat") {
-                if model.networkMonitor.posture.shouldWarnBeforeLargeDownload { confirmCellularDownload = true } else { Task { await chat.modelManager.startDownload() } }
-            }.disabled(!chat.hardwareStatus.canRunOnDevice)
-            .confirmationDialog("Download 9.45 GB over cellular?", isPresented: $confirmCellularDownload, titleVisibility: .visible) {
-                Button("Download Anyway") { Task { await chat.modelManager.startDownload() } }; Button("Wait for Wi-Fi", role: .cancel) {}
-            } message: { Text("Inkling 2 Mini weights are 9.45 GB and may use significant cellular data or Low Data Mode allowance.") }
+            Button("Download Inkling for offline chat") { requestInklingDownload() }.disabled(!chat.hardwareStatus.canRunOnDevice)
+        }
+    }
+
+    private func requestInklingDownload() {
+        if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
+            confirmCellularDownload = true
+        } else {
+            Task { await chat.modelManager.startDownload(networkPolicy: .wifiOnly) }
         }
     }
 }
