@@ -100,7 +100,8 @@ struct ChatTabView: View {
                         Button("Quick Actions (⌘K)", systemImage: "command") { router.present(.commandPalette) }
                         Button("New Chat", systemImage: "square.and.pencil") { _ = chat.createNewThread() }
                         Divider()
-                        Button("Cloak handoff", systemImage: "laptopcomputer.and.iphone") { router.present(.controlDeck) }
+                        Button("Connect Phone, Desktop & Web", systemImage: "laptopcomputer.and.iphone") { router.present(.trioSetup) }
+                        Button("Cloak handoff", systemImage: "arrow.left.arrow.right") { router.present(.controlDeck) }
                         Button("Control Deck", systemImage: "cpu") { router.present(.controlDeck) }
                         Button("Sampling & Prompt", systemImage: "slider.horizontal.3") { router.present(.inferenceInspector) }.disabled(chat.activeThread == nil)
                         Button("Settings", systemImage: "gearshape") { router.present(.settings) }
@@ -160,7 +161,10 @@ struct ThreadListSheet: View {
             .searchable(text: $searchQuery, prompt: "Search encrypted chats")
             .regentGroupedList(.plain).navigationTitle("Encrypted Chats").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Done") { dismiss() }
+                    RegentHelpButton(topic: .chat)
+                }
                 ToolbarItem(placement: .primaryAction) { Button { _ = chat.createNewThread(); dismiss() } label: { Label("New Chat", systemImage: "plus") } }
             }
         }.regentSheet(detents: [.medium, .large])

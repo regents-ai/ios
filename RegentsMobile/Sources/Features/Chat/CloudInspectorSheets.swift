@@ -30,7 +30,12 @@ struct CloudRequestReviewSheet: View {
                 }
             }
             .regentGroupedList(.plain).navigationTitle("Review Cloud Request").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Cancel", action: onCancel)
+                    RegentHelpButton(topic: .chat)
+                }
+            }
         }.regentSheet()
     }
 }
@@ -59,7 +64,10 @@ struct SentCloudReceiptSheet: View {
                 }
             }
             .regentGroupedList(.plain).navigationTitle(receipt.hasConfirmedTransmission ? "What Regents Sent" : "Earlier Cloud Request").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .chat) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }.regentSheet(detents: [.medium, .large])
     }
 }

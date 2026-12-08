@@ -83,7 +83,7 @@ struct ConnectedVaultsDrawer: View {
             if !transport.isPairedAndConfirmed {
                 Text("Pair Cloak Desktop (macOS, Windows, or Linux) to monitor local wallets, control CloakDoor & idle earn, refill over Base USDC, and co-sign with Face ID.")
                     .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
-                Button("Pair Cloak Desktop", action: onOpenCloakHandoff).buttonStyle(RegentSecondaryButtonStyle())
+                Button("Pair Cloak Desktop & Web") { router.present(.trioSetup) }.buttonStyle(RegentSecondaryButtonStyle())
             } else {
                 if let control = transport.controlStatus {
                     RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xs) {

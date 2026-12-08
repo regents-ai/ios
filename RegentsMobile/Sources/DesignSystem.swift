@@ -214,270 +214,54 @@ private struct RegentSheet: ViewModifier {
     }
 }
 
-private struct BoolSheetItem: Identifiable { let id: UUID }
-
 private struct RegentFastBoolSheetModifier<SheetContent: View>: ViewModifier {
     @Binding var isPresented: Bool
     let heightFraction: CGFloat, onDismiss: (() -> Void)?, sheetContent: () -> SheetContent
-    @State private var token: BoolSheetItem?
+    @Environment(\.regentChapter) private var chapter
+
     func body(content: Content) -> some View {
-        content
-            .onChange(of: isPresented, initial: true) { _, show in if show { if token == nil { token = BoolSheetItem(id: UUID()) } } else { token = nil } }
-            .onChange(of: token?.id) { _, id in if id == nil && isPresented { isPresented = false } }
-            .regentFastSheet(item: $token, heightFraction: heightFraction, onDismiss: onDismiss) { _ in sheetContent() }
+        content.sheet(isPresented: $isPresented, onDismiss: onDismiss) {
+            sheetContent()
+                .regentFastNavigation()
+                .environment(\.regentChapter, chapter)
+                .preferredColorScheme(.dark)
+                .tint(Color.regentChrome)
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(24)
+                .presentationBackground(Color.regentBg)
+                .modifier(RegentOptionalFractionDetentModifier(heightFraction: heightFraction))
+        }
     }
 }
 
 private struct RegentFastSheetModifier<Item: Identifiable, SheetContent: View>: ViewModifier {
     @Binding var item: Item?
     let heightFraction: CGFloat, onDismiss: (() -> Void)?, sheetContent: (Item) -> SheetContent
-    @Environment(AppModel.self) private var model: AppModel?
-    @Environment(NavigationRouter.self) private var router: NavigationRouter?
-    @Environment(WalletStore.self) private var wallet: WalletStore?
-    @Environment(ChatStore.self) private var chat: ChatStore?
-    @Environment(AgentsStore.self) private var agentsStore: AgentsStore?
-    @Environment(CloakCompanionStore.self) private var cloak: CloakCompanionStore?
-    @Environment(RegentPreferences.self) private var preferences: RegentPreferences?
-    @Environment(MemoryTerminationHistory.self) private var memoryTerminations: MemoryTerminationHistory?
     @Environment(\.regentChapter) private var chapter
 
     func body(content: Content) -> some View {
-        content.background {
-            RegentSheetAnchor(item: $item, heightFraction: heightFraction, onDismiss: onDismiss) { current in
-                AnyView(sheetContent(current)
-                    .environment(model).environment(router).environment(wallet).environment(chat)
-                    .environment(agentsStore).environment(cloak).environment(preferences).environment(memoryTerminations)
-                    .environment(\.regentChapter, chapter).preferredColorScheme(.dark).tint(Color.regentChrome))
-            }.frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
+        content.sheet(item: $item, onDismiss: onDismiss) { current in
+            sheetContent(current)
+                .regentFastNavigation()
+                .environment(\.regentChapter, chapter)
+                .preferredColorScheme(.dark)
+                .tint(Color.regentChrome)
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(24)
+                .presentationBackground(Color.regentBg)
+                .modifier(RegentOptionalFractionDetentModifier(heightFraction: heightFraction))
         }
     }
 }
 
-private struct RegentSheetAnchor<Item: Identifiable>: UIViewControllerRepresentable {
-    @Binding var item: Item?
-    let heightFraction: CGFloat, onDismiss: (() -> Void)?, buildView: (Item) -> AnyView
-    func makeCoordinator() -> Coordinator { Coordinator(itemBinding: $item, onDismiss: onDismiss) }
-    func makeUIViewController(context: Context) -> AnchorVC {
-        let vc = AnchorVC(); vc.onWindowReady = { [weak c = context.coordinator, weak vc] in if let vc { c?.sync(from: vc) } }; return vc
-    }
-    func updateUIViewController(_ vc: AnchorVC, context: Context) {
-        let c = context.coordinator
-        c.itemBinding = _item; c.onDismiss = onDismiss; c.heightFraction = heightFraction
-        c.latestItem = item; c.latestRootView = item.map(buildView); c.sync(from: vc)
-    }
-
-    final class AnchorVC: UIViewController {
-        var onWindowReady: (() -> Void)?
-        override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); onWindowReady?() }
-    }
-
-    @MainActor final class Coordinator: NSObject, UIViewControllerTransitioningDelegate {
-        var itemBinding: Binding<Item?>, onDismiss: (() -> Void)?, heightFraction: CGFloat = 1.0
-        var latestItem: Item?, latestRootView: AnyView?
-        private weak var presentedHost: UIHostingController<AnyView>?
-        private weak var anchorVC: AnchorVC?
-        private weak var activePresentation: RegentSheetPresentationController?
-        private var presentedHostKey: ObjectIdentifier?, presentedID: Item.ID?, isDismissing = false
-
-        init(itemBinding: Binding<Item?>, onDismiss: (() -> Void)?) { self.itemBinding = itemBinding; self.onDismiss = onDismiss; super.init() }
-
-        func sync(from anchor: AnchorVC) {
-            anchorVC = anchor
-            if isDismissing, presentedHost?.presentingViewController == nil, presentedHost?.isBeingDismissed != true {
-                if let hk = presentedHostKey, let id = presentedID { handleDismissed(hostKey: hk, dismissedID: id) } else { isDismissing = false }
-            }
-            guard anchor.view.window != nil, !anchor.isBeingDismissed, !isDismissing else { return }
-            if let hostKey = presentedHostKey, let activeID = presentedID {
-                if let host = presentedHost, let latest = latestItem, latest.id == activeID {
-                    if let root = latestRootView { host.rootView = root }
-                } else if let host = presentedHost, host.isBeingPresented {
-                    if let tc = host.transitionCoordinator {
-                        tc.animate(alongsideTransition: nil) { [weak self, weak anchor] _ in if let anchor { self?.sync(from: anchor) } }
-                    } else { DispatchQueue.main.async { [weak self, weak anchor] in if let anchor { self?.sync(from: anchor) } } }
-                } else if let host = presentedHost, host.isBeingDismissed {
-                    isDismissing = true
-                    host.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] ctx in
-                        if ctx.isCancelled { self?.isDismissing = false; if let a = self?.anchorVC { self?.sync(from: a) } }
-                        else { self?.handleDismissed(hostKey: hostKey, dismissedID: activeID) }
-                    }
-                } else if let host = presentedHost, let p = host.presentingViewController {
-                    isDismissing = true; host.view.endEditing(true)
-                    p.dismiss(animated: true) { [weak self] in self?.handleDismissed(hostKey: hostKey, dismissedID: activeID) }
-                } else {
-                    handleDismissed(hostKey: hostKey, dismissedID: activeID)
-                }
-                return
-            }
-            guard let latest = latestItem, let rootView = latestRootView else { return }
-            var presenter: UIViewController = anchor
-            while let parent = presenter.parent { presenter = parent }
-            while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
-            if let existing = presenter.presentedViewController, existing.isBeingDismissed {
-                if let tc = existing.transitionCoordinator {
-                    tc.animate(alongsideTransition: nil) { [weak self, weak anchor] _ in if let anchor { self?.sync(from: anchor) } }
-                } else { DispatchQueue.main.async { [weak self, weak anchor] in if let anchor { self?.sync(from: anchor) } } }
-                return
-            }
-            if presenter.isBeingPresented || presenter.isBeingDismissed {
-                DispatchQueue.main.async { [weak self, weak anchor] in if let anchor { self?.sync(from: anchor) } }; return
-            }
-            let host = UIHostingController(rootView: rootView)
-            host.view.backgroundColor = UIColor(Color.regentBg); host.modalPresentationStyle = .custom; host.transitioningDelegate = self
-            presentedHost = host; presentedHostKey = ObjectIdentifier(host); presentedID = latest.id
-            presenter.present(host, animated: true) { [weak self, weak anchor] in
-                guard let self, let anchor, self.latestItem?.id != self.presentedID else { return }
-                self.sync(from: anchor)
-            }
-        }
-
-        private func handleDismissed(hostKey: ObjectIdentifier, dismissedID: Item.ID) {
-            guard presentedHostKey == hostKey else { return }
-            presentedHost = nil; presentedHostKey = nil; presentedID = nil; isDismissing = false
-            let shouldClearBinding = itemBinding.wrappedValue?.id == dismissedID
-            if latestItem?.id == dismissedID { latestItem = nil; latestRootView = nil }
-            let binding = itemBinding, finish = onDismiss
-            DispatchQueue.main.async { [weak self, weak anchor = anchorVC] in
-                if shouldClearBinding, binding.wrappedValue?.id == dismissedID { binding.wrappedValue = nil }
-                finish?()
-                if let anchor, self?.latestItem != nil { self?.sync(from: anchor) }
-            }
-        }
-
-        func presentationController(forPresented presented: UIViewController, presenting: UIViewController?, source: UIViewController) -> UIPresentationController? {
-            let pc = RegentSheetPresentationController(presentedViewController: presented, presenting: presenting)
-            pc.heightFraction = heightFraction
-            if let id = presentedID {
-                let hostKey = ObjectIdentifier(presented)
-                pc.onDismissComplete = { [weak self] in self?.handleDismissed(hostKey: hostKey, dismissedID: id) }
-                pc.onDismissCancelled = { [weak self] in
-                    guard let self, self.presentedHostKey == hostKey else { return }
-                    self.isDismissing = false
-                    if let anchor = self.anchorVC, self.latestItem?.id != self.presentedID { self.sync(from: anchor) }
-                }
-            }
-            activePresentation = pc; return pc
-        }
-        func animationController(forPresented presented: UIViewController, presenting: UIViewController, source: UIViewController) -> UIViewControllerAnimatedTransitioning? { RegentSheetAnimator(isPresenting: true) }
-        func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? { RegentSheetAnimator(isPresenting: false) }
-        func interactionControllerForDismissal(using animator: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? { activePresentation?.interactionController }
-    }
-}
-
-@MainActor private final class RegentSheetPresentationController: UIPresentationController, UIGestureRecognizerDelegate {
-    var heightFraction: CGFloat = 1.0, onDismissComplete: (() -> Void)?, onDismissCancelled: (() -> Void)?, interactionController: UIPercentDrivenInteractiveTransition?
-    private let dimmingView = UIView()
-
-    override var frameOfPresentedViewInContainerView: CGRect {
-        let b = containerView?.bounds ?? .zero, maxH = max(200, b.height - (containerView?.safeAreaInsets.top ?? 0) - 12)
-        let h = heightFraction >= 1.0 ? maxH : min(maxH, max(200, b.height * heightFraction))
-        return CGRect(x: 0, y: b.height - h, width: b.width, height: h)
-    }
-
-    override func presentationTransitionWillBegin() {
-        guard let containerView else { return }
-        dimmingView.backgroundColor = UIColor.black.withAlphaComponent(0.55); dimmingView.alpha = 0; dimmingView.frame = containerView.bounds
-        dimmingView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleBackdropTap)))
-        containerView.insertSubview(dimmingView, at: 0)
-        if let pv = presentedView {
-            pv.layer.cornerRadius = 24; pv.layer.cornerCurve = .continuous; pv.clipsToBounds = true
-            pv.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]; pv.accessibilityViewIsModal = true
-        }
-        if let c = presentedViewController.transitionCoordinator { c.animate(alongsideTransition: { _ in self.dimmingView.alpha = 1 }) } else { dimmingView.alpha = 1 }
-    }
-
-    override func presentationTransitionDidEnd(_ completed: Bool) {
-        guard completed else { dimmingView.removeFromSuperview(); return }
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:))); pan.delegate = self; presentedView?.addGestureRecognizer(pan)
-    }
-
-    override func dismissalTransitionWillBegin() {
-        presentedViewController.view.endEditing(true)
-        if let c = presentedViewController.transitionCoordinator { c.animate(alongsideTransition: { _ in self.dimmingView.alpha = 0 }) } else { dimmingView.alpha = 0 }
-    }
-
-    override func dismissalTransitionDidEnd(_ completed: Bool) {
-        guard completed else { dimmingView.alpha = 1; onDismissCancelled?(); return }
-        dimmingView.removeFromSuperview()
-        let done = onDismissComplete; onDismissComplete = nil; onDismissCancelled = nil
-        done?()
-    }
-
-    override func containerViewWillLayoutSubviews() {
-        super.containerViewWillLayoutSubviews()
-        dimmingView.frame = containerView?.bounds ?? .zero
-        if !presentedViewController.isBeingPresented && !presentedViewController.isBeingDismissed && interactionController == nil {
-            presentedView?.frame = frameOfPresentedViewInContainerView
-        }
-    }
-
-    @objc private func handleBackdropTap() {
-        if !presentedViewController.isModalInPresentation { presentedViewController.view.endEditing(true); presentedViewController.dismiss(animated: true) }
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { false }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard !presentedViewController.isModalInPresentation, let pan = gestureRecognizer as? UIPanGestureRecognizer, let pv = presentedView else { return false }
-        let v = pan.velocity(in: pv); guard v.y > 0 && abs(v.y) > abs(v.x) else { return false }
-        let loc = pan.location(in: pv)
-        return loc.y < 64 || !hasScrolledScrollView(at: loc, in: pv)
-    }
-
-    private func hasScrolledScrollView(at point: CGPoint, in root: UIView) -> Bool {
-        var hit = root.hitTest(point, with: nil)
-        while let v = hit, v !== root {
-            if let sv = v as? UIScrollView, sv.contentSize.height > sv.bounds.height, sv.contentOffset.y > -sv.adjustedContentInset.top + 1 { return true }
-            hit = v.superview
-        }
-        return false
-    }
-
-    @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
-        guard let pv = presentedView else { return }
-        let p = max(0, min(1, pan.translation(in: pv).y / max(1, pv.bounds.height)))
-        switch pan.state {
-        case .began: presentedViewController.view.endEditing(true); interactionController = UIPercentDrivenInteractiveTransition(); presentedViewController.dismiss(animated: true)
-        case .changed: interactionController?.update(p)
-        case .ended:
-            if p > 0.35 || pan.velocity(in: pv).y > 650 { interactionController?.finish() } else { interactionController?.cancel() }
-            interactionController = nil
-        case .cancelled, .failed: interactionController?.cancel(); interactionController = nil
-        default: break
-        }
-    }
-}
-
-@MainActor private final class RegentSheetAnimator: NSObject, UIViewControllerAnimatedTransitioning {
-    let isPresenting: Bool
-    private var activeAnimator: UIViewPropertyAnimator?
-    init(isPresenting: Bool) { self.isPresenting = isPresenting }
-    func transitionDuration(using ctx: UIViewControllerContextTransitioning?) -> TimeInterval { UIAccessibility.isReduceMotionEnabled ? 0.08 : (isPresenting ? 0.14 : 0.10) }
-    func animateTransition(using ctx: UIViewControllerContextTransitioning) { interruptibleAnimator(using: ctx).startAnimation() }
-    func interruptibleAnimator(using ctx: UIViewControllerContextTransitioning) -> UIViewImplicitlyAnimating {
-        if let activeAnimator { return activeAnimator }
-        let reduce = UIAccessibility.isReduceMotionEnabled, dur = transitionDuration(using: ctx), anim: UIViewPropertyAnimator
-        if isPresenting {
-            let toView = ctx.view(forKey: .to) ?? UIView(), finalFrame = ctx.viewController(forKey: .to).map { ctx.finalFrame(for: $0) } ?? ctx.containerView.bounds
-            toView.frame = reduce ? finalFrame : finalFrame.offsetBy(dx: 0, dy: finalFrame.height); toView.alpha = reduce ? 0 : 1
-            ctx.containerView.addSubview(toView)
-            anim = reduce ? UIViewPropertyAnimator(duration: dur, curve: .easeOut) : UIViewPropertyAnimator(duration: dur, timingParameters: UICubicTimingParameters(controlPoint1: CGPoint(x: 0.22, y: 1.0), controlPoint2: CGPoint(x: 0.36, y: 1.0)))
-            anim.addAnimations { toView.frame = finalFrame; toView.alpha = 1 }
-            anim.addCompletion { [weak self] pos in
-                self?.activeAnimator = nil; let done = pos == .end && !ctx.transitionWasCancelled
-                if !done { toView.removeFromSuperview() }
-                ctx.completeTransition(done)
-            }
+private struct RegentOptionalFractionDetentModifier: ViewModifier {
+    let heightFraction: CGFloat
+    func body(content: Content) -> some View {
+        if heightFraction < 0.99 {
+            content.presentationDetents([.fraction(max(0.35, min(0.95, heightFraction))), .large])
         } else {
-            let fromView = ctx.view(forKey: .from) ?? UIView(), initialFrame = ctx.viewController(forKey: .from).map { ctx.initialFrame(for: $0) } ?? fromView.frame
-            anim = UIViewPropertyAnimator(duration: dur, curve: ctx.isInteractive ? .linear : .easeOut)
-            anim.addAnimations { if reduce { fromView.alpha = 0 } else { fromView.frame = initialFrame.offsetBy(dx: 0, dy: initialFrame.height) } }
-            anim.addCompletion { [weak self] pos in
-                self?.activeAnimator = nil; let done = pos == .end && !ctx.transitionWasCancelled
-                if done { fromView.removeFromSuperview() } else { fromView.frame = initialFrame; fromView.alpha = 1 }
-                ctx.completeTransition(done)
-            }
+            content
         }
-        activeAnimator = anim; return anim
     }
 }
 
@@ -656,7 +440,10 @@ struct PrivacyBoundaryPill: View {
                         }
                     }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding()
                 }.regentBackdrop(.plain).navigationTitle("Chat privacy").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showExplanation = false } } }
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .chat) }
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { showExplanation = false } }
+                }
             }
         }
     }

@@ -10,6 +10,10 @@ struct SignInView: View {
         var id: String { rawValue }
     }
     private enum SubmittingKind: Equatable { case apple, passkey, otp }
+    private enum ActiveSheet: Identifiable {
+        case qrScanner, expressFunding
+        var id: Int { hashValue }
+    }
 
     @Environment(NavigationRouter.self) private var router
     @Environment(WalletStore.self) private var wallet
@@ -26,8 +30,7 @@ struct SignInView: View {
     @State private var codeSent = false
     @State private var submitting: SubmittingKind?
     @State private var localError: String?
-    @State private var showingQRScanner = false
-    @State private var showingExpressFunding = false
+    @State private var activeSheet: ActiveSheet?
     @FocusState private var identifierFocused: Bool
     @ScaledMetric(relativeTo: .title3) private var codeFieldHeight: CGFloat = 50
 
@@ -77,13 +80,17 @@ struct SignInView: View {
                 }
             }
         }
-        .regentFastSheet(isPresented: $showingQRScanner) {
-            RegentUniversalQRScannerSheet(title: "Scan QR Code", subtitle: "Pair Cloak Desktop, approve a regents.sh sign-in, connect an agent, or scan a Base address.") {
-                handleScannedQR($0)
-            }.environment(\.regentChapter, chapter)
-        }
-        .regentFastSheet(isPresented: $showingExpressFunding, onDismiss: { dismiss() }) {
-            RegentFundingSheet(mode: .onboarding) { showingExpressFunding = false }.environment(\.regentChapter, chapter)
+        .regentFastSheet(item: $activeSheet, onDismiss: {
+            if wallet.isSignedIn { dismiss() }
+        }) { sheet in
+            switch sheet {
+            case .qrScanner:
+                RegentUniversalQRScannerSheet(title: "Scan QR Code", subtitle: "Pair Cloak Desktop, approve a regents.sh sign-in, connect an agent, or scan a Base address.") {
+                    handleScannedQR($0)
+                }.environment(\.regentChapter, chapter)
+            case .expressFunding:
+                RegentFundingSheet(mode: .onboarding) { activeSheet = nil }.environment(\.regentChapter, chapter)
+            }
         }.regentSheet()
     }
 
@@ -123,7 +130,7 @@ struct SignInView: View {
     }
 
     private var scanQRButton: some View {
-        Button { localError = nil; showingQRScanner = true } label: {
+        Button { localError = nil; activeSheet = .qrScanner } label: {
             HStack(spacing: RegentSpacing.cardInset) {
                 Image(systemName: "qrcode.viewfinder").font(.regentIconAction).foregroundStyle(chapter.key)
                     .frame(width: 44, height: 44).background(Color.regentTintFill(chapter.key), in: Circle()).accessibilityHidden(true)
@@ -198,7 +205,7 @@ struct SignInView: View {
 
     private func runAuth(_ kind: SubmittingKind, action: () async throws -> Void) async {
         #if DEBUG
-        if router.previewMode != nil { showingExpressFunding = true; return }
+        if router.previewMode != nil { activeSheet = .expressFunding; return }
         #endif
         localError = nil; submitting = kind; defer { submitting = nil }
         do { try await action() }
@@ -211,7 +218,7 @@ struct SignInView: View {
         }
     }
 
-    private func completeSignIn() { if wallet.needsFirstDollarFunding { showingExpressFunding = true } else { dismiss() } }
+    private func completeSignIn() { if wallet.needsFirstDollarFunding { activeSheet = .expressFunding } else { dismiss() } }
     private func handleScannedQR(_ qr: RegentUniversalQR) {
         dismiss(); if let onScannedQR { onScannedQR(qr) } else { router.handleScannedQR(qr, wallet: wallet, cloak: cloak) }
     }

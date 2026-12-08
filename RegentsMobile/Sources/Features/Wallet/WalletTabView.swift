@@ -189,7 +189,12 @@ struct ReceiveUSDCSheet: View {
                     ShareLink(item: address) { Label("Share Base Address", systemImage: "square.and.arrow.up") }.buttonStyle(RegentSecondaryButtonStyle()).padding(.horizontal, RegentSpacing.stack)
                 }.padding(.top, RegentSpacing.lg)
             }.regentBackdrop(.plain).navigationTitle("Receive on Base").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Done") { dismiss() }
+                    RegentHelpButton(topic: .wallet)
+                }
+            }
         }.regentSheet(detents: [.height(490), .large])
     }
 }
@@ -255,7 +260,18 @@ struct RampActivitySection: View {
 }
 
 struct RampReceiptView: View {
-    private struct GuestLink: Identifiable { let id = UUID(); let url: URL }
+    private enum ReceiptSheet: Identifiable {
+        case guest(URL)
+        case signing(RampTransaction)
+        case requote(RampDraft)
+        var id: String {
+            switch self {
+            case .guest(let url): "guest-\(url.absoluteString)"
+            case .signing(let tx): "signing-\(tx.id.uuidString)"
+            case .requote(let draft): "requote-\(draft.id.uuidString)"
+            }
+        }
+    }
     @Environment(NavigationRouter.self) private var router
     @Environment(WalletStore.self) private var wallet
     let id: UUID
@@ -264,8 +280,8 @@ struct RampReceiptView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var busy = false; @State private var loading = false; @State private var error: String?
-    @State private var guest: GuestLink?; @State private var signing: RampTransaction?
-    @State private var replacement = RampDraft(direction: .buy); @State private var requoting = false; @State private var canRequestAlerts = false
+    @State private var activeReceiptSheet: ReceiptSheet?
+    @State private var canRequestAlerts = false
     private var receipt: RampTransaction? { wallet.rampActivity.first { $0.id == id } }
 
     var body: some View {
@@ -317,6 +333,10 @@ struct RampReceiptView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).regentBackdrop(.glows)
         .navigationTitle(receipt?.direction.rampTitle ?? "Wallet receipt").navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(false)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .activity) }
+        }
         .task(id: id) {
             CapabilityCache.shared.warmUp()
             if router.allowsLiveActions { canRequestAlerts = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .notDetermined }
@@ -324,9 +344,19 @@ struct RampReceiptView: View {
         }
         .onChange(of: scenePhase) { _, p in if p == .active { Task { await refresh() } } }
         .onChange(of: receipt?.status) { old, new in if old != nil, old != new, let receipt { AccessibilityNotification.Announcement(receipt.statusTitle).post() } }
-        .regentFastSheet(item: $guest, onDismiss: { Task { await refresh() } }) { GuestApplePayCheckout(url: $0.url) { guest = nil } }
-        .regentFastSheet(item: $signing, heightFraction: typeSize.isAccessibilitySize ? 1.0 : 0.65) { reviewTransferSheet($0) }
-        .regentFastSheet(isPresented: $requoting) { RegentFundingSheet(mode: .ramp(replacement.direction), initialDraft: replacement) { requoting = false; router.openRampReceipt(id: $0.id) } }
+        .regentFastSheet(item: $activeReceiptSheet, onDismiss: { Task { await refresh() } }) { sheet in
+            switch sheet {
+            case .guest(let url):
+                GuestApplePayCheckout(url: url) { activeReceiptSheet = nil }
+            case .signing(let tx):
+                reviewTransferSheet(tx)
+            case .requote(let draft):
+                RegentFundingSheet(mode: .ramp(draft.direction), initialDraft: draft) {
+                    activeReceiptSheet = nil
+                    router.openRampReceipt(id: $0.id)
+                }
+            }
+        }
     }
 
     @ViewBuilder private func receiptSummarySection(_ receipt: RampTransaction) -> some View {
@@ -369,8 +399,13 @@ struct RampReceiptView: View {
                 }.font(.regentBody(16)).foregroundStyle(.regentText).padding()
             }.regentBackdrop(.plain)
             .safeAreaInset(edge: .bottom) {
-                if let t = reviewed.transfer { Button("Confirm and send \(t.amount) USDC") { signing = nil; run { try await wallet.signRampTransfer(reviewed) } }.buttonStyle(RegentPrimaryButtonStyle()).padding().background(Color.regentBg) }
-            }.navigationTitle("Review transfer").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { signing = nil } } }
+                if let t = reviewed.transfer { Button("Confirm and send \(t.amount) USDC") { activeReceiptSheet = nil; run { try await wallet.signRampTransfer(reviewed) } }.buttonStyle(RegentPrimaryButtonStyle()).padding().background(Color.regentBg) }
+            }.navigationTitle("Review transfer").navigationBarTitleDisplayMode(.inline).toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Cancel") { activeReceiptSheet = nil }
+                    RegentHelpButton(topic: .transfer)
+                }
+            }
         }.regentSheet(detents: typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     }
 
@@ -389,13 +424,13 @@ struct RampReceiptView: View {
             Button("Check status and review a new quote") {
                 run {
                     let latest = try await wallet.refreshRamp(id: receipt.id)
-                    if latest.status == .expired || (latest.status == .pending && latest.providerId == nil) { replacement = RampDraft(receipt: latest, locale: locale); requoting = true }
+                    if latest.status == .expired || (latest.status == .pending && latest.providerId == nil) { activeReceiptSheet = .requote(RampDraft(receipt: latest, locale: locale)) }
                 }
             }.buttonStyle(RegentPrimaryButtonStyle())
         } else if receipt.status == .awaitingCheckout || receipt.status == .expired {
-            Button("Get a new quote") { replacement = RampDraft(receipt: receipt, locale: locale); requoting = true }.buttonStyle(RegentPrimaryButtonStyle())
+            Button("Get a new quote") { activeReceiptSheet = .requote(RampDraft(receipt: receipt, locale: locale)) }.buttonStyle(RegentPrimaryButtonStyle())
         } else if let smart = wallet.session?.smartAccountAddress, receipt.transferForSigning(wallet: smart, now: now) != nil {
-            Button(wallet.needsTransferCheck(receipt) ? "Check transfer before retrying" : "Review USDC transfer") { run { signing = try await wallet.reviewRampTransfer(receipt) } }.buttonStyle(RegentPrimaryButtonStyle())
+            Button(wallet.needsTransferCheck(receipt) ? "Check transfer before retrying" : "Review USDC transfer") { run { activeReceiptSheet = .signing(try await wallet.reviewRampTransfer(receipt)) } }.buttonStyle(RegentPrimaryButtonStyle())
         } else if receipt.status == .failed {
             Link("Get help from Coinbase", destination: URL(string: "https://help.coinbase.com/en/contact-us")!).buttonStyle(RegentPrimaryButtonStyle())
         } else if receipt.status != .complete {
@@ -404,7 +439,7 @@ struct RampReceiptView: View {
     }
 
     private func hostedCheckout(_ receipt: RampTransaction) {
-        run { let url = try await wallet.startRampCheckout(receipt); if receipt.method == .applePay { guest = GuestLink(url: url) } else { try await wallet.openHostedRamp(url, id: id) } }
+        run { let url = try await wallet.startRampCheckout(receipt); if receipt.method == .applePay { activeReceiptSheet = .guest(url) } else { try await wallet.openHostedRamp(url, id: id) } }
     }
     private func statusIcon(_ s: RampTransaction.Status) -> String {
         switch s { case .awaitingCheckout: "receipt"; case .transferRequired: "arrow.up.right.circle"; case .complete: "checkmark.circle.fill"; case .failed, .expired: "exclamationmark.circle"; case .pending, .submitted: "clock" }

@@ -256,6 +256,59 @@ struct RegentsCoreTests {
         }
     }
 
+    @Test("PairingCodeIssued and MobileAgent decode live server payloads and cached formats")
+    func agentPairingAndRecordServerContractDecoding() throws {
+        let decoder = JSONDecoder()
+
+        // Live server POST /mobile/agents/pairing-codes omits name and kind
+        let issuedJSON = #"{"code":"ABCD-EFGH","expiresAt":"2026-12-08T18:10:00.000Z"}"#
+        let issued = try decoder.decode(PairingCodeIssued.self, from: Data(issuedJSON.utf8))
+        #expect(issued.code == "ABCD-EFGH")
+        #expect(issued.expiresAt == "2026-12-08T18:10:00.000Z")
+        #expect(issued.name == nil)
+        #expect(issued.kind == nil)
+
+        // Live server GET /mobile/agents and POST .../confirm return paired (Bool) + createdAt
+        let listJSON = """
+        {
+          "agents": [
+            {
+              "id": "ag_live_1",
+              "name": "Contessa dots ios",
+              "kind": "other",
+              "walletAddress": "0x1111111111111111111111111111111111111111",
+              "paired": true,
+              "createdAt": "2026-12-08T18:05:00.000Z",
+              "usdcBalance": "42.50"
+            },
+            {
+              "id": "ag_live_2",
+              "name": "Watch Wallet",
+              "kind": "muse",
+              "walletAddress": "0x2222222222222222222222222222222222222222",
+              "paired": false,
+              "createdAt": "2026-12-08T18:06:00.000Z",
+              "usdcBalance": null
+            }
+          ],
+          "balancesAvailable": true
+        }
+        """
+        let list = try decoder.decode(AgentsListResponse.self, from: Data(listJSON.utf8))
+        #expect(list.balancesAvailable)
+        #expect(list.agents.count == 2)
+        #expect(list.agents[0].trust == .paired)
+        #expect(list.agents[0].addedAt == "2026-12-08T18:05:00.000Z")
+        #expect(list.agents[0].usdcBalance == "42.50")
+        #expect(list.agents[1].trust == .addressOnly)
+        #expect(list.agents[1].usdcBalance == nil)
+
+        // Round-trip cached MobileAgent preserves trust + addedAt
+        let encoded = try JSONEncoder().encode(list.agents[0])
+        let roundTripped = try decoder.decode(MobileAgent.self, from: encoded)
+        #expect(roundTripped == list.agents[0])
+    }
+
     @Test("PairingCodeStatus decodes OpenAPI v3 and legacy polling states")
     func pairingCodeStatusDecoding() throws {
         let decoder = JSONDecoder()

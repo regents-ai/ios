@@ -45,7 +45,10 @@ struct GuestApplePayCheckout: View {
             .navigationTitle("Coinbase checkout")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close", action: onClose) }
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Close", action: onClose)
+                    RegentHelpButton(topic: .funding)
+                }
             }
         }
         .regentSheet()

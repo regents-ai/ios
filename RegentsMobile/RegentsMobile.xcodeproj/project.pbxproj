@@ -38,6 +38,7 @@
 		F1800001000000000000BA01 /* RegentUniversalQRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800001000000000000FA01 /* RegentUniversalQRScanner.swift */; };
 		F1800002000000000000BA02 /* RegentApprovalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800002000000000000FA02 /* RegentApprovalSheet.swift */; };
 		F1800003000000000000BA03 /* RegentHelpFeedbackSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800003000000000000FA03 /* RegentHelpFeedbackSheet.swift */; };
+		F1800004000000000000BA04 /* RegentTrioSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800004000000000000FA04 /* RegentTrioSetupView.swift */; };
 		B2B00001000000000000BA01 /* RegentFundingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2B00001000000000000FA01 /* RegentFundingSheet.swift */; };
 		B2B00001000000000000BA02 /* RegentTransferSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2B00001000000000000FA02 /* RegentTransferSheet.swift */; };
 		E1800001000000000000BA01 /* RegentsAccountCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1800001000000000000FA01 /* RegentsAccountCard.swift */; };
@@ -152,6 +153,7 @@
 		F1800001000000000000FA01 /* RegentUniversalQRScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Shared/RegentUniversalQRScanner.swift"; sourceTree = "<group>"; };
 		F1800002000000000000FA02 /* RegentApprovalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Shared/RegentApprovalSheet.swift"; sourceTree = "<group>"; };
 		F1800003000000000000FA03 /* RegentHelpFeedbackSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Shared/RegentHelpFeedbackSheet.swift"; sourceTree = "<group>"; };
+		F1800004000000000000FA04 /* RegentTrioSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Shared/RegentTrioSetupView.swift"; sourceTree = "<group>"; };
 		B2B00001000000000000FA01 /* RegentFundingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/RegentFundingSheet.swift"; sourceTree = "<group>"; };
 		B2B00001000000000000FA02 /* RegentTransferSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/RegentTransferSheet.swift"; sourceTree = "<group>"; };
 		E1800001000000000000FA01 /* RegentsAccountCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Account/RegentsAccountCard.swift"; sourceTree = "<group>"; };
@@ -293,6 +295,7 @@
 				F1800001000000000000FA01 /* RegentUniversalQRScanner.swift */,
 				F1800002000000000000FA02 /* RegentApprovalSheet.swift */,
 				F1800003000000000000FA03 /* RegentHelpFeedbackSheet.swift */,
+				F1800004000000000000FA04 /* RegentTrioSetupView.swift */,
 				B2B00001000000000000FA01 /* RegentFundingSheet.swift */,
 				B2B00001000000000000FA02 /* RegentTransferSheet.swift */,
 				E1800001000000000000FA01 /* RegentsAccountCard.swift */,
@@ -548,6 +551,7 @@
 				F1800001000000000000BA01 /* RegentUniversalQRScanner.swift in Sources */,
 				F1800002000000000000BA02 /* RegentApprovalSheet.swift in Sources */,
 				F1800003000000000000BA03 /* RegentHelpFeedbackSheet.swift in Sources */,
+				F1800004000000000000BA04 /* RegentTrioSetupView.swift in Sources */,
 				B2B00001000000000000BA01 /* RegentFundingSheet.swift in Sources */,
 				B2B00001000000000000BA02 /* RegentTransferSheet.swift in Sources */,
 				E1800001000000000000BA01 /* RegentsAccountCard.swift in Sources */,

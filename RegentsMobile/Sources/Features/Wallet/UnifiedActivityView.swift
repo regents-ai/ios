@@ -157,7 +157,10 @@ private struct UnifiedActivityDetailSheet: View {
                 }
             }
             .regentGroupedList(.plain).navigationTitle("Activity Receipt").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .activity) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }.regentSheet(detents: [.medium, .large])
     }
 }

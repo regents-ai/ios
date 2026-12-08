@@ -10,7 +10,7 @@ struct StatusToast: Equatable, Identifiable { let id = UUID(); let message: Stri
 enum RootModal: Identifiable, Hashable {
     case signIn, expressFunding, veniceTopUp, unifiedActivity, vaultGuardian, qrScanner
     case commandPalette, controlDeck, modelPicker, inferenceInspector, cloudInspector
-    case connectedVaults, settings, accountCard, threadList
+    case connectedVaults, settings, accountCard, threadList, trioSetup
     case fundingShortfall(RegentFundingShortfallContext), ramp(RampDirection)
     case sendUSDC(initialRecipient: MobileAgent?, initialPaymentQR: BasePaymentQR? = nil)
     case cloakRefill(CloakRefillTarget), paymentRequest(MobilePaymentRequest), spendPolicy(RegentSpendPolicy)
@@ -24,7 +24,7 @@ enum RootModal: Identifiable, Hashable {
         case .signIn: "signIn"; case .expressFunding: "expressFunding"; case .veniceTopUp: "veniceTopUp"; case .unifiedActivity: "unifiedActivity"
         case .vaultGuardian: "vaultGuardian"; case .qrScanner: "qrScanner"; case .commandPalette: "commandPalette"; case .controlDeck: "controlDeck"
         case .modelPicker: "modelPicker"; case .inferenceInspector: "inferenceInspector"; case .cloudInspector: "cloudInspector"; case .connectedVaults: "connectedVaults"
-        case .settings: "settings"; case .accountCard: "accountCard"; case .threadList: "threadList"
+        case .settings: "settings"; case .accountCard: "accountCard"; case .threadList: "threadList"; case .trioSetup: "trioSetup"
         case .fundingShortfall(let c): "fundingShortfall-\(c.id.uuidString)"; case .ramp(let d): "ramp-\(d.rawValue)"
         case .sendUSDC(let r, let q): "sendUSDC-\(r?.id ?? "none")-\(q?.recipient.lowercased ?? "none")"
         case .cloakRefill(let t): "cloakRefill-\(t.id)"; case .paymentRequest(let r): "paymentRequest-\(r.id)"; case .spendPolicy(let p): "spendPolicy-\(p.id)"

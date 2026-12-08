@@ -145,15 +145,62 @@ public struct MobileAgent: Codable, Sendable, Equatable, Identifiable {
     public let addedAt: String
     public let usdcBalance: String?
 
+    private enum CodingKeys: String, CodingKey {
+        case id, name, kind, walletAddress, trust, paired, addedAt, createdAt, usdcBalance
+    }
+
     public init(id: String, name: String, kind: AgentKind, walletAddress: String, trust: AgentTrust, addedAt: String, usdcBalance: String?) {
         self.id = id; self.name = name; self.kind = kind; self.walletAddress = walletAddress
         self.trust = trust; self.addedAt = addedAt; self.usdcBalance = usdcBalance
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decodeIfPresent(AgentKind.self, forKey: .kind) ?? .other
+        walletAddress = try c.decode(String.self, forKey: .walletAddress)
+        if let decodedTrust = try c.decodeIfPresent(AgentTrust.self, forKey: .trust) {
+            trust = decodedTrust
+        } else if let paired = try c.decodeIfPresent(Bool.self, forKey: .paired) {
+            trust = paired ? .paired : .addressOnly
+        } else {
+            trust = .addressOnly
+        }
+        addedAt = try c.decodeIfPresent(String.self, forKey: .addedAt)
+            ?? c.decodeIfPresent(String.self, forKey: .createdAt)
+            ?? ""
+        usdcBalance = try c.decodeIfPresent(String.self, forKey: .usdcBalance)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(walletAddress, forKey: .walletAddress)
+        try c.encode(trust, forKey: .trust)
+        try c.encode(trust == .paired, forKey: .paired)
+        try c.encode(addedAt, forKey: .addedAt)
+        try c.encodeIfPresent(usdcBalance, forKey: .usdcBalance)
     }
 }
 
 public struct AgentsListResponse: Decodable, Sendable, Equatable { public let agents: [MobileAgent]; public let balancesAvailable: Bool }
 public struct SingleAgentResponse: Decodable, Sendable, Equatable { public let agent: MobileAgent }
-public struct PairingCodeIssued: Decodable, Sendable, Equatable { public let code: String; public let expiresAt: String; public let name: String; public let kind: AgentKind }
+public struct PairingCodeIssued: Decodable, Sendable, Equatable {
+    public let code: String
+    public let expiresAt: String
+    public let name: String?
+    public let kind: AgentKind?
+
+    public init(code: String, expiresAt: String, name: String? = nil, kind: AgentKind? = nil) {
+        self.code = code
+        self.expiresAt = expiresAt
+        self.name = name
+        self.kind = kind
+    }
+}
 
 public struct PairingCodeStatus: Decodable, Sendable, Equatable {
     public enum Status: String, Decodable, Sendable, Equatable {

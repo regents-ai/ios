@@ -33,7 +33,7 @@ struct RegentFeedbackAndHelpTests {
 
     @Test("Every RegentHelpTopic provides non-empty contextual guidance and bounded Sentinel active_view tag")
     func helpTopicsCompleteness() {
-        #expect(RegentHelpTopic.allCases.count == 17)
+        #expect(RegentHelpTopic.allCases.count == 18)
         for topic in RegentHelpTopic.allCases {
             #expect(!topic.shortTitle.isEmpty)
             #expect(!topic.title.isEmpty)

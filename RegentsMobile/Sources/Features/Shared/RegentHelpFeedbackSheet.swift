@@ -352,8 +352,9 @@ struct RegentHelpFeedbackSheet: View {
                     .disabled(isSending || (!hasCurrentScreenAttached && attachments.count >= RegentFeedbackSubmitter.maxDirectImages))
                 }
 
+                let photoTitle = isImportingPhoto ? "Adding…" : "Add Photo"
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                    Label(isImportingPhoto ? "Adding…" : "Add Photo", systemImage: "photo.badge.plus")
+                    Label(photoTitle, systemImage: "photo.badge.plus")
                         .font(.regentMedium(12, relativeTo: .caption))
                         .foregroundStyle(Color.regentChrome)
                         .padding(.horizontal, RegentSpacing.sm)
@@ -420,6 +421,27 @@ struct RegentHelpFeedbackSheet: View {
     private var linksSection: some View {
         RegentSection("Resources") {
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                if topic != .trioSetup {
+                    Button {
+                        dismiss()
+                        router.present(.trioSetup)
+                    } label: {
+                        RegentAdaptiveRow {
+                            Label("Connect Phone, Desktop & Web", systemImage: "laptopcomputer.and.iphone")
+                                .font(.regentMedium(14, relativeTo: .callout))
+                                .foregroundStyle(Color.regentChrome)
+                        } trailing: {
+                            Text("3-Step Guide")
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(chapter.key)
+                        }
+                        .padding(.vertical, RegentSpacing.xs)
+                    }
+                    .buttonStyle(.plain)
+
+                    RegentDivider(tone: .rule)
+                }
+
                 Button {
                     openURL(RegentFeedbackSubmitter.docsURL)
                 } label: {

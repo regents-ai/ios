@@ -27,6 +27,10 @@ struct ScreenshotSearchView: View {
                 }.regentGroupedList(.plain)
             }
         }.regentFastNavigation().navigationTitle("Find screenshots").navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(false)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .screenshots) }
+        }
     }
 }
 
@@ -94,7 +98,6 @@ private struct PairedScreenshotSearch: View {
         }
         .regentGroupedList(.plain).scrollDismissesKeyboard(.interactively)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .screenshots) }
             ToolbarItem(placement: .topBarTrailing) { Button("Refresh approved folders", systemImage: "arrow.clockwise") { reload = UUID() }.accessibilityIdentifier("screenshot-search-refresh") }
         }
         .task(id: reload) { await loadFolders() }
@@ -158,7 +161,10 @@ private struct ScreenshotPreview: View {
             } else if let error { Text(error).padding() } else { ProgressView("Opening screenshot…") }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).regentBackdrop(.plain).navigationTitle(Text(verbatim: result.name)).navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("screenshot-search-close") } }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .screenshots) }
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("screenshot-search-close") }
+        }
         .task {
             do {
                 let data = try await transport.screenshotImage(result, searchID: searchID, on: device); try Task.checkCancellation()

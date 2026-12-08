@@ -36,6 +36,9 @@ struct SettingsView: View {
                 }
 
                 RegentSection("Cloak Desktop") {
+                    statusButton("Connect Phone, Desktop & Web", symbol: "laptopcomputer.and.iphone", badge: cloak.isPairedAndConfirmed ? cloak.pairedDeviceName : "Guide", active: cloak.isPairedAndConfirmed) {
+                        dismiss(); router.present(.trioSetup)
+                    }
                     statusButton("Vault Guardian (.cloakvault)", symbol: "lock.shield", badge: cloak.isPairedAndConfirmed ? "\(cloak.pairedPlatform.shortLabel) · \(cloak.activeRoute.shortLabel)" : "Not Paired", active: cloak.isPairedAndConfirmed) {
                         dismiss(); router.present(.vaultGuardian)
                     }
@@ -200,6 +203,8 @@ private struct MemoryReportsView: View {
                 } header: { Text((report.start..<report.end).formatted(.interval.year().month(.abbreviated).day().hour().minute().second())) }
             }
         }.regentGroupedList(.plain).navigationTitle("Memory-limit reports").navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(false)
+        .toolbar { ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .settings) } }
     }
 }
 
@@ -224,7 +229,10 @@ private struct LocalMemoryEditorSheet: View {
             }
             .regentGroupedList(.plain).navigationTitle("Local-Only Memory").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Cancel", action: onCancel)
+                    RegentHelpButton(topic: .settings)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         onSave(LocalMemoryStore.Contents(userProfile: LocalMemoryStore.clamped(userProfile, limit: LocalMemoryStore.userLimit),

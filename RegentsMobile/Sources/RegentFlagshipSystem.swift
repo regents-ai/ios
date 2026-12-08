@@ -199,6 +199,9 @@ struct RegentCommandPaletteSheet: View {
             .init(id: "send-usdc", title: "Send Base USDC", subtitle: "Gasless Smart Account transfer with Slide-to-Sign",
                   symbol: "arrow.up.right.circle.fill", shortcutBadge: nil, keywords: ["wallet", "pay", "transfer", "usdc", "base"],
                   accent: RegentChapter.lime.key) { router.selectedTab = .wallet; router.present(.sendUSDC(initialRecipient: nil)) },
+            .init(id: "trio-setup", title: "Connect Phone, Desktop & Web", subtitle: "3-step guide to pair Cloak Desktop and regents.sh",
+                  symbol: "laptopcomputer.and.iphone", shortcutBadge: nil, keywords: ["pair", "cloak", "desktop", "mac", "windows", "linux", "web", "qr", "trio", "guide"],
+                  accent: RegentChapter.lilac.key) { router.present(.trioSetup) },
             .init(id: "control-deck", title: "Open Control Deck", subtitle: "Inspect RAM gauge, GPU sparkline & weights",
                   symbol: "cpu.fill", shortcutBadge: nil, keywords: ["ram", "gpu", "sparkline", "model", "weights", "telemetry"],
                   accent: RegentChapter.lilac.key) { router.selectedTab = .chat; router.present(.controlDeck) },
@@ -285,7 +288,12 @@ struct RegentCommandPaletteSheet: View {
                 }.listStyle(.plain).regentGroupedList(.plain)
             }
             .regentBackdrop(.plain).navigationTitle("Quick Actions").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Close") { dismiss() }
+                    RegentHelpButton(topic: .chat)
+                }
+            }
         }.onAppear { searchFocused = true }.regentSheet(detents: [.medium, .large])
     }
 

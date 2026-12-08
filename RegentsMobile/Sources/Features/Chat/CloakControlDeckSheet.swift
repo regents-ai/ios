@@ -213,6 +213,7 @@ struct CloakControlDeckSheet: View {
             } else {
                 Text("Connect both devices to Wi-Fi or Tailscale. Scan or paste the pairing invitation from Cloak Desktop (macOS, Windows, or Linux).").font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
                 Button("Scan Pairing QR", systemImage: "qrcode.viewfinder") { dismiss(); router.present(.qrScanner) }
+                Button("3-Step Desktop & Web Guide", systemImage: "laptopcomputer.and.iphone") { dismiss(); router.present(.trioSetup) }
                 PasteButton(payloadType: String.self) { strings in
                     guard let raw = strings.first?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { handoffError = "Paste a pairing invitation from Cloak."; return }
                     do { try cloak.reviewPairingInput(raw) } catch { handoffError = error.localizedDescription }
@@ -360,7 +361,12 @@ struct CloakControlDeckSheet: View {
                     }.disabled(handoffBusy)
                 }
             }.regentGroupedList(.plain).navigationTitle(item.sourceThreadID == nil ? "From " + item.peerName : "Review handoff").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { handoffReview = nil } } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Cancel") { handoffReview = nil }
+                    RegentHelpButton(topic: .controlDeck)
+                }
+            }
         }.regentSheet()
     }
 

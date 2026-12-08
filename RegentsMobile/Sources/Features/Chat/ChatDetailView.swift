@@ -35,8 +35,18 @@ struct ChatDetailView: View {
     @State private var showingFileImporter = false
     @State private var showingPhotoPicker = false
     @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var inspectedReceipt: SentCloudReceipt?
-    @State private var editingMessage: ChatMessage?
+    private enum ActiveDetailSheet: Identifiable {
+        case receipt(SentCloudReceipt)
+        case editMessage(ChatMessage)
+        var id: String {
+            switch self {
+            case .receipt(let r): "receipt-\(r.id.uuidString)"
+            case .editMessage(let m): "edit-\(m.id.uuidString)"
+            }
+        }
+    }
+
+    @State private var activeDetailSheet: ActiveDetailSheet?
     @State private var editDraftText = ""
     @FocusState private var composerFocused: Bool
 
@@ -87,7 +97,7 @@ struct ChatDetailView: View {
                                     streamingStatus: streamingStatus(for: msg), liveRate: liveRate(for: msg),
                                     isStreaming: chat.isStreaming, isSpeaking: chat.speechPlayer.speakingMessageID == msg.id,
                                     isSignedIn: wallet.isSignedIn, firstVeniceRoute: firstVeniceRoute(for: msg), priorUserPrompt: priorPrompts[msg.id],
-                                    onInspectReceipt: { inspectedReceipt = $0 }, onEditUserMessage: { editingMessage = $0; editDraftText = $0.text }
+                                    onInspectReceipt: { activeDetailSheet = .receipt($0) }, onEditUserMessage: { editDraftText = $0.text; activeDetailSheet = .editMessage($0) }
                                 ).equatable().id(msg.id)
                             }
                             if thread.cloakReceivedTransferID != nil, thread.messages.last?.role == .user, case .onDeviceInkling = thread.route {
@@ -148,9 +158,13 @@ struct ChatDetailView: View {
                 } catch { router.errorMessage = error.localizedDescription }
             }
         }
-        .regentFastSheet(item: $inspectedReceipt) { SentCloudReceiptSheet(receipt: $0) }
-        .regentFastSheet(item: $editingMessage) { msg in
-            EditUserMessageSheet(initialText: editDraftText, onSave: { editingMessage = nil; chat.editAndResendUserMessage(messageID: msg.id, newText: $0, in: thread.id) }, onCancel: { editingMessage = nil })
+        .regentFastSheet(item: $activeDetailSheet) { sheet in
+            switch sheet {
+            case .receipt(let r):
+                SentCloudReceiptSheet(receipt: r)
+            case .editMessage(let msg):
+                EditUserMessageSheet(initialText: editDraftText, onSave: { activeDetailSheet = nil; chat.editAndResendUserMessage(messageID: msg.id, newText: $0, in: thread.id) }, onCancel: { activeDetailSheet = nil })
+            }
         }
     }
 
@@ -475,7 +489,10 @@ private struct EditUserMessageSheet: View {
             }
             .padding(RegentSpacing.md).regentBackdrop(.plain).navigationTitle("Edit Message").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Cancel", action: onCancel)
+                    RegentHelpButton(topic: .chat)
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Re-run") { onSave(text) }.disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
             }
         }.regentSheet(detents: [.medium, .large])
@@ -591,6 +608,7 @@ private struct EmptyChatWelcomeView: View {
                 }
             }
             if showSuggestions {
+                RegentTrioSetupCard(compact: true)
                 RegentHairlines {
                     ForEach(suggestions, id: \.prompt) { item in
                         Button { onSelectPrompt(item.prompt) } label: {

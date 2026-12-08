@@ -27,6 +27,7 @@ final class RegentPreferences {
     var chatHistoryID: String? { didSet { save("regents.chat.historyID", chatHistoryID) } }
     var lastRampSubdivision: String { didSet { save("regents.ramp.lastSubdivision", lastRampSubdivision) } }
     var hasCompletedExpressFunding: Bool { didSet { save("regents.funding.hasCompletedExpress", hasCompletedExpressFunding) } }
+    var dismissedTrioSetupGuide: Bool { didSet { save("regents.onboarding.dismissedTrioGuide", dismissedTrioSetupGuide) } }
     var veniceAPIKey: String { didSet { saveKeychain(veniceAPIKey, key: .veniceAPIKey) } }
     var boundlessGatewayURL: String { didSet { saveKeychain(boundlessGatewayURL, key: .boundlessGatewayURL) } }
     var boundlessGatewayKey: String { didSet { saveKeychain(boundlessGatewayKey, key: .boundlessGatewayKey) } }
@@ -46,6 +47,7 @@ final class RegentPreferences {
         chatHistoryID = d?.string(forKey: "regents.chat.historyID")
         lastRampSubdivision = d?.string(forKey: "regents.ramp.lastSubdivision") ?? ""
         hasCompletedExpressFunding = d?.bool(forKey: "regents.funding.hasCompletedExpress") ?? false
+        dismissedTrioSetupGuide = d?.bool(forKey: "regents.onboarding.dismissedTrioGuide") ?? false
         veniceAPIKey = ""; boundlessGatewayURL = ""; boundlessGatewayKey = ""
     }
 

@@ -4,13 +4,18 @@ import SwiftUI
 import UIKit
 
 struct AgentsTabView: View {
+    private enum ActiveSheet: Identifiable {
+        case pair, addAddress
+        var id: Int { hashValue }
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(NavigationRouter.self) private var router
     @Environment(WalletStore.self) private var wallet
     @Environment(AgentsStore.self) private var agentsStore
+    @Environment(CloakCompanionStore.self) private var cloak
     @Environment(RegentPreferences.self) private var preferences
-    @State private var showingPairSheet = false
-    @State private var showingAddAddressSheet = false
+    @State private var activeSheet: ActiveSheet?
     @State private var showingScreenshotSearch = false
     @State private var agentToRename: MobileAgent?
     @State private var renameDraft = ""
@@ -22,19 +27,37 @@ struct AgentsTabView: View {
                     RegentConnectionBanner(posture: model.networkMonitor.posture, lastSyncedAt: wallet.lastSyncedAt)
                         .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
-                if router.allowsLiveActions || writingPreviewCheckout != nil {
+                if writingPreviewCheckout != nil {
                     RegentSection("Techtree") {
                         NavigationLink { writingTrainingDestination } label: { Label("Tweet Writer", systemImage: "pencil.and.list.clipboard") }.accessibilityIdentifier("writing-training-open")
                     }.unboxed()
+                } else {
+                    RegentSection("Techtree") {
+                        tweetWriterComingSoonRow
+                    }.unboxed()
                 }
                 RegentSection("Cloak Desktop") {
+                    Button {
+                        router.present(cloak.isPairedAndConfirmed ? .controlDeck : .trioSetup)
+                    } label: {
+                        HStack(spacing: RegentSpacing.sm) {
+                            Label(cloak.isPairedAndConfirmed ? cloak.pairedDeviceName : "Pair Cloak Desktop & Web", systemImage: "laptopcomputer.and.iphone")
+                                .foregroundStyle(cloak.isPairedAndConfirmed ? Color.regentChrome : Color.regentChrome)
+                            Spacer(minLength: RegentSpacing.xs)
+                            Text(cloak.isPairedAndConfirmed ? cloak.activeRoute.shortLabel : "Guide")
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(cloak.isPairedAndConfirmed ? Color.regentSuccess : Color.regentTextMuted)
+                                .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
+                                .background(cloak.isPairedAndConfirmed ? Color.regentTintFill(Color.regentSuccess) : Color.regentTrack, in: Capsule())
+                        }
+                    }
                     NavigationLink { ScreenshotSearchView().regentFastNavigation() } label: { Label("Find screenshots", systemImage: "photo.on.rectangle.angled") }.accessibilityIdentifier("screenshot-search-open")
                 }.unboxed()
 
                 if !wallet.isSignedIn {
                     emptyRow(title: "Agent wallets", detail: "Sign in to pair a Regent agent, track its Base balance, and receive its payment requests.", actionTitle: "Sign In") { router.present(.signIn) }
                 } else if agentsStore.agents.isEmpty && !agentsStore.isRefreshingAgents {
-                    emptyRow(title: "Pair your first agent", detail: "Connect an agent with a one-time SIWA code. You can also watch a Base address from the Add menu.", actionTitle: "Pair an Agent") { showingPairSheet = true }
+                    emptyRow(title: "Pair your first agent", detail: "Connect an agent with a one-time SIWA code. You can also watch a Base address from the Add menu.", actionTitle: "Pair an Agent") { activeSheet = .pair }
                 } else {
                     if !agentsStore.agentBalancesAvailable {
                         RegentSection {
@@ -77,14 +100,18 @@ struct AgentsTabView: View {
                 if wallet.isSignedIn {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
-                            Button("Pair Agent (SIWA Code)", systemImage: "qrcode.viewfinder") { showingPairSheet = true }
-                            Button("Add Address Only", systemImage: "plus.circle") { showingAddAddressSheet = true }
+                            Button("Pair Agent (SIWA Code)", systemImage: "qrcode.viewfinder") { activeSheet = .pair }
+                            Button("Add Address Only", systemImage: "plus.circle") { activeSheet = .addAddress }
                         } label: { Image(systemName: "plus") }.accessibilityLabel("Add or pair agent")
                     }
                 }
             }
-            .regentFastSheet(isPresented: $showingPairSheet) { PairAgentSheet() }
-            .regentFastSheet(isPresented: $showingAddAddressSheet) { AddAgentAddressSheet() }
+            .regentFastSheet(item: $activeSheet) { sheet in
+                switch sheet {
+                case .pair: PairAgentSheet()
+                case .addAddress: AddAgentAddressSheet()
+                }
+            }
             .navigationDestination(isPresented: $showingScreenshotSearch) { ScreenshotSearchView().regentFastNavigation() }
             .onChange(of: router.shouldOpenScreenshotSearch, initial: true) { _, open in guard open else { return }; router.shouldOpenScreenshotSearch = false; showingScreenshotSearch = true }
             .alert("Rename Agent", isPresented: Binding(get: { agentToRename != nil }, set: { if !$0 { agentToRename = nil } })) {
@@ -95,6 +122,34 @@ struct AgentsTabView: View {
                 }
             }
         }
+    }
+
+    private var tweetWriterComingSoonRow: some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+            HStack(spacing: RegentSpacing.sm) {
+                Image(systemName: "pencil.and.list.clipboard")
+                    .font(.regentIconMedium)
+                    .foregroundStyle(Color.regentTextMuted)
+                Text("Tweet Writer")
+                    .font(.regentSemiBold(15, relativeTo: .callout))
+                    .foregroundStyle(Color.regentTextMuted)
+                Spacer(minLength: RegentSpacing.xs)
+                Text("Coming Soon")
+                    .font(.regentMono(10, relativeTo: .caption2))
+                    .foregroundStyle(Color.regentTextMuted)
+                    .padding(.horizontal, RegentSpacing.compact)
+                    .padding(.vertical, RegentSpacing.xxs)
+                    .background(Color.regentTrack, in: Capsule())
+            }
+            Text("Trains a personal writing model on Techtree from your best posts, then downloads to Inkling & Cloak so your local AI drafts tweets and replies in your exact voice — privately on-device. Payments aren’t live yet.")
+                .font(.regentBody(13, relativeTo: .footnote))
+                .foregroundStyle(Color.regentTextMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, RegentSpacing.xs)
+        .opacity(0.72)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Tweet Writer, coming soon. Trains a personal writing model from your best posts so your local AI writes in your exact voice on-device. Payments are not live yet.")
     }
 
     private func emptyRow(title: String, detail: String, actionTitle: String, action: @escaping () -> Void) -> some View {
@@ -262,7 +317,21 @@ private struct PairAgentSheet: View {
                 }
                 if let localError { RegentSection { Text(localError).font(.regentBody(13)).foregroundStyle(Color.regentError) } }
             }.regentGroupedList(.plain).navigationTitle("Pair Agent").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(paired ? "Done" : "Cancel") { if !paired, let code = issued?.code { Task { await agentsStore.discardAgentPairing(code: code) } }; dismiss() }.disabled(isWorking) } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button(paired ? "Done" : "Cancel") {
+                        if !paired, let code = issued?.code { Task { await agentsStore.discardAgentPairing(code: code) } }
+                        dismiss()
+                    }
+                    .disabled(isWorking)
+                    RegentHelpButton(topic: .agents)
+                }
+                if paired {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+            }
             .task(id: issued.flatMap(expiry)) { guard let issued, let deadline = expiry(issued) else { return }; expired = false; do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }; expired = true }
             .task(id: issued?.code) {
                 guard let issued else { return }
@@ -304,7 +373,12 @@ private struct AddAgentAddressSheet: View {
                         .disabled(!router.allowsLiveActions || isSubmitting || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || EVMAddress(addressText) == nil)
                 }
             }.regentGroupedList(.plain).navigationTitle("Add Base Address").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                    RegentHelpButton(topic: .agents)
+                }
+            }
         }.regentSheet(detents: [.medium, .large])
     }
     private func addAgent() async {

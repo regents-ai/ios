@@ -83,7 +83,10 @@ struct RegentUniversalQRScannerSheet: View {
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { setTorch(false); dismiss() } }
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Close") { setTorch(false); dismiss() }
+                    RegentHelpButton(topic: .trioSetup)
+                }
                 if canScanLive && supportsTorch {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { setTorch(!torchEnabled) } label: {
@@ -246,7 +249,12 @@ struct RegentUniversalQRScannerSheet: View {
                         .listRowBackground(Color.clear).disabled(manualInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }.regentGroupedList(.plain).navigationTitle("Enter QR Payload").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showingManualEntry = false } } }
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        Button("Cancel") { showingManualEntry = false }
+                        RegentHelpButton(topic: .trioSetup)
+                    }
+                }
         }.regentSheet(detents: [.medium, .large])
     }
 

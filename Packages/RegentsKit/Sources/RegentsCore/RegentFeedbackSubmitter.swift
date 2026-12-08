@@ -37,6 +37,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
     case connectedVaults
     case accountCard
     case approval
+    case trioSetup
 
     public var id: String { rawValue }
 
@@ -60,6 +61,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         case .connectedVaults: "iOS · Connected Vaults"
         case .accountCard: "iOS · Regents Account"
         case .approval: "iOS · Remote Approval"
+        case .trioSetup: "iOS · Connect Devices"
         }
     }
 
@@ -82,6 +84,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         case .connectedVaults: "Connected Vaults"
         case .accountCard: "Account"
         case .approval: "Approvals"
+        case .trioSetup: "Connect Devices"
         }
     }
 
@@ -123,6 +126,8 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
             "Inspect your unified Regents identity, Keyfleet Key, linked wallets, and active sessions."
         case .approval:
             "Review and cryptographically co-sign desktop spend, private money rails, or web QR sign-in challenges."
+        case .trioSetup:
+            "Connect your iPhone, Cloak Desktop (Mac, Windows, or Linux), and regents.sh web app at your own pace."
         }
     }
 
@@ -222,6 +227,12 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
                 .init(id: "app-verify", symbol: "checkmark.seal", title: "Device-Bound P-256 Signature", detail: "Approvals are signed by a hardware Secure Enclave key on this iPhone after biometric verification."),
                 .init(id: "app-guards", symbol: "exclamationmark.shield", title: "Fail-Closed Private Money Guards", detail: "Unverified Privacy Pools v2 ASP roots and clearnet Post-Quantum frames are blocked from approval."),
             ]
+        case .trioSetup:
+            [
+                .init(id: "trio-cloak", symbol: "laptopcomputer.and.iphone", title: "Pair Cloak Desktop Over Wi-Fi or Tailscale", detail: "Open Cloak on Mac, Windows, or Linux, click Pair iPhone to show a 5-minute QR, then scan it from Regents Mobile."),
+                .init(id: "trio-web", symbol: "globe", title: "Passwordless regents.sh Web Sign-In", detail: "Open regents.sh/account in your browser, choose Sign in with iPhone QR, and approve with Face ID — your keys never leave your phone."),
+                .init(id: "trio-optional", symbol: "hand.thumbsup", title: "Completely Optional", detail: "Every connection is opt-in and reversible. You can run Regents Mobile completely standalone or offline anytime."),
+            ]
         }
     }
 
@@ -233,7 +244,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
             "Airplane Mode: Your last synced balances, Receive QR, agents, and request history stay readable locally; reconnect to sign or send."
         case .vaultGuardian, .settings:
             "Airplane Mode: Keychain recovery shards, encrypted chat histories, and local privacy locks work 100% offline."
-        case .signIn, .transfer, .funding, .spendPolicy, .screenshots, .approval:
+        case .signIn, .transfer, .funding, .spendPolicy, .screenshots, .approval, .trioSetup:
             "Requires a network connection (or local Wi-Fi for paired Cloak Desktop actions)."
         }
     }

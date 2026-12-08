@@ -211,6 +211,7 @@ struct RootTabView: View {
         case .accountCard:
             if let s = wallet.accountSummary { RegentsAccountDetailSheet(summary: s) { router.present(.qrScanner) }.environment(\.regentChapter, activeChapter) }
         case .threadList: ThreadListSheet().environment(\.regentChapter, .lilac)
+        case .trioSetup: RegentTrioConnectSheet().environment(\.regentChapter, activeChapter)
         #if DEBUG
         case .extensionsShowcase: ExtensionsShowcaseSheet().environment(\.regentChapter, .lilac)
         #endif
