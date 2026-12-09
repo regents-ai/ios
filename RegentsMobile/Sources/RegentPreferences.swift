@@ -3,6 +3,30 @@ import Observation
 import RegentsCore
 import RegentsPrivateCloud
 
+enum RegentAppearanceMode: String, CaseIterable, Identifiable, Sendable {
+    case paper = "paper"
+    case obsidian = "obsidian"
+    case system = "system"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .paper: "Yukon Paper"
+        case .obsidian: "Obsidian"
+        case .system: "System"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .paper: "Warm stone paper canvas with matte mineral cards."
+        case .obsidian: "Dark carbon canvas with matte mineral cards."
+        case .system: "Matches your iPhone light or dark appearance."
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class RegentPreferences {
@@ -28,6 +52,7 @@ final class RegentPreferences {
     var lastRampSubdivision: String { didSet { save("regents.ramp.lastSubdivision", lastRampSubdivision) } }
     var hasCompletedExpressFunding: Bool { didSet { save("regents.funding.hasCompletedExpress", hasCompletedExpressFunding) } }
     var dismissedTrioSetupGuide: Bool { didSet { save("regents.onboarding.dismissedTrioGuide", dismissedTrioSetupGuide) } }
+    var appearanceMode: RegentAppearanceMode { didSet { save("regents.ui.appearanceMode", appearanceMode.rawValue) } }
     var veniceAPIKey: String { didSet { saveKeychain(veniceAPIKey, key: .veniceAPIKey) } }
     var boundlessGatewayURL: String { didSet { saveKeychain(boundlessGatewayURL, key: .boundlessGatewayURL) } }
     var boundlessGatewayKey: String { didSet { saveKeychain(boundlessGatewayKey, key: .boundlessGatewayKey) } }
@@ -48,6 +73,7 @@ final class RegentPreferences {
         lastRampSubdivision = d?.string(forKey: "regents.ramp.lastSubdivision") ?? ""
         hasCompletedExpressFunding = d?.bool(forKey: "regents.funding.hasCompletedExpress") ?? false
         dismissedTrioSetupGuide = d?.bool(forKey: "regents.onboarding.dismissedTrioGuide") ?? false
+        appearanceMode = d?.string(forKey: "regents.ui.appearanceMode").flatMap(RegentAppearanceMode.init(rawValue:)) ?? .paper
         veniceAPIKey = ""; boundlessGatewayURL = ""; boundlessGatewayKey = ""
     }
 

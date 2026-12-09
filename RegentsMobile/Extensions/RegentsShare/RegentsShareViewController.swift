@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 final class RegentsShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(red: 0x1C / 255.0, green: 0x1C / 255.0, blue: 0x1C / 255.0, alpha: 1)
+        view.backgroundColor = UIColor(red: 0xF3 / 255.0, green: 0xF0 / 255.0, blue: 0xED / 255.0, alpha: 1)
 
         let items = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
         let host = UIHostingController(
@@ -82,10 +82,13 @@ private struct RegentsShareSheetView: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
 
-    private let bg = Color(red: 0x1C / 255.0, green: 0x1C / 255.0, blue: 0x1C / 255.0)
-    private let surface = Color(red: 0x24 / 255.0, green: 0x24 / 255.0, blue: 0x24 / 255.0)
-    private let lilac = Color(red: 0xB8 / 255.0, green: 0xA8 / 255.0, blue: 0xFF / 255.0)
-    private let mint = Color(red: 0xAB / 255.0, green: 0xFA / 255.0, blue: 0xF2 / 255.0)
+    private let bg = Color(red: 0xF3 / 255.0, green: 0xF0 / 255.0, blue: 0xED / 255.0)
+    private let surface = Color.white
+    private let ink = Color(red: 0x11 / 255.0, green: 0x11 / 255.0, blue: 0x13 / 255.0)
+    private let muted = Color(red: 0x5E / 255.0, green: 0x5B / 255.0, blue: 0x57 / 255.0)
+    private let teal = Color(red: 0x0A / 255.0, green: 0x5F / 255.0, blue: 0x55 / 255.0)
+    private let cobalt = Color(red: 0x19 / 255.0, green: 0x52 / 255.0, blue: 0x7A / 255.0)
+    private let border = Color.black.opacity(0.09)
 
     var body: some View {
         NavigationStack {
@@ -96,63 +99,66 @@ private struct RegentsShareSheetView: View {
                     Text("Private · On-Device Inkling")
                         .font(.caption.weight(.semibold))
                 }
-                .foregroundStyle(mint)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(mint.opacity(0.14), in: Capsule())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(teal, in: Capsule())
 
                 if isLoading {
                     HStack(spacing: 10) {
-                        ProgressView().tint(lilac)
+                        ProgressView().tint(cobalt)
                         Text("Preparing shared item…")
                             .font(.subheadline)
-                            .foregroundStyle(Color.white.opacity(0.75))
+                            .foregroundStyle(muted)
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(border, lineWidth: 1))
                 } else if let payload {
                     VStack(alignment: .leading, spacing: 8) {
                         if let name = payload.attachmentDisplayName {
                             Label(name, systemImage: payload.attachmentKind == .image ? "photo" : "doc.text")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(ink)
                                 .lineLimit(2)
                         }
                         if let url = payload.sharedURL {
                             Label(url, systemImage: "link")
                                 .font(.caption.monospaced())
-                                .foregroundStyle(lilac)
+                                .foregroundStyle(cobalt)
                                 .lineLimit(2)
                         }
                         if let text = payload.sharedText, !text.isEmpty {
                             Text(text)
                                 .font(.footnote)
-                                .foregroundStyle(Color.white.opacity(0.82))
+                                .foregroundStyle(muted)
                                 .lineLimit(4)
                         }
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(border, lineWidth: 1))
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Instruction (optional)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.white.opacity(0.65))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(muted)
                     TextField("Summarize privately, extract key facts…", text: $promptText, axis: .vertical)
                         .lineLimit(2...5)
                         .font(.body)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ink)
                         .padding(12)
-                        .background(surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(border, lineWidth: 1))
                 }
 
                 if let errorMessage {
                     Text(errorMessage)
                         .font(.footnote)
-                        .foregroundStyle(Color(red: 0xE0 / 255.0, green: 0x5B / 255.0, blue: 0x8E / 255.0))
+                        .foregroundStyle(Color(red: 0xA6 / 255.0, green: 0x26 / 255.0, blue: 0x48 / 255.0))
                 }
 
                 Spacer()
@@ -162,16 +168,16 @@ private struct RegentsShareSheetView: View {
                 } label: {
                     HStack(spacing: 8) {
                         if isSaving {
-                            ProgressView().tint(bg)
+                            ProgressView().tint(.white)
                         } else {
                             Image(systemName: "arrow.up.forward.app.fill")
                             Text("Open in Regents")
-                                .font(.headline.weight(.bold))
+                                .font(.headline.weight(.semibold))
                         }
                     }
-                    .foregroundStyle(bg)
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(Color.white, in: Capsule())
+                    .background(ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .disabled(isLoading || isSaving || payload == nil)
             }
@@ -182,11 +188,11 @@ private struct RegentsShareSheetView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: onCancel)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ink)
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.light)
         .task {
             payload = await Self.extract(from: inputItems)
             isLoading = false

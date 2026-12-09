@@ -53,31 +53,46 @@ struct RegentPrivacyCurtainView: View {
 
     var body: some View {
         ZStack {
-            Color.regentBg.ignoresSafeArea()
+            YukonTileTone.carbon.gradient.ignoresSafeArea()
             VStack(spacing: RegentSpacing.lg) {
                 Spacer()
                 ZStack {
-                    Circle().fill(Color.regentTintFill(chapter.key)).frame(width: 88, height: 88)
+                    RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous)
+                        .fill(Color.white.opacity(0.10))
+                        .overlay(RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous).strokeBorder(Color.yukonMineralRule, lineWidth: 1))
+                        .frame(width: 84, height: 84)
                     Image(systemName: isLocked ? RegentBiometricGate.hardwareSymbol : "lock.shield.fill")
-                        .font(.regentDisplay(32, relativeTo: .largeTitle)).foregroundStyle(.regentAccent)
+                        .font(.system(size: 30, weight: .semibold)).foregroundStyle(Color.yukonOnMineral)
                         .dynamicTypeSize(...DynamicTypeSize.xxLarge).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 }
                 VStack(spacing: RegentSpacing.xs) {
-                    Text(isLocked ? "Regents Locked" : "Protected by Regents").font(.regentDisplay(24, relativeTo: .title2)).foregroundStyle(.regentText)
+                    HStack(spacing: RegentSpacing.xs) {
+                        Circle().fill(Color.yukonSpark).frame(width: 6, height: 6)
+                        Text(isLocked ? "Regents Locked" : "Protected by Regents")
+                            .font(.regentDisplay(22, relativeTo: .title2))
+                            .foregroundStyle(Color.yukonOnMineral)
+                    }
                     Text(isLocked ? "Verify with \(RegentBiometricGate.hardwareLabel) to view balances and encrypted chats."
                          : "Private chats and Base USDC balances are shielded in App Switcher.")
-                        .font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.regentTextMuted).multilineTextAlignment(.center).padding(.horizontal, RegentSpacing.lg)
+                        .font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.yukonOnMineralMuted).multilineTextAlignment(.center).padding(.horizontal, RegentSpacing.lg)
                 }
                 if let authError, isLocked {
-                    Text(authError).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentError).multilineTextAlignment(.center).padding(.horizontal, RegentSpacing.lg)
+                    Text(authError).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.yukonSpark).multilineTextAlignment(.center).padding(.horizontal, RegentSpacing.lg)
                 }
                 if isLocked {
                     Button(action: onUnlock) {
                         HStack(spacing: RegentSpacing.xs) {
-                            if isAuthenticating { ProgressView().tint(Color.regentOnChrome) }
+                            if isAuthenticating { ProgressView().tint(YukonTileTone.carbon.bottomColor) }
                             else { Image(systemName: RegentBiometricGate.hardwareSymbol).font(.regentIconMedium); Text("Unlock with \(RegentBiometricGate.hardwareLabel)") }
                         }
-                    }.buttonStyle(RegentPrimaryButtonStyle()).disabled(isAuthenticating).padding(.horizontal, RegentSpacing.lg).padding(.top, RegentSpacing.xs)
+                        .font(.regentSemiBold(15, relativeTo: .callout))
+                        .foregroundStyle(YukonTileTone.carbon.bottomColor)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
+                    }
+                    .buttonStyle(RegentPressScaleButtonStyle())
+                    .disabled(isAuthenticating)
+                    .padding(.horizontal, RegentSpacing.lg).padding(.top, RegentSpacing.xs)
                 }
                 Spacer()
             }
@@ -100,7 +115,10 @@ struct RegentOfflineStatusPill: View {
             if showSwitchToLocalAction {
                 Button("Use Inkling", action: onSwitchToLocal).font(.regentSemiBold(12, relativeTo: .caption)).foregroundStyle(.regentAccent).buttonStyle(.plain)
             }
-        }.padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.xs).background(Color.regentSurface, in: Capsule()).accessibilityElement(children: .combine)
+        }.padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.xs)
+            .background(Color.regentSurface, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: 1))
+            .accessibilityElement(children: .combine)
     }
 }
 
@@ -137,6 +155,7 @@ struct RegentConnectionBanner: View {
             .padding(.horizontal, RegentSpacing.cardInset)
             .padding(.vertical, RegentSpacing.xs)
             .background(Color.regentSurface, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: 1))
             .accessibilityElement(children: .combine)
         }
     }

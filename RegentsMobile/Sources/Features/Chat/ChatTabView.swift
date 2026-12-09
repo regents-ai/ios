@@ -79,17 +79,22 @@ struct ChatTabView: View {
                 }
                 ToolbarItem(placement: .principal) {
                     Button { router.present(.modelPicker) } label: {
-                        HStack(spacing: RegentSpacing.tight) {
+                        HStack(spacing: RegentSpacing.xs) {
+                            Circle()
+                                .fill(chat.activeThread?.route.privacyBoundary.leavesDevice == true ? Color.yukonSpark : Color.regentSuccess)
+                                .frame(width: 6, height: 6)
                             VStack(spacing: 0) {
                                 Text(modelTitle).lineLimit(1).minimumScaleFactor(0.8)
                                 if let localEffort, !typeSize.isAccessibilitySize {
-                                    Text(localEffort.label).font(.regentMedium(11, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted)
+                                    Text(localEffort.label).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
                                 }
                             }
-                            Image(systemName: "chevron.down").font(.regentIconMicroBold)
+                            Image(systemName: "chevron.down").font(.regentIconMicroBold).foregroundStyle(Color.regentTextMuted)
                         }
-                        .font(.regentDisplay(15, relativeTo: .callout)).foregroundStyle(Color.regentChrome)
-                        .padding(.horizontal, RegentSpacing.content).padding(.vertical, RegentSpacing.xs).background(Color.regentScrim, in: Capsule())
+                        .font(.regentSemiBold(14, relativeTo: .callout)).foregroundStyle(Color.regentChrome)
+                        .padding(.horizontal, RegentSpacing.content).padding(.vertical, RegentSpacing.xs)
+                        .background(Color.regentSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: 1))
                     }
                     .buttonStyle(RegentPressScaleButtonStyle()).disabled(chat.activeThread == nil)
                     .accessibilityLabel("Choose model, \(modelTitle)").accessibilityValue(localEffort.map { "\($0.label) reasoning" } ?? "")

@@ -9,6 +9,13 @@ struct RequestsTabView: View {
     private var waitingRequests: [MobilePaymentRequest] { wallet.paymentRequests.filter { $0.status == .waiting } }
     private var resolvedRequests: [MobilePaymentRequest] { wallet.paymentRequests.filter { $0.status != .waiting } }
 
+    private var waitingTotalUSDC: String {
+        let totalMicro = waitingRequests.reduce(UInt64(0)) { acc, req in
+            acc + (BaseUSDC.parse(req.amount, allowZero: true)?.microUnits ?? 0)
+        }
+        return BaseUSDC(microUnits: totalMicro).formattedUSD
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -19,21 +26,27 @@ struct RequestsTabView: View {
                 } else if wallet.paymentRequests.isEmpty && wallet.requestsLoadState == .loaded {
                     emptyScrollState(title: "You’re all caught up", detail: "When a paired agent requests USDC, you’ll see the amount and recipient here.", actionTitle: "View Agents") { router.selectedTab = .agents }
                 } else {
-                    List {
-                        if !model.networkMonitor.posture.isOnline || model.networkMonitor.posture.isConstrained {
-                            RegentConnectionBanner(posture: model.networkMonitor.posture, lastSyncedAt: wallet.lastSyncedAt)
-                                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: RegentSpacing.md) {
+                            if !model.networkMonitor.posture.isOnline || model.networkMonitor.posture.isConstrained {
+                                RegentConnectionBanner(posture: model.networkMonitor.posture, lastSyncedAt: wallet.lastSyncedAt)
+                            }
+                            if case .failed(let message) = wallet.requestsLoadState {
+                                RegentEmptyState(title: "Couldn’t load requests", detail: message, actionTitle: "Retry") { Task { await wallet.refreshPaymentRequests() } }
+                            } else if wallet.paymentRequests.isEmpty {
+                                ProgressView("Loading requests…").frame(maxWidth: .infinity).padding(.vertical, RegentSpacing.lg)
+                            }
+                            if !waitingRequests.isEmpty {
+                                pendingSummaryHero
+                            }
+                            requestSection("Waiting for your signature", items: waitingRequests)
+                            requestSection("History", items: resolvedRequests)
                         }
-                        if case .failed(let message) = wallet.requestsLoadState {
-                            RegentEmptyState(title: "Couldn’t load requests", detail: message, actionTitle: "Retry") { Task { await wallet.refreshPaymentRequests() } }
-                                .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                        } else if wallet.paymentRequests.isEmpty {
-                            ProgressView("Loading requests…").listRowBackground(Color.clear)
-                        }
-                        requestSection("Waiting for Your Signature", items: waitingRequests)
-                        requestSection("History", items: resolvedRequests)
+                        .padding(.horizontal, RegentSpacing.md)
+                        .padding(.top, RegentSpacing.xs)
+                        .padding(.bottom, RegentSpacing.bottomClearance)
                     }
-                    .listStyle(.plain).regentGroupedList(.glows)
+                    .regentBackdrop(.glows)
                     .refreshable {
                         guard router.allowsLiveActions else { return }
                         guard model.networkMonitor.posture.isOnline else {
@@ -66,6 +79,42 @@ struct RequestsTabView: View {
         }
     }
 
+    private var pendingSummaryHero: some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+            HStack(alignment: .center) {
+                Text("Approval Queue")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.yukonOnMineralMuted)
+                Spacer(minLength: RegentSpacing.xs)
+                YukonTelemetryGraphic(motif: .signalBars([0.96, 0.72, 0.46]), size: CGSize(width: 30, height: 22))
+            }
+            HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
+                Text(waitingTotalUSDC)
+                    .font(.regentNumeral(36, relativeTo: .largeTitle))
+                    .tracking(-0.8)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.yukonOnMineral)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                Text("USDC")
+                    .font(.regentMono(13, relativeTo: .subheadline))
+                    .foregroundStyle(Color.yukonOnMineralMuted)
+            }
+            Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+            HStack {
+                Text(waitingRequests.count == 1 ? "1 request awaiting \(RegentBiometricGate.hardwareLabel)" : "\(waitingRequests.count) requests awaiting \(RegentBiometricGate.hardwareLabel)")
+                    .font(.regentBody(12, relativeTo: .caption))
+                    .foregroundStyle(Color.yukonOnMineralMuted)
+                Spacer(minLength: RegentSpacing.xs)
+                Text("slide-to-sign")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.yukonOnMineralSubtle)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .yukonMineralCard(.ochre, padding: RegentSpacing.md)
+    }
+
     private func emptyScrollState(title: String, detail: String, actionTitle: String, action: @escaping () -> Void) -> some View {
         ScrollView { RegentEmptyState(title: title, detail: detail, actionTitle: actionTitle, action: action).padding(RegentSpacing.md) }
             .defaultScrollAnchor(.center, for: .alignment).regentBackdrop(.field)
@@ -74,14 +123,19 @@ struct RequestsTabView: View {
     @ViewBuilder
     private func requestSection(_ title: String, items: [MobilePaymentRequest]) -> some View {
         if !items.isEmpty {
-            RegentSection(title) {
+            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                Text(title)
+                    .regentEyebrowStyle(12)
+                    .padding(.horizontal, RegentSpacing.xxs)
+                    .padding(.top, RegentSpacing.xs)
                 ForEach(items) { request in
-                    Button { router.present(.paymentRequest(request)) } label: { PaymentRequestRow(request: request).equatable() }
-                        .buttonStyle(RegentPressScaleButtonStyle())
-                        .accessibilityHint("Opens the amount, recipient, and payment details.")
-                        .listRowInsets(RegentListInsets.standard)
+                    Button { router.present(.paymentRequest(request)) } label: {
+                        PaymentRequestRow(request: request).equatable()
+                    }
+                    .buttonStyle(RegentPressScaleButtonStyle())
+                    .accessibilityHint("Opens the amount, recipient, and payment details.")
                 }
-            }.unboxed()
+            }
         }
     }
 }
@@ -92,25 +146,39 @@ private struct PaymentRequestRow: View, Equatable {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    private var statusColor: Color { switch request.status { case .waiting: .regentWarning; case .paid: .regentSuccess; case .declined: .regentTextMuted } }
+    private var statusColor: Color { switch request.status { case .waiting: .yukonSpark; case .paid: .regentSuccess; case .declined: .regentTextMuted } }
 
     var body: some View {
         RegentAdaptiveRow(alignment: .top, horizontalSpacing: RegentSpacing.md, verticalSpacing: RegentSpacing.sm) {
             VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
-                Text(request.agentName).font(.regentDisplay(17, relativeTo: .headline)).lineLimit(2)
-                if !request.note.isEmpty { Text(request.note).font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.regentTextMuted) }
+                Text(request.agentName)
+                    .font(.regentSemiBold(16, relativeTo: .headline))
+                    .foregroundStyle(Color.regentChrome)
+                    .lineLimit(2)
+                if !request.note.isEmpty {
+                    Text(request.note)
+                        .font(.regentBody(13, relativeTo: .subheadline))
+                        .foregroundStyle(Color.regentTextMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         } trailing: {
             VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: RegentSpacing.xs) {
-                Text("$\(request.amount) USDC").font(.regentNumeral(request.status == .waiting ? 22 : 17, relativeTo: .headline)).monospacedDigit()
-                    .contentTransition(reduceMotion ? .identity : .numericText()).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: RegentSpacing.xxs) {
-                    Image(systemName: request.status == .waiting ? "clock" : (request.status == .paid ? "checkmark" : "minus")).accessibilityHidden(true)
+                Text("$\(request.amount) USDC")
+                    .font(.regentNumeral(request.status == .waiting ? 19 : 16, relativeTo: .headline))
+                    .foregroundStyle(Color.regentChrome)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: RegentSpacing.xs) {
+                    Circle().fill(statusColor).frame(width: 6, height: 6).accessibilityHidden(true)
                     Text(request.status.label)
-                }.font(.regentDisplay(12, relativeTo: .caption)).foregroundStyle(statusColor)
-                    .padding(.horizontal, RegentSpacing.compact).padding(.vertical, RegentSpacing.xxs).background(Color.regentTintFill(statusColor), in: Capsule())
+                        .font(.regentMono(11, relativeTo: .caption2))
+                        .foregroundStyle(request.status == .waiting ? Color.regentWarning : Color.regentTextMuted)
+                }
             }
         }
-        .padding(.vertical, RegentSpacing.content).foregroundStyle(.regentText).accessibilityElement(children: .combine)
+        .regentCard(padding: RegentSpacing.content)
+        .accessibilityElement(children: .combine)
     }
 }

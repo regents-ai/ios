@@ -6,23 +6,91 @@ import RegentsCore
 import SwiftUI
 import UIKit
 
-// MARK: - Chapters
+// MARK: - Yukon Matte Mineral Tile Palette (distilled from yukon1.mp4)
+
+enum YukonTileTone: String, CaseIterable, Hashable, Sendable {
+    case carbon      // HashSmash — obsidian technical authority
+    case terracotta  // CurveSmash — agents & SIWA swarms
+    case forest      // ECDSA.fail — Base Smart Account & verified funds
+    case cerulean    // consensus.fast — Cloak Desktop mesh & LAN/Tailscale
+    case cobalt      // shrincspl-us — Private Cloud (Venice / Boundless)
+    case teal        // ecdsa.fail Lean — on-device private Inkling MLX
+    case ochre       // Proximity Prize — pending approvals & guardrails
+    case amethyst    // ShorECDLP — shielded ZK / RAILGUN / Privacy Mode
+    case crimson     // SNARK.fast — critical alerts & signing warnings
+    case berry       // sig.golf — Face ID signatures & proofs
+    case steel       // labinius.fast — Control Deck & runtime telemetry
+    case indigo      // commit.golf — Regents Account & Trio identity
+    case olive       // precompile.fast — idle earn & Darkbloom throughput
+
+    var topColor: Color {
+        switch self {
+        case .carbon: Color(hex: 0x1A1A1E)
+        case .terracotta: Color(hex: 0x7F4334)
+        case .forest: Color(hex: 0x276243)
+        case .cerulean: Color(hex: 0x26738D)
+        case .cobalt: Color(hex: 0x19527A)
+        case .teal: Color(hex: 0x0A5F55)
+        case .ochre: Color(hex: 0x91541E)
+        case .amethyst: Color(hex: 0x52257F)
+        case .crimson: Color(hex: 0x9F2A4A)
+        case .berry: Color(hex: 0x6E275C)
+        case .steel: Color(hex: 0x2B4062)
+        case .indigo: Color(hex: 0x231571)
+        case .olive: Color(hex: 0x446028)
+        }
+    }
+
+    var bottomColor: Color {
+        switch self {
+        case .carbon: Color(hex: 0x0E0D11)
+        case .terracotta: Color(hex: 0x693325)
+        case .forest: Color(hex: 0x1B5135)
+        case .cerulean: Color(hex: 0x1C5F78)
+        case .cobalt: Color(hex: 0x0E4166)
+        case .teal: Color(hex: 0x044C44)
+        case .ochre: Color(hex: 0x7A4312)
+        case .amethyst: Color(hex: 0x41196B)
+        case .crimson: Color(hex: 0x841D3A)
+        case .berry: Color(hex: 0x591B4A)
+        case .steel: Color(hex: 0x203252)
+        case .indigo: Color(hex: 0x170B60)
+        case .olive: Color(hex: 0x354E1C)
+        }
+    }
+
+    var gradient: LinearGradient {
+        LinearGradient(colors: [topColor, bottomColor], startPoint: .top, endPoint: .bottom)
+    }
+}
+
+// MARK: - Chapters (Yukon Mineral Accents, AA+/AAA on Stone Paper & Obsidian)
 
 enum RegentChapter: CaseIterable, Hashable, Sendable {
     case lilac, coral, lime
-    private static let lilacKey = Color(hex: 0x968EF1), coralKey = Color(hex: 0xEB7D81), limeKey = Color(hex: 0xC9F56C)
-    private static let lilacGlow = Color(hex: 0x422E8E), coralGlow = Color(hex: 0x8F3842), limeGlow = Color(hex: 0x526527)
-    private static let lilacGlowRest = Color(hex: 0x2E2454), coralGlowRest = Color(hex: 0x382124), limeGlowRest = Color(hex: 0x303621)
-    private static let lilacKeyMuted = lilacKey.opacity(0.7), coralKeyMuted = coralKey.opacity(0.7), limeKeyMuted = limeKey.opacity(0.7)
-    private static let lilacRamp = [0x2B234B, 0x5138C7, 0x6A82DF, 0x6BA584, 0x568320, 0x6F9B41, 0xBDEFE8, 0xE3C976].map(Color.init(hex:))
-    private static let coralRamp = [0x4F262A, 0xA03936, 0xB76038, 0x849B3D, 0x3AD457, 0x2EAF9B, 0x4891EE, 0xA9FFFA].map(Color.init(hex:))
-    private static let limeRamp = [0x2C4423, 0x4E792A, 0x856A3D, 0xC34D5F, 0xA85597, 0x7E69F0, 0xA1BCF8, 0xB5E4FB].map(Color.init(hex:))
 
-    var key: Color { switch self { case .lilac: Self.lilacKey; case .coral: Self.coralKey; case .lime: Self.limeKey } }
-    var keyMuted: Color { switch self { case .lilac: Self.lilacKeyMuted; case .coral: Self.coralKeyMuted; case .lime: Self.limeKeyMuted } }
-    var glow: Color { switch self { case .lilac: Self.lilacGlow; case .coral: Self.coralGlow; case .lime: Self.limeGlow } }
-    var glowRest: Color { switch self { case .lilac: Self.lilacGlowRest; case .coral: Self.coralGlowRest; case .lime: Self.limeGlowRest } }
-    var ramp: [Color] { switch self { case .lilac: Self.lilacRamp; case .coral: Self.coralRamp; case .lime: Self.limeRamp } }
+    private static let cobaltKey = Color.adaptive(light: 0x19527A, dark: 0x6BB3DB)
+    private static let terracottaKey = Color.adaptive(light: 0x8B3E2F, dark: 0xE48973)
+    private static let forestKey = Color.adaptive(light: 0x1F5B3C, dark: 0x5BC08E)
+
+    private static let cobaltGlow = Color.adaptive(light: 0x19527A, dark: 0x1E4B6B)
+    private static let terracottaGlow = Color.adaptive(light: 0x7F4334, dark: 0x693325)
+    private static let forestGlow = Color.adaptive(light: 0x276243, dark: 0x1B5135)
+
+    private static let cobaltGlowRest = Color.adaptive(light: 0xE8ECEF, dark: 0x18232E)
+    private static let terracottaGlowRest = Color.adaptive(light: 0xF0E8E5, dark: 0x261A18)
+    private static let forestGlowRest = Color.adaptive(light: 0xE7EEEA, dark: 0x17241D)
+
+    private static let cobaltRamp = [0x19527A, 0x26738D, 0x0A5F55, 0x2B4062, 0x231571, 0x52257F, 0x6E275C, 0xF27D52].map(Color.init(hex:))
+    private static let terracottaRamp = [0x7F4334, 0x91541E, 0x9F2A4A, 0x6E275C, 0x52257F, 0x2B4062, 0x26738D, 0xF27D52].map(Color.init(hex:))
+    private static let forestRamp = [0x276243, 0x0A5F55, 0x446028, 0x26738D, 0x19527A, 0x2B4062, 0x91541E, 0xF27D52].map(Color.init(hex:))
+
+    var key: Color { switch self { case .lilac: Self.cobaltKey; case .coral: Self.terracottaKey; case .lime: Self.forestKey } }
+    var keyMuted: Color { key.opacity(0.72) }
+    var glow: Color { switch self { case .lilac: Self.cobaltGlow; case .coral: Self.terracottaGlow; case .lime: Self.forestGlow } }
+    var glowRest: Color { switch self { case .lilac: Self.cobaltGlowRest; case .coral: Self.terracottaGlowRest; case .lime: Self.forestGlowRest } }
+    var ramp: [Color] { switch self { case .lilac: Self.cobaltRamp; case .coral: Self.terracottaRamp; case .lime: Self.forestRamp } }
+    var mineralTone: YukonTileTone { switch self { case .lilac: .teal; case .coral: .terracotta; case .lime: .forest } }
 }
 
 // MARK: - Capability Cache
@@ -81,48 +149,110 @@ final class CapabilityCache {
 
 extension EnvironmentValues { @Entry var regentChapter: RegentChapter = .lilac }
 
+/// Resolves semantic ink, mineral accent, and neutral architectural rules without flooding prose in neon accents.
 struct RegentChapterStyle: ShapeStyle, Sendable {
-    enum Role: Sendable { case key, keyMuted, glow }
+    enum Role: Sendable { case ink, inkMuted, accent, rule, glow }
     let role: Role
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
         let ch = environment.regentChapter
-        let c: Color = switch role { case .key: ch.key; case .keyMuted: ch.keyMuted; case .glow: ch.glow }
+        let c: Color = switch role {
+        case .ink: Color.regentChrome
+        case .inkMuted: Color.regentTextMuted
+        case .accent: ch.key
+        case .rule: Color.regentBorder
+        case .glow: ch.glow
+        }
         return c.resolve(in: environment)
     }
 }
 
 extension ShapeStyle where Self == RegentChapterStyle {
-    static var regentText: RegentChapterStyle { .init(role: .key) }
-    static var regentAccent: RegentChapterStyle { .init(role: .key) }
-    static var regentRule: RegentChapterStyle { .init(role: .key) }
+    static var regentText: RegentChapterStyle { .init(role: .ink) }
+    static var regentAccent: RegentChapterStyle { .init(role: .accent) }
+    static var regentRule: RegentChapterStyle { .init(role: .rule) }
     static var regentGlow: RegentChapterStyle { .init(role: .glow) }
-    static var regentKeyMuted: RegentChapterStyle { .init(role: .keyMuted) }
+    static var regentKeyMuted: RegentChapterStyle { .init(role: .inkMuted) }
 }
 
-// MARK: - Colour & Typography
+// MARK: - Colour & Swiss Typography
 
 enum RegentOpacity {
-    static let tintFill = 0.12, balanceGlowPeak = 0.30, balanceGlowRest = 0.80, edgeFlare = 0.85
-    static let slideTrackFill = 0.24, sparklineArea = 0.22, subtleGrid = 0.14, disabledControl = 0.45, fadedLabel = 0.15
+    static let tintFill = 0.12, balanceGlowPeak = 0.0, balanceGlowRest = 0.0, edgeFlare = 0.0
+    static let slideTrackFill = 0.22, sparklineArea = 0.18, subtleGrid = 0.16, disabledControl = 0.45, fadedLabel = 0.20
 }
 
 extension Color {
     fileprivate init(hex: UInt32) {
         self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
-    static let regentBg = Color(hex: 0x1C1C1C), regentSurface = Color(hex: 0x232323), regentOnAccent = Color(hex: 0x1C1C1C)
-    static let regentProse = Color.white.opacity(0.92), regentTextMuted = Color.white.opacity(0.62), regentBorder = Color.white.opacity(0.07)
-    static let regentChrome = Color.white, regentOnChrome = Color(hex: 0x1C1C1C), regentChromePressed = Color(hex: 0xBEBEBE)
-    static let regentScrim = Color(hex: 0x1C1C1C).opacity(0.65), regentTrack = Color.white.opacity(0.15), regentPillDone = Color.white.opacity(0.27)
-    static let regentSuccess = Color(hex: 0xABFAF2), regentWarning = Color(hex: 0xE9C572), regentError = Color(hex: 0xE05B8E)
+
+    fileprivate static func adaptive(light: UInt32, lightAlpha: CGFloat = 1, dark: UInt32, darkAlpha: CGFloat = 1) -> Color {
+        Color(uiColor: UIColor { traits in
+            let hex = traits.userInterfaceStyle == .dark ? dark : light
+            let alpha = traits.userInterfaceStyle == .dark ? darkAlpha : lightAlpha
+            return UIColor(
+                red: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: alpha
+            )
+        })
+    }
+
+    /// Warm stone paper (#F3F0ED) in Yukon Paper mode; deep carbon (#121214) in Obsidian mode.
+    static let regentBg = adaptive(light: 0xF3F0ED, dark: 0x121214)
+    /// Pure white (#FFFFFF) editorial card on stone paper; elevated charcoal (#1B1B1F) in Obsidian mode.
+    static let regentSurface = adaptive(light: 0xFFFFFF, dark: 0x1B1B1F)
+    /// Soft stone recess (#EAE5DF) for upcoming / secondary containers.
+    static let regentSurfaceMuted = adaptive(light: 0xEAE5DF, dark: 0x16161A)
+    /// Always crisp white ink on saturated mineral accents / error banners.
+    static let regentOnAccent = Color.white
+    /// Body prose ink (#1C1B1E on paper; #F2F0EC in Obsidian).
+    static let regentProse = adaptive(light: 0x1C1B1E, dark: 0xF2F0EC)
+    /// Architectural warm slate secondary ink (#5E5B57 on paper; #A6A29C in Obsidian).
+    static let regentTextMuted = adaptive(light: 0x5E5B57, dark: 0xA6A29C)
+    /// Crisp architectural 1px border (#141312 @ 9% on paper; #FFFFFF @ 10% in Obsidian).
+    static let regentBorder = adaptive(light: 0x141312, lightAlpha: 0.09, dark: 0xFFFFFF, darkAlpha: 0.10)
+    /// Primary ink & solid primary button fill (#111113 carbon on paper; #F7F5F2 in Obsidian).
+    static let regentChrome = adaptive(light: 0x111113, dark: 0xF7F5F2)
+    /// Foreground on primary chrome button (#FFFFFF on carbon; #121214 on light obsidian chrome).
+    static let regentOnChrome = adaptive(light: 0xFFFFFF, dark: 0x121214)
+    static let regentChromePressed = adaptive(light: 0x2F2F34, dark: 0xD5D1CB)
+    /// Floating toolbar/toast surface (#FFFFFF @ 94% on paper; #1C1C20 @ 92% in Obsidian).
+    static let regentScrim = adaptive(light: 0xFFFFFF, lightAlpha: 0.94, dark: 0x1C1C20, darkAlpha: 0.92)
+    /// Recessed warm stone control track (#E7E2DC on paper; #FFFFFF @ 13% in Obsidian).
+    static let regentTrack = adaptive(light: 0xE7E2DC, dark: 0xFFFFFF, darkAlpha: 0.13)
+    static let regentPillDone = adaptive(light: 0xC9C3BC, dark: 0xFFFFFF, darkAlpha: 0.25)
+
+    /// High-contrast semantic tones tuned for both Yukon Paper and Obsidian.
+    static let regentSuccess = adaptive(light: 0x0E6F5C, dark: 0x5CD6B8)
+    static let regentWarning = adaptive(light: 0x9A5B13, dark: 0xEBB364)
+    static let regentError = adaptive(light: 0xA62648, dark: 0xEE6E8E)
+
+    /// Signature Yukon live frontier spark pip (#F27D52 — from yukon1.mp4 curves & active markers).
+    static let yukonSpark = Color(hex: 0xF27D52)
+    /// Crisp ink tokens inside matte mineral color-block cards (always high-contrast white spectrum).
+    static let yukonOnMineral = Color.white
+    static let yukonOnMineralMuted = Color.white.opacity(0.76)
+    static let yukonOnMineralSubtle = Color.white.opacity(0.56)
+    static let yukonMineralRule = Color.white.opacity(0.18)
+
     static func regentTintFill(_ tone: Color) -> Color { tone.opacity(RegentOpacity.tintFill) }
 }
 
 extension Font {
-    private static let archivoCapScale: CGFloat = 1.05
-    static func regentDisplay(_ size: CGFloat = 24, relativeTo textStyle: TextStyle = .title2) -> Font { .custom("Archivo-ExpandedBlack", size: size * archivoCapScale, relativeTo: textStyle) }
-    static func regentEyebrow(_ size: CGFloat = 16, relativeTo textStyle: TextStyle = .subheadline) -> Font { .custom("Archivo-ExpandedMedium", size: size * archivoCapScale, relativeTo: textStyle) }
-    static func regentNumeral(_ size: CGFloat, relativeTo textStyle: TextStyle = .largeTitle) -> Font { .custom("Archivo-NarrowBlack", size: size * archivoCapScale, relativeTo: textStyle) }
+    /// Clean Swiss neo-grotesque display voice (Geist SemiBold) — replaces wide/chunky Archivo.
+    static func regentDisplay(_ size: CGFloat = 24, relativeTo textStyle: TextStyle = .title2) -> Font {
+        .custom(size >= 22 ? "Geist-SemiBold" : "Geist-SemiBold", size: size, relativeTo: textStyle)
+    }
+    /// Crisp architectural micro-header (GeistMono Regular, sentence case) — matches yukon1.mp4 card headers.
+    static func regentEyebrow(_ size: CGFloat = 13, relativeTo textStyle: TextStyle = .footnote) -> Font {
+        .custom("GeistMono-Regular", size: min(size, 13), relativeTo: textStyle)
+    }
+    /// Precision tabular Swiss numeral (Geist Medium / SemiBold) — matches yukon1.mp4 frontier metrics.
+    static func regentNumeral(_ size: CGFloat, relativeTo textStyle: TextStyle = .largeTitle) -> Font {
+        .custom(size >= 30 ? "Geist-Medium" : "Geist-SemiBold", size: size, relativeTo: textStyle)
+    }
     static func regentBody(_ size: CGFloat = 16, relativeTo textStyle: TextStyle = .body) -> Font { .custom("Geist-Regular", size: size, relativeTo: textStyle) }
     static func regentMedium(_ size: CGFloat = 16, relativeTo textStyle: TextStyle = .body) -> Font { .custom("Geist-Medium", size: size, relativeTo: textStyle) }
     static func regentSemiBold(_ size: CGFloat = 16, relativeTo textStyle: TextStyle = .headline) -> Font { .custom("Geist-SemiBold", size: size, relativeTo: textStyle) }
@@ -134,7 +264,13 @@ extension Font {
 
 private struct RegentEyebrowStyle: ViewModifier {
     let size: CGFloat
-    func body(content: Content) -> some View { content.font(.regentEyebrow(size)).tracking(size * 1.05 * 0.05).textCase(nil).foregroundStyle(.regentText) }
+    func body(content: Content) -> some View {
+        content
+            .font(.regentEyebrow(size))
+            .tracking(0.3)
+            .textCase(nil)
+            .foregroundStyle(Color.regentTextMuted)
+    }
 }
 private struct RegentAccentTintModifier: ViewModifier {
     @Environment(\.regentChapter) private var chapter
@@ -143,15 +279,187 @@ private struct RegentAccentTintModifier: ViewModifier {
 
 extension View {
     func regentAccentTint() -> some View { modifier(RegentAccentTintModifier()) }
-    func regentEyebrowStyle(_ size: CGFloat = 16) -> some View { modifier(RegentEyebrowStyle(size: size)) }
+    func regentEyebrowStyle(_ size: CGFloat = 13) -> some View { modifier(RegentEyebrowStyle(size: size)) }
     func regentTrackCapsule() -> some View {
         background(Color.regentTrack, in: Capsule()).overlay { Capsule().strokeBorder(Color.regentBorder, lineWidth: RegentSpacing.hairline) }
     }
 }
 
+// MARK: - Yukon Matte Mineral Card & Vector Telemetry Motifs
+
+enum YukonTelemetryMotif: Equatable, Sendable {
+    /// Crisp white stepped/polyline frontier curve with translucent vertical fade & #F27D52 end pip.
+    case steppedCurve([Double])
+    /// Crisp radar circle with orbital sweep & #F27D52 center pip (ECDSA.fail / CurveSmash / ShorECDLP).
+    case radarRing
+    /// 3-node geometric triangle with #F27D52 frontier apex (consensus.fast / SNARK.fast / labinius.fast).
+    case triangleNodes
+    /// 3x3 precision dot matrix with active count & #F27D52 frontier pips (HashSmash / commit.golf / precompile.fast).
+    case matrixGrid(active: Int, spark: Int)
+    /// 3 crisp vertical signal bars with #F27D52 accent bar (shrincspl-us / Proximity Prize / sig.golf).
+    case signalBars([Double])
+}
+
+struct YukonTelemetryGraphic: View {
+    let motif: YukonTelemetryMotif
+    var width: CGFloat? = 44
+    var height: CGFloat = 32
+
+    init(motif: YukonTelemetryMotif, size: CGSize = CGSize(width: 44, height: 32)) {
+        self.motif = motif
+        self.width = size.width
+        self.height = size.height
+    }
+
+    init(motif: YukonTelemetryMotif, height: CGFloat) {
+        self.motif = motif
+        self.width = nil
+        self.height = height
+    }
+
+    var body: some View {
+        Canvas { ctx, canvasSize in
+            let w = canvasSize.width, h = canvasSize.height
+            guard w > 4, h > 4 else { return }
+            switch motif {
+            case .steppedCurve(let raw):
+                let values = raw.count >= 2 ? raw : [0.22, 0.22, 0.44, 0.44, 0.62, 0.78, 0.88]
+                let minV = (values.min() ?? 0), maxV = max(minV + 0.05, values.max() ?? 1)
+                let padX: CGFloat = 3, padTop: CGFloat = 5, padBottom: CGFloat = 4
+                let uw = max(1, w - padX * 2), uh = max(1, h - padTop - padBottom)
+                let pts = values.enumerated().map { idx, val in
+                    CGPoint(
+                        x: padX + uw * CGFloat(idx) / CGFloat(values.count - 1),
+                        y: padTop + uh * CGFloat(1.0 - (val - minV) / (maxV - minV))
+                    )
+                }
+                // Baseline hairline
+                var axis = Path()
+                axis.move(to: CGPoint(x: padX, y: h - padBottom))
+                axis.addLine(to: CGPoint(x: w - padX, y: h - padBottom))
+                ctx.stroke(axis, with: .color(.white.opacity(0.20)), lineWidth: 0.75)
+
+                var line = Path()
+                line.move(to: pts[0])
+                for pt in pts.dropFirst() { line.addLine(to: pt) }
+
+                var fill = line
+                if let last = pts.last, let first = pts.first {
+                    fill.addLine(to: CGPoint(x: last.x, y: h - padBottom))
+                    fill.addLine(to: CGPoint(x: first.x, y: h - padBottom))
+                    fill.closeSubpath()
+                    ctx.fill(
+                        fill,
+                        with: .linearGradient(
+                            Gradient(colors: [.white.opacity(0.16), .white.opacity(0.0)]),
+                            startPoint: CGPoint(x: 0, y: padTop),
+                            endPoint: CGPoint(x: 0, y: h - padBottom)
+                        )
+                    )
+                }
+                ctx.stroke(line, with: .color(.white.opacity(0.90)), style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
+                if let last = pts.last {
+                    let ring = CGRect(x: last.x - 4, y: last.y - 4, width: 8, height: 8)
+                    ctx.fill(Path(ellipseIn: ring), with: .color(Color.yukonSpark))
+                    ctx.stroke(Path(ellipseIn: ring), with: .color(.white), lineWidth: 1.1)
+                }
+
+            case .radarRing:
+                let side = min(w, h) - 6
+                let cx = w * 0.5, cy = h * 0.5, r = side * 0.5
+                let outer = CGRect(x: cx - r, y: cy - r, width: side, height: side)
+                ctx.stroke(Path(ellipseIn: outer), with: .color(.white.opacity(0.85)), lineWidth: 1.3)
+                let innerR = r * 0.48
+                ctx.stroke(Path(ellipseIn: CGRect(x: cx - innerR, y: cy - innerR, width: innerR * 2, height: innerR * 2)),
+                           with: .color(.white.opacity(0.24)), lineWidth: 0.9)
+                // Crisp frontier pip on the rim + center dot
+                let dotR: CGFloat = 2.6
+                ctx.fill(Path(ellipseIn: CGRect(x: cx - dotR, y: cy - dotR, width: dotR * 2, height: dotR * 2)), with: .color(Color.yukonSpark))
+                let rimX = cx + r * 0.72, rimY = cy - r * 0.69
+                ctx.fill(Path(ellipseIn: CGRect(x: rimX - 2.3, y: rimY - 2.3, width: 4.6, height: 4.6)), with: .color(.white))
+
+            case .triangleNodes:
+                let side = min(w, h) - 6
+                let cx = w * 0.5, topY = (h - side) * 0.5 + 1, botY = topY + side - 2
+                let halfBase = side * 0.52
+                let pTop = CGPoint(x: cx, y: topY)
+                let pLeft = CGPoint(x: cx - halfBase, y: botY)
+                let pRight = CGPoint(x: cx + halfBase, y: botY)
+                var tri = Path()
+                tri.move(to: pTop); tri.addLine(to: pRight); tri.addLine(to: pLeft); tri.closeSubpath()
+                ctx.stroke(tri, with: .color(.white.opacity(0.82)), style: StrokeStyle(lineWidth: 1.25, lineJoin: .round))
+                for pt in [pLeft, pRight] {
+                    ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 2.6, y: pt.y - 2.6, width: 5.2, height: 5.2)), with: .color(.white))
+                }
+                ctx.fill(Path(ellipseIn: CGRect(x: pTop.x - 3.2, y: pTop.y - 3.2, width: 6.4, height: 6.4)), with: .color(Color.yukonSpark))
+                ctx.stroke(Path(ellipseIn: CGRect(x: pTop.x - 3.2, y: pTop.y - 3.2, width: 6.4, height: 6.4)), with: .color(.white), lineWidth: 1.0)
+
+            case .matrixGrid(let active, let spark):
+                let side = min(w, h) - 4
+                let step = side / 2.6
+                let startX = (w - step * 2) * 0.5, startY = (h - step * 2) * 0.5
+                let litTotal = max(0, min(9, active))
+                let sparkTotal = max(0, min(litTotal, spark))
+                for idx in 0..<9 {
+                    let row = idx / 3, col = idx % 3
+                    let x = startX + CGFloat(col) * step, y = startY + CGFloat(row) * step
+                    let dotColor: Color
+                    if idx < sparkTotal {
+                        dotColor = Color.yukonSpark
+                    } else if idx < litTotal {
+                        dotColor = .white
+                    } else {
+                        dotColor = .white.opacity(0.24)
+                    }
+                    let r: CGFloat = idx < litTotal ? 2.4 : 1.9
+                    ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(dotColor))
+                }
+
+            case .signalBars(let levels):
+                let bars = levels.isEmpty ? [0.95, 0.68, 0.42] : Array(levels.prefix(4))
+                let barW: CGFloat = 5.5, gap: CGFloat = 4.5
+                let totalW = CGFloat(bars.count) * barW + CGFloat(max(0, bars.count - 1)) * gap
+                let startX = (w - totalW) * 0.5, maxH = h - 6, baseY = h - 3
+                for (i, lvl) in bars.enumerated() {
+                    let clamped = min(max(lvl, 0.18), 1.0)
+                    let bh = maxH * CGFloat(clamped)
+                    let rect = CGRect(x: startX + CGFloat(i) * (barW + gap), y: baseY - bh, width: barW, height: bh)
+                    let color: Color = i == bars.count - 1 ? Color.yukonSpark : (i == 0 ? .white : .white.opacity(0.76))
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: 2.2), with: .color(color))
+                }
+            }
+        }
+        .frame(maxWidth: width == nil ? .infinity : width, minHeight: height, maxHeight: height)
+        .frame(width: width)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Signature Yukon matte mineral color-block card (inspired directly by yukon1.mp4).
+struct YukonMineralCardModifier: ViewModifier {
+    let tone: YukonTileTone
+    var padding: CGFloat = RegentSpacing.md
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous)
+        content
+            .padding(padding)
+            .background(tone.gradient, in: shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.11), radius: 12, x: 0, y: 5)
+    }
+}
+
+extension View {
+    func yukonMineralCard(_ tone: YukonTileTone, padding: CGFloat = RegentSpacing.md) -> some View {
+        modifier(YukonMineralCardModifier(tone: tone, padding: padding))
+    }
+}
+
 // MARK: - Geometry & Motion
 
-enum RegentRadius { static let outer: CGFloat = 12, card: CGFloat = 12, chip: CGFloat = 12 }
+enum RegentRadius { static let outer: CGFloat = 14, card: CGFloat = 14, mineral: CGFloat = 16, chip: CGFloat = 10 }
 enum RegentSpacing {
     static let hairline: CGFloat = 1, xxxs: CGFloat = 2, pillInset: CGFloat = 3, xxs: CGFloat = 4
     static let tight: CGFloat = 5, xs: CGFloat = 6, compact: CGFloat = 8, sm: CGFloat = 10
@@ -218,13 +526,14 @@ private struct RegentFastBoolSheetModifier<SheetContent: View>: ViewModifier {
     @Binding var isPresented: Bool
     let heightFraction: CGFloat, onDismiss: (() -> Void)?, sheetContent: () -> SheetContent
     @Environment(\.regentChapter) private var chapter
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         content.sheet(isPresented: $isPresented, onDismiss: onDismiss) {
             sheetContent()
                 .regentFastNavigation()
                 .environment(\.regentChapter, chapter)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(colorScheme)
                 .tint(Color.regentChrome)
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(24)
@@ -238,13 +547,14 @@ private struct RegentFastSheetModifier<Item: Identifiable, SheetContent: View>: 
     @Binding var item: Item?
     let heightFraction: CGFloat, onDismiss: (() -> Void)?, sheetContent: (Item) -> SheetContent
     @Environment(\.regentChapter) private var chapter
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         content.sheet(item: $item, onDismiss: onDismiss) { current in
             sheetContent(current)
                 .regentFastNavigation()
                 .environment(\.regentChapter, chapter)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(colorScheme)
                 .tint(Color.regentChrome)
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(24)
@@ -297,31 +607,51 @@ struct RegentEmblem: Shape {
     }
 }
 
+/// Editorial Yukon statement card for empty states (inspired by yukon1.mp4's white hero statement block).
 struct RegentEmptyState: View {
     let title, detail, actionTitle: String
     let action: () -> Void
+    @Environment(\.regentChapter) private var chapter
+
     var body: some View {
-        VStack(spacing: RegentSpacing.md) {
-            Text(title).font(.regentDisplay(24)).foregroundStyle(.regentText).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
-            Text(detail).font(.regentBody(16)).lineSpacing(1.2).foregroundStyle(.regentKeyMuted)
-                .multilineTextAlignment(.center).frame(maxWidth: 300).fixedSize(horizontal: false, vertical: true).bodyFadeEntrance()
-            Button(actionTitle, action: action).buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
-                .padding(.top, RegentSpacing.sm).controlEntrance(delay: 0.07)
-        }.frame(maxWidth: .infinity).padding(RegentSpacing.lg)
+        VStack(alignment: .leading, spacing: RegentSpacing.md) {
+            HStack {
+                RegentEmblem().fill(chapter.key).frame(width: 30, height: 18).accessibilityHidden(true)
+                Spacer()
+                Circle().fill(Color.yukonSpark).frame(width: 7, height: 7).accessibilityHidden(true)
+            }
+            Text(title)
+                .font(.regentDisplay(24))
+                .tracking(-0.5)
+                .foregroundStyle(Color.regentChrome)
+                .multilineTextAlignment(.leading)
+                .accessibilityAddTraits(.isHeader)
+            Text(detail)
+                .font(.regentBody(15))
+                .lineSpacing(2)
+                .foregroundStyle(Color.regentTextMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .bodyFadeEntrance()
+            Button(actionTitle, action: action)
+                .buttonStyle(RegentPrimaryButtonStyle(fillsWidth: true))
+                .padding(.top, RegentSpacing.xs)
+                .controlEntrance(delay: 0.07)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .regentCard(padding: RegentSpacing.lg)
     }
 }
 
 // MARK: - Grouped Lists & Surfaces
 
 struct RegentSection<Content: View, Header: View, Footer: View>: View {
-    @Environment(\.regentChapter) private var chapter
     private let content: Content, header: Header, footer: Footer
     private var boxed = true
     init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Header, @ViewBuilder footer: () -> Footer) { self.content = content(); self.header = header(); self.footer = footer() }
     func unboxed() -> Self { var copy = self; copy.boxed = false; return copy }
     var body: some View {
-        Section { content } header: { header.regentEyebrowStyle(14) } footer: { footer.font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted) }
-            .listRowBackground(boxed ? Color.regentSurface : Color.clear).listRowSeparatorTint(chapter.key).listSectionSeparator(.hidden)
+        Section { content } header: { header.regentEyebrowStyle(12) } footer: { footer.font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted) }
+            .listRowBackground(boxed ? Color.regentSurface : Color.clear).listRowSeparatorTint(Color.regentBorder).listSectionSeparator(.hidden)
     }
 }
 extension RegentSection where Header == EmptyView, Footer == EmptyView { init(@ViewBuilder content: () -> Content) { self.init(content: content, header: { EmptyView() }, footer: { EmptyView() }) } }
@@ -332,25 +662,35 @@ extension RegentSection where Header == Text, Footer == EmptyView {
     @_disfavoredOverload init<S: StringProtocol>(_ title: S, @ViewBuilder content: () -> Content) { self.init(content: content, header: { Text(title) }, footer: { EmptyView() }) }
 }
 extension View {
-    func regentGroupedList(_ backdrop: RegentBackdropStyle = .plain) -> some View { scrollContentBackground(.hidden).font(.regentBody(16)).foregroundStyle(.regentText).regentBackdrop(backdrop) }
+    func regentGroupedList(_ backdrop: RegentBackdropStyle = .plain) -> some View { scrollContentBackground(.hidden).font(.regentBody(16)).foregroundStyle(Color.regentChrome).regentBackdrop(backdrop) }
     func regentCard(padding: CGFloat = 16) -> some View { modifier(RegentCardModifier(padding: padding)) }
-    func regentDisc(_ diameter: CGFloat) -> some View { font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.regentChrome).frame(width: diameter, height: diameter).background(Color.regentTrack, in: Circle()) }
+    func regentDisc(_ diameter: CGFloat) -> some View {
+        font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(Color.regentChrome)
+            .frame(width: diameter, height: diameter)
+            .background(Color.regentSurface, in: Circle())
+            .overlay(Circle().strokeBorder(Color.regentBorder, lineWidth: 1))
+    }
 }
 struct RegentCardModifier: ViewModifier {
     var padding: CGFloat = 16
+    @Environment(\.colorScheme) private var colorScheme
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)
-        content.padding(padding).background(Color.regentSurface, in: shape).overlay(shape.strokeBorder(Color.regentBorder, lineWidth: 1))
+        content
+            .padding(padding)
+            .background(Color.regentSurface, in: shape)
+            .overlay(shape.strokeBorder(Color.regentBorder, lineWidth: 1))
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.045), radius: 8, x: 0, y: 2)
     }
 }
 struct RegentDivider: View {
     enum Tone: Sendable { case rule, border }
     var tone: Tone = .rule
-    var body: some View { Group { switch tone { case .rule: Rectangle().fill(.regentRule); case .border: Rectangle().fill(Color.regentBorder) } }.frame(height: RegentSpacing.hairline) }
+    var body: some View { Rectangle().fill(Color.regentBorder).frame(height: RegentSpacing.hairline) }
 }
 struct RegentBalanceGlow: View {
-    @Environment(\.regentChapter) private var chapter
-    var body: some View { EllipticalGradient(colors: [chapter.glow.opacity(RegentOpacity.balanceGlowPeak), .clear]).opacity(RegentOpacity.balanceGlowRest).frame(width: 360, height: 200).allowsHitTesting(false).accessibilityHidden(true) }
+    var body: some View { EmptyView() }
 }
 struct RegentHairlines<Content: View>: View {
     @ViewBuilder let content: Content
@@ -377,27 +717,31 @@ struct RegentPrimaryButtonStyle: ButtonStyle {
     var fillsWidth = true
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed && isEnabled
-        configuration.label.font(.regentSemiBold(16, relativeTo: .callout)).foregroundStyle(Color.regentOnChrome).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: 48).padding(.horizontal, 24).padding(.vertical, RegentSpacing.xs)
-            .background(isEnabled ? (pressed ? Color.regentChromePressed : Color.regentChrome) : Color.regentPillDone, in: Capsule())
-            .contentShape(Capsule()).scaleEffect(pressed && !reduceMotion ? 0.97 : 1).animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
+        configuration.label.font(.regentSemiBold(15, relativeTo: .callout)).foregroundStyle(Color.regentOnChrome).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: 48).padding(.horizontal, 22).padding(.vertical, RegentSpacing.xs)
+            .background(isEnabled ? (pressed ? Color.regentChromePressed : Color.regentChrome) : Color.regentPillDone, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
+            .scaleEffect(pressed && !reduceMotion ? 0.98 : 1).animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 struct RegentSecondaryButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.regentSemiBold(16, relativeTo: .callout)).foregroundStyle(Color.regentChrome).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: 48).padding(.horizontal, 16).padding(.vertical, RegentSpacing.xs).background(Color.regentTrack, in: Capsule())
-            .contentShape(Capsule()).opacity(isEnabled ? 1 : 0.45).scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1).animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
+        let shape = RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)
+        configuration.label.font(.regentSemiBold(15, relativeTo: .callout)).foregroundStyle(Color.regentChrome).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 48).padding(.horizontal, 16).padding(.vertical, RegentSpacing.xs)
+            .background(Color.regentSurface, in: shape)
+            .overlay(shape.strokeBorder(Color.regentBorder, lineWidth: 1))
+            .contentShape(shape).opacity(isEnabled ? 1 : 0.45).scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.98 : 1).animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 struct RegentPressScaleButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.contentShape(Rectangle()).opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
-            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1).animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
+        configuration.label.contentShape(Rectangle()).opacity(isEnabled ? (configuration.isPressed ? 0.84 : 1) : 0.45)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.98 : 1).animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
@@ -424,9 +768,15 @@ struct PrivacyBoundaryPill: View {
     var body: some View {
         Button { showExplanation = true } label: {
             HStack(spacing: 6) {
+                Circle().fill(boundary.leavesDevice ? Color.yukonSpark : Color.regentSuccess).frame(width: 6, height: 6)
                 Image(systemName: pillSymbol).font(.caption.weight(.semibold)).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                Text(compactLabel).font(.regentDisplay(13, relativeTo: .caption)).lineLimit(1).minimumScaleFactor(0.8)
-            }.foregroundStyle(tone).padding(.horizontal, 12).padding(.vertical, 8).background(tone.opacity(0.12), in: Capsule()).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                Text(compactLabel).font(.regentMono(11, relativeTo: .caption)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(tone)
+            .padding(.horizontal, 11).padding(.vertical, 7)
+            .background(Color.regentSurface, in: Capsule())
+            .overlay(Capsule().strokeBorder(tone.opacity(0.28), lineWidth: 1))
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(RegentPressScaleButtonStyle()).accessibilityLabel("Privacy boundary: \(boundary.badge)")
         .accessibilityHint("Shows what data stays on your iPhone and what crosses the network.")
         .regentFastSheet(isPresented: $showExplanation, heightFraction: 0.55) {
@@ -434,7 +784,7 @@ struct PrivacyBoundaryPill: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         Label(boundary.badge, systemImage: pillSymbol).font(.regentDisplay(17, relativeTo: .headline)).foregroundStyle(tone)
-                        Text(boundary.detail).font(.regentBody(16)).lineSpacing(1.2).foregroundStyle(Color.regentProse)
+                        Text(boundary.detail).font(.regentBody(15)).lineSpacing(2).foregroundStyle(Color.regentProse)
                         if boundary.leavesDevice {
                             Text("Regents Mobile uses ephemeral direct HTTPS (no cookies or cache). To mask your IP address, route this app through a VPN such as WireGuard or Orbot in iOS Settings. iCloud Private Relay does not cover these HTTPS requests.").font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
                         }
@@ -466,7 +816,7 @@ struct RegentCopyButton: View {
         let symbol = copied ? "checkmark" : "doc.on.doc", fg = copied ? Color.regentSuccess : Color.regentChrome
         switch style {
         case .icon: Image(systemName: symbol).font(.regentIconSmallMedium).foregroundStyle(fg).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-        case .compactPill: HStack(spacing: RegentSpacing.tight) { Image(systemName: symbol).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace)); Text(copied ? "Copied" : "Copy") }.font(.regentSemiBold(12, relativeTo: .caption)).foregroundStyle(fg).padding(.horizontal, RegentSpacing.sm).frame(minHeight: 36).background(Color.regentTrack, in: Capsule())
+        case .compactPill: HStack(spacing: RegentSpacing.tight) { Image(systemName: symbol).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace)); Text(copied ? "Copied" : "Copy") }.font(.regentSemiBold(12, relativeTo: .caption)).foregroundStyle(fg).padding(.horizontal, RegentSpacing.sm).frame(minHeight: 34).background(Color.regentTrack, in: Capsule())
         case .labeled(let title): HStack(spacing: RegentSpacing.xs) { Text(copied ? "Copied" : title).font(.regentMono(13, relativeTo: .footnote)).lineLimit(1); Image(systemName: symbol).font(.regentIconSmallMedium).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace)) }.foregroundStyle(fg)
         }
     }
@@ -497,7 +847,14 @@ struct RegentPillPicker<Option: Hashable & Identifiable>: View {
             HStack(spacing: RegentSpacing.xs) { if let icon = symbol?(option) { Image(systemName: icon).font(.regentIconSmallMedium) }; Text(label(option)).font(.regentMedium(13, relativeTo: .footnote)).lineLimit(1).minimumScaleFactor(0.85) }
             .foregroundStyle(isSelected ? Color.regentOnChrome : Color.regentChrome).padding(.horizontal, equalWidth ? RegentSpacing.xs : RegentSpacing.content)
             .frame(maxWidth: (equalWidth || (typeSize.isAccessibilitySize && options.count > 2)) ? .infinity : nil, minHeight: 36)
-            .background { if isSelected { Capsule().fill(chapter.key).matchedGeometryEffect(id: "regent-pill-picker", in: indicator) } else { Capsule().fill(Color.regentSurface) } }
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous).fill(chapter.key).matchedGeometryEffect(id: "regent-pill-picker", in: indicator)
+                } else {
+                    RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous).fill(Color.regentSurface)
+                        .overlay(RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous).strokeBorder(Color.regentBorder, lineWidth: 1))
+                }
+            }
             .frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(RegentPressScaleButtonStyle()).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -544,7 +901,13 @@ struct QRCodeView: View {
             let pixelSize = max(120, Int((max(120, min(proxy.size.width, proxy.size.height)) * displayScale).rounded()))
             let key = Self.cacheKey(payload: payload, pixelSize: pixelSize), displayed = qrImage ?? Self.store.cache.object(forKey: key)
             Group {
-                if let displayed { Image(uiImage: displayed).interpolation(.none).resizable().scaledToFit().padding(RegentSpacing.cardInset).background(Color.regentChrome).clipShape(RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)) }
+                if let displayed {
+                    Image(uiImage: displayed).interpolation(.none).resizable().scaledToFit()
+                        .padding(RegentSpacing.cardInset)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous).strokeBorder(Color.regentBorder, lineWidth: 1))
+                }
                 else if failedPayload == payload { ContentUnavailableView("QR Unavailable", systemImage: "qrcode") }
                 else { RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous).fill(Color.regentSurface).overlay { ProgressView().regentAccentTint() } }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).task(id: "\(pixelSize):\(payload)") {

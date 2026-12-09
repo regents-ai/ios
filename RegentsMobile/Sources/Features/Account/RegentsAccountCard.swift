@@ -17,24 +17,20 @@ struct RegentsAccountCard: View {
                 if !compact, let shortAddress = summary.shortPrimarySmartAccount, let fullAddress = summary.primarySmartAccount {
                     addressStrip(shortAddress: shortAddress, fullAddress: fullAddress)
                 }
-                RegentDivider(tone: .border)
+                Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
                 footerStatsRow(summary: summary)
             } else if isLoading {
                 HStack(spacing: RegentSpacing.compact) {
-                    ProgressView().controlSize(.small).regentAccentTint()
-                    Text("Syncing Regents Account…").font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
+                    ProgressView().controlSize(.small).tint(Color.white)
+                    Text("Syncing Regents Account…").font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.yukonOnMineralMuted)
                 }.padding(.vertical, RegentSpacing.xxs)
             } else {
                 Text("Sign in to link your handle, Keyfleet Key, Base Smart Account, and paired Cloak devices.")
-                    .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
+                    .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.yukonOnMineralMuted).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .regentCard(padding: compact ? RegentSpacing.content : RegentSpacing.md)
-        .background {
-            RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)
-                .fill(LinearGradient(colors: [Color.regentTintFill(chapter.glow), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
-        }
-        .contentShape(RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
+        .yukonMineralCard(.indigo, padding: compact ? RegentSpacing.content : RegentSpacing.md)
+        .contentShape(RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous))
         .onTapGesture {
             guard summary != nil else { return }
             if let onOpenDetails { onOpenDetails() } else { showingDetailSheet = true }
@@ -47,42 +43,51 @@ struct RegentsAccountCard: View {
         RegentAdaptiveRow(alignment: .top, horizontalSpacing: RegentSpacing.cardInset, verticalSpacing: RegentSpacing.compact) {
             HStack(spacing: RegentSpacing.cardInset) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous).fill(Color.regentTintFill(chapter.key)).frame(width: 40, height: 40)
-                    RegentEmblem().fill(chapter.key).frame(width: 20, height: 12)
+                    RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous).fill(Color.white.opacity(0.14)).frame(width: 40, height: 40)
+                    RegentEmblem().fill(Color.yukonOnMineral).frame(width: 20, height: 12)
                 }.accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                     Text(summary?.formattedHandle ?? "Regents Account").font(.regentDisplay(compact ? 17 : 20, relativeTo: .headline))
-                        .foregroundStyle(Color.regentChrome).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(Color.yukonOnMineral).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if let name = summary?.displayName, !name.isEmpty, name != summary?.formattedHandle {
-                        Text(name).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted).lineLimit(1)
+                        Text(name).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.yukonOnMineralMuted).lineLimit(1)
                     } else if summary == nil {
-                        Text("Unified identity across iPhone, Mac & Web").font(.regentBody(12, relativeTo: .caption))
-                            .foregroundStyle(Color.regentTextMuted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        Text("Unified identity across iPhone, Desktop & Web").font(.regentBody(12, relativeTo: .caption))
+                            .foregroundStyle(Color.yukonOnMineralMuted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
-        } trailing: { if let summary { keyfleetPill(badge: summary.keyfleetKey) } }
+        } trailing: {
+            if let summary {
+                keyfleetPill(badge: summary.keyfleetKey)
+            } else {
+                YukonTelemetryGraphic(motif: .matrixGrid(active: 5, spark: 1), size: CGSize(width: 26, height: 24))
+            }
+        }
     }
 
     private func keyfleetPill(badge: KeyfleetKeyBadge?) -> some View {
         let verified = badge?.verified == true
-        let tone: Color = verified ? .regentSuccess : .regentTextMuted
         return HStack(spacing: RegentSpacing.xxs) {
-            Image(systemName: verified ? "key.fill" : "key").font(.regentIconMicroBold)
+            Circle().fill(verified ? Color.yukonSpark : Color.white.opacity(0.4)).frame(width: 5, height: 5)
             Text(verified ? (badge?.label ?? "Keyfleet Key") : "Keyfleet Unlinked").font(.regentMono(11, relativeTo: .caption2)).lineLimit(1)
-        }.foregroundStyle(tone).padding(.horizontal, RegentSpacing.sm).padding(.vertical, RegentSpacing.xs)
-            .background(Color.regentTintFill(tone), in: Capsule())
+        }.foregroundStyle(Color.yukonOnMineral).padding(.horizontal, RegentSpacing.sm).padding(.vertical, RegentSpacing.xs)
+            .background(Color.white.opacity(verified ? 0.20 : 0.12), in: Capsule())
             .accessibilityLabel(verified ? "Keyfleet Key verified: \(badge?.label ?? "Active")" : "Keyfleet Key not linked")
     }
 
     private func addressStrip(shortAddress: String, fullAddress: String) -> some View {
         RegentAdaptiveRow(horizontalSpacing: RegentSpacing.compact, verticalSpacing: RegentSpacing.xs) {
             VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                Text("Base Smart Account").font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted)
-                Text(shortAddress).font(.regentMono(13, relativeTo: .footnote)).foregroundStyle(Color.regentProse)
+                Text("Base Smart Account").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.yukonOnMineralSubtle)
+                Text(shortAddress).font(.regentMono(13, relativeTo: .footnote)).foregroundStyle(Color.yukonOnMineral)
                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
             }
-        } trailing: { RegentCopyButton(fullAddress, style: .compactPill).accessibilityLabel("Copy Base Smart Account address") }
+        } trailing: {
+            RegentCopyButton(fullAddress, style: .compactPill)
+                .environment(\.colorScheme, .dark)
+                .accessibilityLabel("Copy Base Smart Account address")
+        }
     }
 
     private func footerStatsRow(summary: RegentsAccountSummary) -> some View {
@@ -98,8 +103,9 @@ struct RegentsAccountCard: View {
                     HStack(spacing: RegentSpacing.xs) {
                         Image(systemName: "qrcode.viewfinder").font(.regentIconSmallBold)
                         Text("Scan QR").font(.regentSemiBold(13, relativeTo: .footnote))
-                    }.foregroundStyle(Color.regentOnChrome).padding(.horizontal, RegentSpacing.cardInset).frame(minHeight: 36)
-                        .background(Color.regentChrome, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
+                    }.foregroundStyle(YukonTileTone.indigo.bottomColor).padding(.horizontal, RegentSpacing.cardInset).frame(minHeight: 36)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(RegentPressScaleButtonStyle()).accessibilityLabel("Scan QR to sign in or pair device")
             }
         }
@@ -107,9 +113,9 @@ struct RegentsAccountCard: View {
 
     private func statChip(symbol: String, value: String, label: String) -> some View {
         HStack(spacing: RegentSpacing.xs) {
-            Image(systemName: symbol).font(.regentIconSmallMedium).foregroundStyle(.regentAccent)
-            Text(value).font(.regentSemiBold(14, relativeTo: .subheadline)).foregroundStyle(Color.regentChrome).monospacedDigit()
-            Text(label).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted).lineLimit(1).minimumScaleFactor(0.85)
+            Image(systemName: symbol).font(.regentIconSmallMedium).foregroundStyle(Color.yukonOnMineralMuted)
+            Text(value).font(.regentSemiBold(14, relativeTo: .subheadline)).foregroundStyle(Color.yukonOnMineral).monospacedDigit()
+            Text(label).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.yukonOnMineralMuted).lineLimit(1).minimumScaleFactor(0.85)
         }.accessibilityElement(children: .combine)
     }
 }

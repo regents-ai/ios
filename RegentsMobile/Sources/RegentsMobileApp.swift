@@ -27,17 +27,26 @@ struct RegentsMobileApp: App {
 
     private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "App")
 
+    private var preferredScheme: ColorScheme? {
+        switch model.preferences.appearanceMode {
+        case .paper: .light
+        case .obsidian: .dark
+        case .system: nil
+        }
+    }
+
     init() {
-        let size: CGFloat = 14 * 1.05
+        let size: CGFloat = 15
         let title: UIFont
-        if let bundled = UIFont(name: "Archivo-ExpandedMedium", size: size) {
+        if let bundled = UIFont(name: "Geist-SemiBold", size: size) {
             title = bundled
         } else {
-            Self.logger.warning("Archivo-ExpandedMedium is missing from the app bundle; falling back to system font")
-            title = UIFont.systemFont(ofSize: size, weight: .medium)
+            Self.logger.warning("Geist-SemiBold is missing from the app bundle; falling back to system font")
+            title = UIFont.systemFont(ofSize: size, weight: .semibold)
         }
         UINavigationBar.appearance().titleTextAttributes = [
-            .font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: title), .foregroundColor: UIColor(Color.regentChrome),
+            .font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: title),
+            .foregroundColor: UIColor(Color.regentChrome),
         ]
     }
 
@@ -47,7 +56,7 @@ struct RegentsMobileApp: App {
                 .environment(model).environment(model.router).environment(model.preferences)
                 .environment(model.wallet).environment(model.chat).environment(model.agentsStore)
                 .environment(model.cloak).environment(appDelegate.memoryTerminations)
-                .preferredColorScheme(.dark).tint(Color.regentChrome)
+                .preferredColorScheme(preferredScheme).tint(Color.regentChrome)
                 .task {
                     guard model.allowsLiveActions else { return }
                     await FirstFrameCommitGate.waitForNextFrame()

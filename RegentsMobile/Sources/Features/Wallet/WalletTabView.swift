@@ -81,21 +81,63 @@ struct WalletTabView: View {
     }
 
     private var balanceHero: some View {
-        VStack(spacing: RegentSpacing.sm) {
-            Text("Smart Account").regentEyebrowStyle(14)
-            HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
-                if preferences.hideBalances {
-                    Text("••••").font(.regentNumeral(72, relativeTo: .largeTitle)).lineLimit(1)
-                    Text("USDC").font(.regentNumeral(20, relativeTo: .title3)).fixedSize()
-                } else if let raw = wallet.primaryHoldings?.usdcBalance {
-                    Text(BaseUSDC.parse(raw, allowZero: true)?.decimalValue.formatted(.number.precision(.fractionLength(2...6))) ?? raw)
-                        .font(.regentNumeral(72, relativeTo: .largeTitle)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.3)
-                    Text("USDC").font(.regentNumeral(20, relativeTo: .title3)).fixedSize()
-                } else { Text("—").font(.regentNumeral(72, relativeTo: .largeTitle)) }
+        let balanceText: String = {
+            if preferences.hideBalances { return "••••" }
+            if let raw = wallet.primaryHoldings?.usdcBalance {
+                return BaseUSDC.parse(raw, allowZero: true)?.decimalValue.formatted(.number.precision(.fractionLength(2...6))) ?? raw
             }
-            .foregroundStyle(.regentAccent).accessibilityElement(children: .ignore)
-            .accessibilityLabel(preferences.hideBalances ? "Balance hidden" : (wallet.primaryHoldings.map { "\($0.usdcBalance) USDC" } ?? "Balance unavailable"))
-        }.frame(maxWidth: .infinity).padding(.vertical, RegentSpacing.sm).background { RegentBalanceGlow() }
+            return "—"
+        }()
+        let curveSeries: [Double] = {
+            let count = wallet.unifiedActivity.count + wallet.rampActivity.count
+            return count > 0 ? [0.24, 0.24, 0.42, 0.42, 0.56, 0.72, 0.72, 0.90] : [0.20, 0.28, 0.34, 0.46, 0.58, 0.70, 0.84]
+        }()
+
+        return VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+            HStack(alignment: .center) {
+                Text("Base Smart Account")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.yukonOnMineralMuted)
+                Spacer(minLength: RegentSpacing.xs)
+                YukonTelemetryGraphic(motif: .radarRing, size: CGSize(width: 28, height: 28))
+            }
+
+            YukonTelemetryGraphic(motif: .steppedCurve(curveSeries), height: 34)
+
+            VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
+                HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
+                    Text(balanceText)
+                        .font(.regentNumeral(44, relativeTo: .largeTitle))
+                        .tracking(-1.0)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.yukonOnMineral)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.45)
+                    Text("USDC")
+                        .font(.regentMono(14, relativeTo: .subheadline))
+                        .foregroundStyle(Color.yukonOnMineralMuted)
+                        .fixedSize()
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(preferences.hideBalances ? "Balance hidden" : (wallet.primaryHoldings.map { "\($0.usdcBalance) USDC" } ?? "Balance unavailable"))
+
+                Rectangle().fill(Color.yukonMineralRule).frame(height: 1).padding(.top, RegentSpacing.xxs)
+
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Gasless paymaster · owner-signed")
+                        .font(.regentBody(12, relativeTo: .caption))
+                        .foregroundStyle(Color.yukonOnMineralMuted)
+                        .lineLimit(1)
+                    Spacer(minLength: RegentSpacing.xs)
+                    Text(wallet.session?.smartAccountAddress?.shortDisplay ?? "base.org")
+                        .font(.regentMono(11, relativeTo: .caption2))
+                        .foregroundStyle(Color.yukonOnMineralSubtle)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .yukonMineralCard(.forest, padding: RegentSpacing.md)
     }
 
     @ViewBuilder private var actionButtonsRow: some View {
@@ -105,33 +147,48 @@ struct WalletTabView: View {
             .accessibilityHint("Enter a recipient and amount in Base USDC.")
         let recv = Button { showingReceiveSheet = true } label: { walletAction("Receive", symbol: "qrcode") }.accessibilityHint("Shows your Base address and QR code.")
         Group {
-            if typeSize.isAccessibilitySize { VStack(spacing: RegentSpacing.md) { HStack(alignment: .top, spacing: RegentSpacing.md) { add; out }; HStack(alignment: .top, spacing: RegentSpacing.md) { send; recv } } }
-            else { HStack(alignment: .top, spacing: RegentSpacing.md) { add; out; send; recv } }
+            if typeSize.isAccessibilitySize { VStack(spacing: RegentSpacing.sm) { HStack(alignment: .top, spacing: RegentSpacing.sm) { add; out }; HStack(alignment: .top, spacing: RegentSpacing.sm) { send; recv } } }
+            else { HStack(alignment: .top, spacing: RegentSpacing.compact) { add; out; send; recv } }
         }.buttonStyle(RegentPressScaleButtonStyle()).disabled(wallet.session?.smartAccountAddress == nil)
     }
 
     private func walletAction(_ title: String, symbol: String) -> some View {
         VStack(spacing: RegentSpacing.compact) {
-            Image(systemName: symbol).regentDisc(48)
-            Text(title).font(.regentMedium(13, relativeTo: .footnote)).foregroundStyle(Color.regentChrome).multilineTextAlignment(.center)
-        }.frame(maxWidth: .infinity).contentShape(Rectangle())
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.regentChrome)
+                .frame(width: 36, height: 36)
+                .background(Color.regentBg, in: Circle())
+            Text(title)
+                .font(.regentMedium(12, relativeTo: .caption))
+                .foregroundStyle(Color.regentChrome)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, minHeight: 78)
+        .regentCard(padding: RegentSpacing.sm)
+        .contentShape(Rectangle())
     }
 
     private var walletFacts: some View {
-        RegentHairlines {
-            RegentFactRow(label: "Network") { HStack(spacing: RegentSpacing.xs) { if wallet.isRefreshingWallet { ProgressView().controlSize(.small) }; RegentFactValue(text: "Base Mainnet", mono: false) } }
-            if let address = wallet.session?.smartAccountAddress {
-                RegentFactRow(label: "Address") {
-                    RegentCopyButton(address.rawValue, style: .labeled(address.shortDisplay))
-                        .accessibilityLabel("Copy Base Smart Account address").accessibilityHint("Copies the full wallet address.")
+        VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+            Text("Account details").regentEyebrowStyle(12)
+            RegentHairlines {
+                RegentFactRow(label: "Network") { HStack(spacing: RegentSpacing.xs) { if wallet.isRefreshingWallet { ProgressView().controlSize(.small) }; RegentFactValue(text: "Base Mainnet", mono: false) } }
+                if let address = wallet.session?.smartAccountAddress {
+                    RegentFactRow(label: "Address") {
+                        RegentCopyButton(address.rawValue, style: .labeled(address.shortDisplay))
+                            .accessibilityLabel("Copy Base Smart Account address").accessibilityHint("Copies the full wallet address.")
+                    }
+                }
+                if let eth = wallet.primaryHoldings?.ethBalance { RegentFactRow("ETH", value: preferences.hideBalances ? "••••" : eth, mono: true) }
+                if let total = wallet.totalEcosystemUSDC(agents: agentsStore.agents),
+                   let primary = wallet.primaryHoldings.flatMap({ BaseUSDC.parse($0.usdcBalance, allowZero: true) }), total != primary {
+                    RegentFactRow("Total (with Agents)", value: preferences.hideBalances ? "••••" : "\(total.decimalValue.formatted(.currency(code: "USD"))) USDC", mono: true)
                 }
             }
-            if let eth = wallet.primaryHoldings?.ethBalance { RegentFactRow("ETH", value: preferences.hideBalances ? "••••" : eth, mono: true) }
-            if let total = wallet.totalEcosystemUSDC(agents: agentsStore.agents),
-               let primary = wallet.primaryHoldings.flatMap({ BaseUSDC.parse($0.usdcBalance, allowZero: true) }), total != primary {
-                RegentFactRow("Total (with Agents)", value: preferences.hideBalances ? "••••" : "\(total.decimalValue.formatted(.currency(code: "USD"))) USDC", mono: true)
-            }
         }
+        .regentCard(padding: RegentSpacing.md)
     }
 
     private var unifiedActivityLink: some View {
@@ -155,16 +212,55 @@ struct WalletTabView: View {
 
     private var veniceCredit: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.sm) {
-            Text("Venice credit").regentEyebrowStyle(14).accessibilityAddTraits(.isHeader)
+            HStack(alignment: .center) {
+                Text("Venice Private & TEE")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.yukonOnMineralMuted)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: RegentSpacing.xs)
+                YukonTelemetryGraphic(motif: .signalBars([0.92, 0.68, 0.48]), size: CGSize(width: 30, height: 22))
+            }
             if let usd = chat.veniceCreditUSD {
-                Text(preferences.hideBalances ? "••••" : usd.formatted(.currency(code: "USD"))).font(.regentNumeral(36, relativeTo: .title))
-                    .foregroundStyle(.regentAccent).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
+                Text(preferences.hideBalances ? "••••" : usd.formatted(.currency(code: "USD")))
+                    .font(.regentNumeral(32, relativeTo: .title))
+                    .tracking(-0.6)
+                    .foregroundStyle(Color.yukonOnMineral)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
                     .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: usd)
                     .accessibilityLabel(preferences.hideBalances ? "Available credit hidden" : "Available credit, \(usd.formatted(.currency(code: "USD")))")
+            } else {
+                Text("Pay-per-token cloud AI")
+                    .font(.regentDisplay(20, relativeTo: .title3))
+                    .foregroundStyle(Color.yukonOnMineral)
             }
-            Text("Pay for private cloud inference with Base USDC using x402.").font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.regentTextMuted)
-            Button("Top Up Credit") { router.present(.veniceTopUp) }.buttonStyle(RegentSecondaryButtonStyle()).disabled(wallet.session?.ownerEOAAddress == nil).padding(.top, RegentSpacing.xs)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+            Text("Fund private zero-retention cloud inference directly with Base USDC using x402.")
+                .font(.regentBody(13, relativeTo: .footnote))
+                .foregroundStyle(Color.yukonOnMineralMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: RegentSpacing.sm) {
+                Button {
+                    router.present(.veniceTopUp)
+                } label: {
+                    Text("Top Up Credit")
+                        .font(.regentSemiBold(13, relativeTo: .footnote))
+                        .foregroundStyle(YukonTileTone.cobalt.bottomColor)
+                        .padding(.horizontal, RegentSpacing.md)
+                        .frame(minHeight: 38)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                }
+                .buttonStyle(RegentPressScaleButtonStyle())
+                .disabled(wallet.session?.ownerEOAAddress == nil)
+                .opacity(wallet.session?.ownerEOAAddress == nil ? 0.45 : 1)
+                Spacer(minLength: 0)
+                Text("x402 · base")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.yukonOnMineralSubtle)
+            }
+            .padding(.top, RegentSpacing.xxs)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .yukonMineralCard(.cobalt, padding: RegentSpacing.md)
     }
 }
 
@@ -235,27 +331,31 @@ struct RampActivitySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.sm) {
-            Text("Wallet Activity").regentEyebrowStyle(14).accessibilityAddTraits(.isHeader)
+            Text("Wallet Activity").regentEyebrowStyle(12).accessibilityAddTraits(.isHeader)
             if let error = wallet.rampActivityError { Text(error); Button("Retry Activity") { Task { await wallet.refreshRampActivity() } } }
             else if wallet.rampActivityLoading && wallet.rampActivity.isEmpty { ProgressView("Loading Activity") }
             else if wallet.rampActivity.isEmpty { Text("Your Coinbase purchases and cash outs appear here.").font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.regentTextMuted) }
-            RegentHairlines {
-                ForEach(wallet.rampActivity) { tx in
-                    NavigationLink(value: tx.id) {
-                        HStack(spacing: RegentSpacing.sm) {
-                            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                                Text(tx.direction.rampTitle).font(.regentDisplay(16, relativeTo: .headline)).foregroundStyle(.regentText).lineLimit(1)
-                                Text(([tx.statusTitle] + [RampTransaction.date(tx.createdAt)?.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }).joined(separator: " · "))
-                                    .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
-                            }
-                            Spacer(minLength: RegentSpacing.sm)
-                            Text(preferences.hideBalances ? "••••" : tx.displayAmount).font(.regentNumeral(17, relativeTo: .headline)).foregroundStyle(.regentText).monospacedDigit().lineLimit(1)
-                            Image(systemName: "chevron.right").font(.regentIconSmallBold).foregroundStyle(Color.regentChrome).accessibilityHidden(true)
-                        }.padding(.vertical, RegentSpacing.cardInset).frame(minHeight: 44)
-                    }.accessibilityElement(children: .combine)
+            if !wallet.rampActivity.isEmpty {
+                RegentHairlines {
+                    ForEach(wallet.rampActivity) { tx in
+                        NavigationLink(value: tx.id) {
+                            HStack(spacing: RegentSpacing.sm) {
+                                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                    Text(tx.direction.rampTitle).font(.regentSemiBold(15, relativeTo: .headline)).foregroundStyle(Color.regentChrome).lineLimit(1)
+                                    Text(([tx.statusTitle] + [RampTransaction.date(tx.createdAt)?.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }).joined(separator: " · "))
+                                        .font(.regentBody(12, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
+                                }
+                                Spacer(minLength: RegentSpacing.sm)
+                                Text(preferences.hideBalances ? "••••" : tx.displayAmount).font(.regentNumeral(16, relativeTo: .headline)).foregroundStyle(Color.regentChrome).monospacedDigit().lineLimit(1)
+                                Image(systemName: "chevron.right").font(.regentIconSmallBold).foregroundStyle(Color.regentTextMuted).accessibilityHidden(true)
+                            }.padding(.vertical, RegentSpacing.cardInset).frame(minHeight: 44)
+                        }.accessibilityElement(children: .combine)
+                    }
                 }
             }
-        }.font(.regentBody(16)).foregroundStyle(.regentText).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.regentBody(15)).foregroundStyle(Color.regentChrome).frame(maxWidth: .infinity, alignment: .leading)
+        .regentCard(padding: RegentSpacing.md)
     }
 }
 

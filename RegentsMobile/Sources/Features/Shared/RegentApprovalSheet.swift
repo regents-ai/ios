@@ -114,49 +114,49 @@ struct RegentApprovalSheet: View {
                 statusPill(expired: expired)
             }.frame(maxWidth: .infinity)
         case .cloakRemote(let r):
-            let headerTone = expired ? Color.regentWarning : tone
+            let mineralTone: YukonTileTone = slidePhase == .confirmed ? .forest : (denied || expired ? .crimson : (r.kind.isPrivateMoneyRail ? .amethyst : .ochre))
             VStack(alignment: .leading, spacing: RegentSpacing.sm) {
-                HStack(spacing: RegentSpacing.sm) {
-                    Image(systemName: r.kind.systemSymbol).font(.regentIconLarge).foregroundStyle(headerTone)
-                        .frame(width: 44, height: 44).background(Color.regentTintFill(headerTone), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                HStack(alignment: .top, spacing: RegentSpacing.sm) {
                     VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                        Text(r.kind.label).font(.regentMono(12, relativeTo: .caption)).foregroundStyle(headerTone)
-                        Text(r.title).font(.regentDisplay(18, relativeTo: .headline)).foregroundStyle(Color.regentChrome).fixedSize(horizontal: false, vertical: true)
+                        Text(r.kind.label).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.yukonOnMineralMuted)
+                        Text(r.title).font(.regentDisplay(19, relativeTo: .headline)).foregroundStyle(Color.yukonOnMineral).fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer(minLength: 0)
+                    Spacer(minLength: RegentSpacing.xs)
+                    YukonTelemetryGraphic(motif: r.kind.isPrivateMoneyRail ? .radarRing : .signalBars([0.92, 0.70, 0.45]), size: CGSize(width: 30, height: 26))
                 }
-                Text(r.formattedAmount).font(.regentNumeral(44, relativeTo: .largeTitle)).monospacedDigit()
-                    .foregroundStyle(.regentAccent).lineLimit(1).minimumScaleFactor(0.5).accessibilityLabel("Amount \(r.formattedAmount)")
-                Text(r.summary).font(.regentBody(14, relativeTo: .subheadline)).foregroundStyle(Color.regentProse).fixedSize(horizontal: false, vertical: true)
-                statusPill(expired: expired)
-            }.frame(maxWidth: .infinity, alignment: .leading).regentCard()
+                Text(r.formattedAmount).font(.regentNumeral(38, relativeTo: .largeTitle)).tracking(-0.8).monospacedDigit()
+                    .foregroundStyle(Color.yukonOnMineral).lineLimit(1).minimumScaleFactor(0.5).accessibilityLabel("Amount \(r.formattedAmount)")
+                Text(r.summary).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.yukonOnMineralMuted).fixedSize(horizontal: false, vertical: true)
+                Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+                statusPill(expired: expired, onMineral: true)
+            }.frame(maxWidth: .infinity, alignment: .leading).yukonMineralCard(mineralTone, padding: RegentSpacing.md)
         }
     }
 
     @ViewBuilder
-    private func statusPill(expired: Bool) -> some View {
+    private func statusPill(expired: Bool, onMineral: Bool = false) -> some View {
         if slidePhase == .confirmed {
-            pillBadge(label: "Verified with \(RegentBiometricGate.hardwareLabel)", tone: .regentSuccess)
+            pillBadge(label: "Verified with \(RegentBiometricGate.hardwareLabel)", tone: .regentSuccess, onMineral: onMineral)
         } else if denied {
-            pillBadge(label: "Denied · Single-use invalidated", tone: .regentError)
+            pillBadge(label: "Denied · Single-use invalidated", tone: .regentError, onMineral: onMineral)
         } else if expired {
-            pillBadge(label: "Expired", tone: .regentError)
+            pillBadge(label: "Expired", tone: .regentError, onMineral: onMineral)
         } else {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let remaining = target.remainingSeconds(at: context.date)
                 let label = remaining <= 0 ? "Expired" : "Expires in \(remaining >= 60 ? "\(remaining / 60)m \(String(format: "%02d", remaining % 60))s" : "\(remaining)s")"
                 let tone: Color = remaining <= 0 ? .regentError : (remaining <= 20 ? .regentWarning : chapter.key)
-                pillBadge(label: label, tone: tone)
+                pillBadge(label: label, tone: tone, onMineral: onMineral)
             }
         }
     }
 
-    private func pillBadge(label: String, tone: Color) -> some View {
+    private func pillBadge(label: String, tone: Color, onMineral: Bool = false) -> some View {
         HStack(spacing: RegentSpacing.xs) {
-            Circle().fill(tone).frame(width: 6, height: 6)
-            Text(label).font(.regentMono(12, relativeTo: .caption)).foregroundStyle(tone).monospacedDigit()
+            Circle().fill(onMineral ? Color.yukonSpark : tone).frame(width: 6, height: 6)
+            Text(label).font(.regentMono(12, relativeTo: .caption)).foregroundStyle(onMineral ? Color.yukonOnMineral : tone).monospacedDigit()
         }.padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.xs)
-            .background(Color.regentTintFill(tone), in: Capsule()).accessibilityElement(children: .combine)
+            .background(onMineral ? Color.white.opacity(0.18) : Color.regentTintFill(tone), in: Capsule()).accessibilityElement(children: .combine)
     }
 
     private func nonEmpty(_ s: String?) -> String? {

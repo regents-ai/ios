@@ -175,16 +175,34 @@ private struct CodeBlockCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: RegentSpacing.compact) {
-                Label("Code", systemImage: "chevron.left.forwardslash.chevron.right")
-                    .font(.regentMono(11, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted).lineLimit(1).minimumScaleFactor(0.85)
+                HStack(spacing: RegentSpacing.xs) {
+                    Circle().fill(Color.yukonSpark).frame(width: 5, height: 5)
+                    Text("code")
+                        .font(.regentMono(11, relativeTo: .caption))
+                        .foregroundStyle(Color.yukonOnMineralMuted)
+                }
                 Spacer(minLength: RegentSpacing.xs)
-                RegentCopyButton(code, style: .compactPill).fixedSize(horizontal: true, vertical: false).accessibilityLabel("Copy code block")
+                RegentCopyButton(code, style: .compactPill)
+                    .environment(\.colorScheme, .dark)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("Copy code block")
             }
-            .textSelection(.disabled).padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.xxs)
-            .overlay(alignment: .bottom) { RegentDivider(tone: .border) }
+            .textSelection(.disabled)
+            .padding(.horizontal, RegentSpacing.cardInset)
+            .padding(.vertical, RegentSpacing.xs)
+            .overlay(alignment: .bottom) { Rectangle().fill(Color.yukonMineralRule).frame(height: 1) }
+
             ScrollView(.horizontal, showsIndicators: true) {
-                Text(verbatim: code).font(.regentMono(13, relativeTo: .callout)).foregroundStyle(Color.regentProse).lineSpacing(3).padding(RegentSpacing.cardInset)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(maxWidth: .infinity, alignment: .leading).regentCard(padding: 0).clipped()
+                Text(verbatim: code)
+                    .font(.regentMono(13, relativeTo: .callout))
+                    .foregroundStyle(Color.yukonOnMineral)
+                    .lineSpacing(3)
+                    .padding(RegentSpacing.cardInset)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .yukonMineralCard(.carbon, padding: 0)
+        .clipped()
     }
 }

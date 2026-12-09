@@ -27,6 +27,18 @@ struct SettingsView: View {
                 }
 
                 RegentSection {
+                    VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                        RegentPillPicker(RegentAppearanceMode.allCases, selection: $prefs.appearanceMode) { $0.label }
+                        Text(preferences.appearanceMode.summary)
+                            .font(.regentBody(12, relativeTo: .caption))
+                            .foregroundStyle(Color.regentTextMuted)
+                    }
+                    .padding(.vertical, RegentSpacing.xxs)
+                } header: {
+                    Label("Appearance", systemImage: "square.grid.2x2")
+                }
+
+                RegentSection {
                     RegentUniversalPrivacyToggleCard(controller: model.universalPrivacy).listRowInsets(RegentListInsets.buttonRow).listRowBackground(Color.clear)
                     Toggle(isOn: $prefs.requireBiometricForSigning) {
                         Label("Require \(RegentBiometricGate.hardwareLabel) to sign", systemImage: RegentBiometricGate.hardwareSymbol)

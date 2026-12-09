@@ -15,10 +15,19 @@ struct AgentsTabView: View {
     @Environment(AgentsStore.self) private var agentsStore
     @Environment(CloakCompanionStore.self) private var cloak
     @Environment(RegentPreferences.self) private var preferences
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var activeSheet: ActiveSheet?
     @State private var showingScreenshotSearch = false
     @State private var agentToRename: MobileAgent?
     @State private var renameDraft = ""
+
+    private var totalAgentsUSDCDisplay: String {
+        if preferences.hideBalances { return "••••" }
+        let micro = agentsStore.agents.reduce(UInt64(0)) { acc, agent in
+            acc + (agent.usdcBalance.flatMap { BaseUSDC.parse($0, allowZero: true)?.microUnits } ?? 0)
+        }
+        return BaseUSDC(microUnits: micro).formattedUSD
+    }
 
     var body: some View {
         NavigationStack {
@@ -27,32 +36,14 @@ struct AgentsTabView: View {
                     RegentConnectionBanner(posture: model.networkMonitor.posture, lastSyncedAt: wallet.lastSyncedAt)
                         .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
-                if writingPreviewCheckout != nil {
-                    RegentSection("Techtree") {
-                        NavigationLink { writingTrainingDestination } label: { Label("Tweet Writer", systemImage: "pencil.and.list.clipboard") }.accessibilityIdentifier("writing-training-open")
-                    }.unboxed()
-                } else {
-                    RegentSection("Techtree") {
-                        tweetWriterComingSoonRow
-                    }.unboxed()
+
+                // Yukon 2-column mineral bento for Cloak Desktop & Approved Folders
+                Section {
+                    desktopAndFoldersBento
+                        .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.xs, trailing: RegentSpacing.md))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                RegentSection("Cloak Desktop") {
-                    Button {
-                        router.present(cloak.isPairedAndConfirmed ? .controlDeck : .trioSetup)
-                    } label: {
-                        HStack(spacing: RegentSpacing.sm) {
-                            Label(cloak.isPairedAndConfirmed ? cloak.pairedDeviceName : "Pair Cloak Desktop & Web", systemImage: "laptopcomputer.and.iphone")
-                                .foregroundStyle(cloak.isPairedAndConfirmed ? Color.regentChrome : Color.regentChrome)
-                            Spacer(minLength: RegentSpacing.xs)
-                            Text(cloak.isPairedAndConfirmed ? cloak.activeRoute.shortLabel : "Guide")
-                                .font(.regentMono(11, relativeTo: .caption2))
-                                .foregroundStyle(cloak.isPairedAndConfirmed ? Color.regentSuccess : Color.regentTextMuted)
-                                .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
-                                .background(cloak.isPairedAndConfirmed ? Color.regentTintFill(Color.regentSuccess) : Color.regentTrack, in: Capsule())
-                        }
-                    }
-                    NavigationLink { ScreenshotSearchView().regentFastNavigation() } label: { Label("Find screenshots", systemImage: "photo.on.rectangle.angled") }.accessibilityIdentifier("screenshot-search-open")
-                }.unboxed()
 
                 if !wallet.isSignedIn {
                     emptyRow(title: "Agent wallets", detail: "Sign in to pair a Regent agent, track its Base balance, and receive its payment requests.", actionTitle: "Sign In") { router.present(.signIn) }
@@ -60,11 +51,22 @@ struct AgentsTabView: View {
                     emptyRow(title: "Pair your first agent", detail: "Connect an agent with a one-time SIWA code. You can also watch a Base address from the Add menu.", actionTitle: "Pair an Agent") { activeSheet = .pair }
                 } else {
                     if !agentsStore.agentBalancesAvailable {
-                        RegentSection {
-                            Label("Base USDC balances are temporarily unavailable; showing cached agent list.", systemImage: "exclamationmark.triangle").font(.regentBody(12)).foregroundStyle(Color.regentWarning)
-                        }.unboxed()
+                        Section {
+                            Label("Base USDC balances are temporarily unavailable; showing cached agent list.", systemImage: "exclamationmark.triangle")
+                                .font(.regentBody(12)).foregroundStyle(Color.regentWarning)
+                                .regentCard(padding: RegentSpacing.cardInset)
+                                .listRowInsets(EdgeInsets(top: RegentSpacing.xxs, leading: RegentSpacing.md, bottom: RegentSpacing.xxs, trailing: RegentSpacing.md))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
                     }
-                    RegentSection("Base wallets") {
+
+                    Section {
+                        agentsSwarmSummaryTile
+                            .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.xs, trailing: RegentSpacing.md))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+
                         ForEach(Array(agentsStore.agents.enumerated()), id: \.element.id) { index, agent in
                             AgentRowView(
                                 agent: agent, rank: index + 1, hideBalances: preferences.hideBalances,
@@ -74,9 +76,32 @@ struct AgentsTabView: View {
                                 onRename: { renameDraft = agent.name; agentToRename = agent },
                                 allowsChanges: router.allowsLiveActions,
                                 onRemove: { Task { try? await agentsStore.removeAgent(id: agent.id) } }
-                            ).equatable().listRowInsets(RegentListInsets.trailingAction)
+                            )
+                            .equatable()
+                            .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.xs, trailing: RegentSpacing.md))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                         }
-                    }.unboxed()
+                    } header: {
+                        Text("Base agent wallets").regentEyebrowStyle(12)
+                    }
+                    .listSectionSeparator(.hidden)
+                }
+
+                if writingPreviewCheckout != nil {
+                    RegentSection("Techtree") {
+                        NavigationLink { writingTrainingDestination } label: { Label("Tweet Writer", systemImage: "pencil.and.list.clipboard") }.accessibilityIdentifier("writing-training-open")
+                    }
+                } else {
+                    Section {
+                        tweetWriterComingSoonRow
+                            .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.md, trailing: RegentSpacing.md))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    } header: {
+                        Text("Techtree").regentEyebrowStyle(12)
+                    }
+                    .listSectionSeparator(.hidden)
                 }
             }
             .listStyle(.plain).regentGroupedList(.glows).regentFastNavigation()
@@ -124,8 +149,127 @@ struct AgentsTabView: View {
         }
     }
 
+    private var desktopAndFoldersBento: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: RegentSpacing.sm))
+            : AnyLayout(HStackLayout(spacing: RegentSpacing.sm))
+
+        return layout {
+            Button {
+                router.present(cloak.isPairedAndConfirmed ? .controlDeck : .trioSetup)
+            } label: {
+                VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                    HStack(alignment: .top) {
+                        Text("Cloak Desktop")
+                            .font(.regentMono(10, relativeTo: .caption2))
+                            .foregroundStyle(Color.yukonOnMineralMuted)
+                        Spacer(minLength: RegentSpacing.xxs)
+                        YukonTelemetryGraphic(motif: .radarRing, size: CGSize(width: 26, height: 26))
+                    }
+                    Text(cloak.isPairedAndConfirmed ? cloak.pairedDeviceName : "Pair Cloak & Web")
+                        .font(.regentSemiBold(15, relativeTo: .callout))
+                        .foregroundStyle(Color.yukonOnMineral)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                    Spacer(minLength: RegentSpacing.xxs)
+                    HStack {
+                        Text(cloak.isPairedAndConfirmed ? cloak.activeRoute.shortLabel : "3-step guide")
+                            .font(.regentMono(10, relativeTo: .caption2))
+                            .foregroundStyle(Color.yukonOnMineralSubtle)
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right")
+                            .font(.regentIconMicroBold)
+                            .foregroundStyle(Color.yukonOnMineralMuted)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+                .yukonMineralCard(.cerulean, padding: RegentSpacing.cardInset)
+            }
+            .buttonStyle(RegentPressScaleButtonStyle())
+
+            Button {
+                showingScreenshotSearch = true
+            } label: {
+                VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                    HStack(alignment: .top) {
+                        Text("Approved folders")
+                            .font(.regentMono(10, relativeTo: .caption2))
+                            .foregroundStyle(Color.yukonOnMineralMuted)
+                        Spacer(minLength: RegentSpacing.xxs)
+                        YukonTelemetryGraphic(motif: .matrixGrid(active: 6, spark: 2), size: CGSize(width: 26, height: 26))
+                    }
+                    Text("Find Screenshots")
+                        .font(.regentSemiBold(15, relativeTo: .callout))
+                        .foregroundStyle(Color.yukonOnMineral)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                    Spacer(minLength: RegentSpacing.xxs)
+                    HStack {
+                        Text("local · ocr")
+                            .font(.regentMono(10, relativeTo: .caption2))
+                            .foregroundStyle(Color.yukonOnMineralSubtle)
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right")
+                            .font(.regentIconMicroBold)
+                            .foregroundStyle(Color.yukonOnMineralMuted)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+                .yukonMineralCard(.steel, padding: RegentSpacing.cardInset)
+            }
+            .buttonStyle(RegentPressScaleButtonStyle())
+            .accessibilityIdentifier("screenshot-search-open")
+        }
+    }
+
+    private var agentsSwarmSummaryTile: some View {
+        let count = agentsStore.agents.count
+        return VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+            HStack(alignment: .center) {
+                Text("SIWA Agent Fleet")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.yukonOnMineralMuted)
+                Spacer(minLength: RegentSpacing.xs)
+                YukonTelemetryGraphic(motif: .matrixGrid(active: min(9, max(3, count * 2 + 1)), spark: min(3, max(1, count))), size: CGSize(width: 30, height: 24))
+            }
+            HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.sm) {
+                Text("\(count)")
+                    .font(.regentNumeral(34, relativeTo: .largeTitle))
+                    .tracking(-0.8)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.yukonOnMineral)
+                Text(count == 1 ? "active agent" : "active agents")
+                    .font(.regentMedium(15, relativeTo: .callout))
+                    .foregroundStyle(Color.yukonOnMineralMuted)
+                Spacer(minLength: RegentSpacing.xs)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(totalAgentsUSDCDisplay)
+                        .font(.regentNumeral(18, relativeTo: .headline))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.yukonOnMineral)
+                    Text("total USDC")
+                        .font(.regentMono(10, relativeTo: .caption2))
+                        .foregroundStyle(Color.yukonOnMineralSubtle)
+                }
+            }
+            Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+            HStack {
+                Text("Owner-guarded Base spend limits")
+                    .font(.regentBody(12, relativeTo: .caption))
+                    .foregroundStyle(Color.yukonOnMineralMuted)
+                Spacer(minLength: RegentSpacing.xs)
+                Text("siwa.regents.sh")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.yukonOnMineralSubtle)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .yukonMineralCard(.terracotta, padding: RegentSpacing.md)
+    }
+
     private var tweetWriterComingSoonRow: some View {
-        VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+        let shape = RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: RegentSpacing.xs) {
             HStack(spacing: RegentSpacing.sm) {
                 Image(systemName: "pencil.and.list.clipboard")
                     .font(.regentIconMedium)
@@ -146,8 +290,10 @@ struct AgentsTabView: View {
                 .foregroundStyle(Color.regentTextMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, RegentSpacing.xs)
-        .opacity(0.72)
+        .padding(RegentSpacing.content)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.regentSurfaceMuted, in: shape)
+        .overlay(shape.strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4])).foregroundStyle(Color.regentBorder))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Tweet Writer, coming soon. Trains a personal writing model from your best posts so your local AI writes in your exact voice on-device. Payments are not live yet.")
     }
@@ -231,13 +377,18 @@ private struct AgentRowView: View, Equatable {
             }.accessibilityElement(children: .combine)
             Menu { actions } label: { Image(systemName: "ellipsis").font(.regentIconAction).foregroundStyle(Color.regentChrome).frame(minWidth: 44, minHeight: 44) }
                 .accessibilityLabel("Actions for \(agent.name)")
-        }.padding(.vertical, RegentSpacing.sm).frame(minHeight: 79).contentShape(Rectangle()).contextMenu { actions }
+        }.regentCard(padding: RegentSpacing.content).contentShape(Rectangle()).contextMenu { actions }
             .swipeActions(edge: .trailing) { if allowsChanges { Button("Remove", role: .destructive, action: onRemove) }; Button("Send", action: onSendUSDC).tint(chapter.key) }
             .sensoryFeedback(.success, trigger: copies)
     }
 
     private var rankLabel: some View {
-        Text(rank, format: .number.precision(.integerLength(2))).font(.regentEyebrow(15, relativeTo: .subheadline)).foregroundStyle(.regentKeyMuted).monospacedDigit().accessibilityHidden(true)
+        Text(rank, format: .number.precision(.integerLength(2)))
+            .font(.regentMono(12, relativeTo: .caption))
+            .foregroundStyle(Color.regentTextMuted)
+            .monospacedDigit()
+            .frame(width: 24, alignment: .leading)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var actions: some View {

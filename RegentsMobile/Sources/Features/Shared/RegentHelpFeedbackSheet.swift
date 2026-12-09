@@ -48,7 +48,7 @@ struct RegentHelpButton: View {
         } label: {
             Image(systemName: "questionmark")
                 .font(.regentIconMicroBold)
-                .foregroundStyle(Color.regentTextMuted)
+                .foregroundStyle(Color.regentChrome)
                 .frame(width: 24, height: 24)
                 .background(Color.regentSurface, in: Circle())
                 .overlay(Circle().stroke(Color.regentBorder, lineWidth: 1))

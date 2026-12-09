@@ -124,27 +124,64 @@ struct CloakControlDeckSheet: View {
     }
 
     private var localRuntimeSection: some View {
-        RegentSection("Local Runtime") {
+        Section {
             VStack(alignment: .leading, spacing: RegentSpacing.cardInset) {
                 RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
-                    HStack(spacing: RegentSpacing.sm) {
-                        Image(systemName: snap.phase.hasLoadedWeights ? "cpu.fill" : "cpu").font(.regentIconLarge).foregroundStyle(phaseColor).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace)).symbolEffect(.pulse, options: .nonRepeating, isActive: !reduceMotion && snap.phase == .loading)
-                            .frame(width: 40, height: 40).background(Color.regentTintFill(phaseColor), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
-                        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) { Text("Inkling 2 Mini").font(.regentDisplay(20, relativeTo: .title3)).fixedSize(horizontal: false, vertical: true).foregroundStyle(.regentText); Text(snap.phase.label).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(phaseColor) }
+                    VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                        Text("Apple Silicon MLX · \(snap.phase.label)")
+                            .font(.regentMono(11, relativeTo: .caption2))
+                            .foregroundStyle(Color.yukonOnMineralMuted)
+                        Text("Inkling 2 Mini")
+                            .font(.regentDisplay(21, relativeTo: .title3))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(Color.yukonOnMineral)
                     }
                 } trailing: {
-                    Text(snap.thermalLabel).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(thermalColor).lineLimit(1).fixedSize(horizontal: true, vertical: false).padding(.horizontal, RegentSpacing.compact).padding(.vertical, RegentSpacing.xxs).background(Color.regentTintFill(thermalColor), in: Capsule())
+                    HStack(spacing: RegentSpacing.xs) {
+                        Circle().fill(snap.thermalLabel == "Nominal" ? Color.yukonSpark : Color.white).frame(width: 6, height: 6)
+                        Text(snap.thermalLabel)
+                            .font(.regentMono(10, relativeTo: .caption2))
+                            .foregroundStyle(Color.yukonOnMineral)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.horizontal, RegentSpacing.compact)
+                    .padding(.vertical, RegentSpacing.xxs)
+                    .background(Color.white.opacity(0.16), in: Capsule())
                 }
                 ViewThatFits(in: .horizontal) { HStack(spacing: RegentSpacing.md) { memoryGauge; telemetryReadings }; VStack(spacing: RegentSpacing.md) { memoryGauge; telemetryReadings } }.frame(maxWidth: .infinity)
                 if chat.telemetryHistory.count >= 2 { RuntimeTelemetrySparkline(points: chat.telemetryHistory) }
                 let controls = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: RegentSpacing.compact)) : AnyLayout(HStackLayout(spacing: RegentSpacing.compact))
                 controls {
                     if snap.phase.hasLoadedWeights {
-                        Button { commandCount += 1; Task { await chat.ejectLocalModel() } } label: { Label("Eject RAM", systemImage: "eject.fill") }.buttonStyle(RegentSecondaryButtonStyle())
-                        Button { commandCount += 1; Task { await chat.clearLocalKVCache() } } label: { Label("Clear KV", systemImage: "trash") }.buttonStyle(RegentSecondaryButtonStyle())
-                    } else { InklingWarmUpControl().buttonStyle(RegentPrimaryButtonStyle()).disabled(!chat.hardwareStatus.isSimulatorMock && (!chat.hardwareStatus.canRunOnDevice || !chat.modelInstallState.isInstalled)) }
+                        Button { commandCount += 1; Task { await chat.ejectLocalModel() } } label: {
+                            Label("Eject RAM", systemImage: "eject.fill")
+                                .font(.regentSemiBold(13, relativeTo: .footnote))
+                                .foregroundStyle(Color.yukonOnMineral)
+                                .frame(maxWidth: .infinity, minHeight: 42)
+                                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                        }.buttonStyle(RegentPressScaleButtonStyle())
+                        Button { commandCount += 1; Task { await chat.clearLocalKVCache() } } label: {
+                            Label("Clear KV", systemImage: "trash")
+                                .font(.regentSemiBold(13, relativeTo: .footnote))
+                                .foregroundStyle(Color.yukonOnMineral)
+                                .frame(maxWidth: .infinity, minHeight: 42)
+                                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                        }.buttonStyle(RegentPressScaleButtonStyle())
+                    } else {
+                        InklingWarmUpControl()
+                            .environment(\.colorScheme, .dark)
+                            .buttonStyle(RegentPrimaryButtonStyle())
+                            .disabled(!chat.hardwareStatus.isSimulatorMock && (!chat.hardwareStatus.canRunOnDevice || !chat.modelInstallState.isInstalled))
+                    }
                 }
-            }.padding(.vertical, RegentSpacing.compact)
+            }
+            .yukonMineralCard(.steel, padding: RegentSpacing.md)
+            .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: 0, bottom: RegentSpacing.xs, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        } header: {
+            Text("Local Runtime").regentEyebrowStyle(12)
         }
     }
 
@@ -393,33 +430,37 @@ struct CloakControlDeckSheet: View {
     }
 
     private var memoryGauge: some View {
-        let cap = max(snap.physicalMemoryGB, 0.01), active = min(max(snap.footprintCurrentGB / cap, 0), 1), peak = min(max(snap.footprintPeakGB / cap, 0), 1), stroke = StrokeStyle(lineWidth: 9, lineCap: .round)
+        let cap = max(snap.physicalMemoryGB, 0.01), active = min(max(snap.footprintCurrentGB / cap, 0), 1), peak = min(max(snap.footprintPeakGB / cap, 0), 1), stroke = StrokeStyle(lineWidth: 7, lineCap: .round)
         return VStack(spacing: RegentSpacing.xxxs) {
             ZStack {
-                Circle().trim(from: 0, to: 0.75).stroke(Color.regentTrack, style: stroke)
-                Circle().trim(from: 0, to: 0.75 * active).stroke(memoryColor, style: stroke)
-                Circle().trim(from: max(0, 0.75 * peak - 0.002), to: min(0.75, 0.75 * peak + 0.002)).stroke(.regentText, lineWidth: 13)
-            }.rotationEffect(.degrees(135)).frame(width: min(dialSize, 220), height: min(dialSize, 220)).overlay {
+                Circle().trim(from: 0, to: 0.75).stroke(Color.white.opacity(0.18), style: stroke)
+                Circle().trim(from: 0, to: 0.75 * active).stroke(Color.white, style: stroke)
+                Circle().trim(from: max(0, 0.75 * peak - 0.004), to: min(0.75, 0.75 * peak + 0.004)).stroke(Color.yukonSpark, lineWidth: 11)
+            }.rotationEffect(.degrees(135)).frame(width: min(dialSize, 200), height: min(dialSize, 200)).overlay {
                 VStack(spacing: RegentSpacing.xxxs) {
-                    Text(snap.footprintCurrentGB, format: .number.precision(.fractionLength(2))).font(.regentNumeral(32, relativeTo: .title)).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
-                    Text("GB active").font(.regentBody(12, relativeTo: .caption))
+                    Text(snap.footprintCurrentGB, format: .number.precision(.fractionLength(2))).font(.regentNumeral(30, relativeTo: .title)).foregroundStyle(Color.yukonOnMineral).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
+                    Text("GB active").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.yukonOnMineralMuted)
                 }.lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, RegentSpacing.cardInset)
             }
-            Text(String(format: "%.2f GB peak", snap.footprintPeakGB)).font(.regentBody(12, relativeTo: .caption).monospacedDigit()).foregroundStyle(Color.regentTextMuted)
-            Text(String(format: "of %.1f GB RAM", snap.physicalMemoryGB)).font(.regentBody(11, relativeTo: .caption2).monospacedDigit()).foregroundStyle(Color.regentTextMuted)
+            Text(String(format: "%.2f GB peak · of %.1f GB", snap.footprintPeakGB, snap.physicalMemoryGB)).font(.regentMono(10, relativeTo: .caption2).monospacedDigit()).foregroundStyle(Color.yukonOnMineralSubtle)
         }.animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: active).animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: peak)
             .accessibilityElement(children: .ignore).accessibilityLabel(String(format: "Memory, %.2f gigabytes active, %.2f peak of %.1f gigabytes", snap.footprintCurrentGB, snap.footprintPeakGB, snap.physicalMemoryGB))
     }
 
     private var telemetryReadings: some View {
-        RegentHairlines {
+        VStack(spacing: 0) {
             telemetryStat("KV Cache", value: "\(snap.kvCacheTokens.formatted()) tok")
+            Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
             telemetryStat("Decode", value: snap.lastTokensPerSecond.map { String(format: "%.1f tok/s", $0) } ?? "—")
+            Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
             telemetryStat("Expert Hit", value: snap.coldExpertHitRate.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
         }
     }
     private func telemetryStat(_ title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) { Text(title).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted); Text(value).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText()).font(.regentNumeral(20, relativeTo: .title3)).foregroundStyle(.regentText) }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, RegentSpacing.compact)
+        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+            Text(title).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.yukonOnMineralSubtle)
+            Text(value).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText()).font(.regentNumeral(19, relativeTo: .title3)).foregroundStyle(Color.yukonOnMineral)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, RegentSpacing.compact)
     }
 
     private var phaseColor: Color { switch snap.phase { case .ready: .regentSuccess; case .generating, .preparingPrompt, .loading: chapter.key; case .unloaded: .regentTextMuted; case .failed: .regentError } }
@@ -441,23 +482,16 @@ struct CloakControlDeckSheet: View {
 
 private struct RuntimeTelemetrySparkline: View {
     let points: [ChatStore.RuntimeTelemetryPoint]
-    @Environment(\.regentChapter) private var chapter
     private var latestRate: Double { points.last?.tokensPerSecond ?? 0 }
     private var peakRate: Double { points.map(\.tokensPerSecond).max() ?? 0 }
     var body: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-            HStack(alignment: .firstTextBaseline) { Text("Throughput").font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted); Spacer(); Text(String(format: "%.1f tok/s · peak %.1f", latestRate, peakRate)).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(.regentAccent).monospacedDigit() }
-            Canvas { context, size in
-                guard points.count >= 2, size.width > 4, size.height > 4 else { return }
-                let rates = points.map(\.tokensPerSecond), minVal = max(0, (rates.min() ?? 0) * 0.82), maxVal = max(minVal + 2.0, (rates.max() ?? 10) * 1.12), range = maxVal - minVal, insetX: CGFloat = 4, usableW = max(1, size.width - insetX * 2), insetTop: CGFloat = 5, usableH = max(1, size.height - insetTop - 4)
-                for frac in [0.25, 0.5, 0.75] { let y = insetTop + usableH * CGFloat(frac); var g = Path(); g.move(to: CGPoint(x: insetX, y: y)); g.addLine(to: CGPoint(x: size.width - insetX, y: y)); context.stroke(g, with: .color(Color.regentChrome.opacity(RegentOpacity.subtleGrid)), lineWidth: RegentSpacing.hairline) }
-                let coords = rates.enumerated().map { CGPoint(x: insetX + usableW * CGFloat($0) / CGFloat(rates.count - 1), y: insetTop + usableH * CGFloat(1.0 - ($1 - minVal) / range)) }
-                var line = Path(); line.move(to: coords[0]); for i in 1..<coords.count { line.addQuadCurve(to: CGPoint(x: (coords[i - 1].x + coords[i].x) * 0.5, y: (coords[i - 1].y + coords[i].y) * 0.5), control: coords[i - 1]) }; if let last = coords.last { line.addLine(to: last) }
-                var area = line; if let last = coords.last, let first = coords.first { area.addLine(to: CGPoint(x: last.x, y: size.height)); area.addLine(to: CGPoint(x: first.x, y: size.height)); area.closeSubpath() }
-                context.fill(area, with: .linearGradient(Gradient(colors: [chapter.key.opacity(RegentOpacity.sparklineArea), chapter.key.opacity(0)]), startPoint: CGPoint(x: 0, y: insetTop), endPoint: CGPoint(x: 0, y: size.height)))
-                context.stroke(line, with: .color(chapter.key), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                if let last = coords.last { context.fill(Path(ellipseIn: CGRect(x: last.x - 3.5, y: last.y - 3.5, width: 7, height: 7)), with: .color(chapter.key)) }
-            }.frame(height: 52).accessibilityHidden(true)
+            HStack(alignment: .firstTextBaseline) {
+                Text("Throughput over time").font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.yukonOnMineralSubtle)
+                Spacer()
+                Text(String(format: "%.1f tok/s · peak %.1f", latestRate, peakRate)).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.yukonOnMineral).monospacedDigit()
+            }
+            YukonTelemetryGraphic(motif: .steppedCurve(points.map(\.tokensPerSecond)), height: 52)
         }.padding(.vertical, RegentSpacing.xs).accessibilityElement(children: .ignore).accessibilityLabel(String(format: "Decode throughput %.1f tokens per second, peak %.1f", latestRate, peakRate))
     }
 }

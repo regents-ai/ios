@@ -155,14 +155,36 @@ struct RegentTransferSheet: View {
     private func paymentRequestBody(_ request: MobilePaymentRequest) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: RegentSpacing.lg) {
-                VStack(spacing: RegentSpacing.sm) {
-                    Label("Base Mainnet", systemImage: "shield.lefthalf.filled").regentEyebrowStyle(14)
+                VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                    HStack(alignment: .center) {
+                        Text("Base Mainnet · Agent Request")
+                            .font(.regentMono(11, relativeTo: .caption2))
+                            .foregroundStyle(Color.yukonOnMineralMuted)
+                        Spacer(minLength: RegentSpacing.xs)
+                        YukonTelemetryGraphic(motif: .signalBars([0.92, 0.70, 0.44]), size: CGSize(width: 28, height: 22))
+                    }
                     HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
-                        Text("$\(request.amount)").font(.regentNumeral(64, relativeTo: .largeTitle)).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText()).lineLimit(1).minimumScaleFactor(0.3)
-                        Text("USDC").font(.regentNumeral(20, relativeTo: .title3)).fixedSize()
-                    }.foregroundStyle(.regentAccent).accessibilityElement(children: .combine)
-                    Text("Requested by \(request.agentName)").font(.regentBody(14)).foregroundStyle(Color.regentTextMuted).multilineTextAlignment(.center)
-                }.frame(maxWidth: .infinity).padding(.vertical, RegentSpacing.md)
+                        Text("$\(request.amount)")
+                            .font(.regentNumeral(44, relativeTo: .largeTitle))
+                            .tracking(-0.8)
+                            .monospacedDigit()
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.4)
+                        Text("USDC")
+                            .font(.regentMono(14, relativeTo: .subheadline))
+                            .foregroundStyle(Color.yukonOnMineralMuted)
+                            .fixedSize()
+                    }
+                    .foregroundStyle(Color.yukonOnMineral)
+                    .accessibilityElement(children: .combine)
+                    Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+                    Text("Requested by \(request.agentName)")
+                        .font(.regentBody(13, relativeTo: .footnote))
+                        .foregroundStyle(Color.yukonOnMineralMuted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .yukonMineralCard(request.status == .paid ? .forest : (request.status == .waiting ? .ochre : .carbon), padding: RegentSpacing.md)
                 RegentHairlines {
                     RegentFactRow("Status", value: request.status.label); RegentFactRow("Recipient", value: request.to, mono: true); RegentFactRow("Agent Wallet", value: request.agentWallet, mono: true)
                     if !request.note.isEmpty { RegentFactRow("Note", value: request.note) }; if let txHash = request.txHash { RegentFactRow("Transaction", value: txHash, mono: true) }

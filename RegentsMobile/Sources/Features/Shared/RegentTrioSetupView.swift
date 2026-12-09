@@ -56,51 +56,45 @@ struct RegentTrioSetupCard: View {
     var body: some View {
         if shouldShow {
             VStack(alignment: .leading, spacing: RegentSpacing.sm) {
-                HStack(alignment: .top, spacing: RegentSpacing.xs) {
-                    Image(systemName: "laptopcomputer.and.iphone")
-                        .font(.regentIconMedium)
-                        .foregroundStyle(chapter.key)
-                        .frame(width: 30, height: 30)
-                        .background(Color.regentTintFill(chapter.key), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
-                        .accessibilityHidden(true)
-
+                HStack(alignment: .top, spacing: RegentSpacing.sm) {
                     VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                         HStack(spacing: RegentSpacing.xs) {
-                            Text("Connect Phone, Desktop & Web")
-                                .font(.regentSemiBold(14, relativeTo: .callout))
-                                .foregroundStyle(Color.regentChrome)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text("\(connectedCount)/3")
-                                .font(.regentMono(10, relativeTo: .caption2))
-                                .foregroundStyle(chapter.key)
-                                .padding(.horizontal, RegentSpacing.xs)
-                                .padding(.vertical, RegentSpacing.xxxs)
-                                .background(Color.regentTintFill(chapter.key), in: Capsule())
+                            Text("Three-device mesh · \(connectedCount)/3")
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(Color.yukonOnMineralMuted)
                         }
+                        Text("Connect Phone, Desktop & Web")
+                            .font(.regentSemiBold(16, relativeTo: .headline))
+                            .foregroundStyle(Color.yukonOnMineral)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(compact
                              ? "Pair Cloak Desktop and regents.sh to share local models, chats, and Face ID approvals. Optional."
                              : "Pair Cloak Desktop (Mac, Windows, or Linux) and regents.sh so your local models, private chats, and Face ID approvals work across all three. Optional — skip anytime.")
                             .font(.regentBody(12, relativeTo: .caption))
-                            .foregroundStyle(Color.regentTextMuted)
+                            .foregroundStyle(Color.yukonOnMineralMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     Spacer(minLength: 0)
 
-                    Button {
-                        preferences.dismissedTrioSetupGuide = true
-                        router.showToast("Setup guide hidden. Reopen anytime from Control Deck or ? Help.")
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.regentIconMicroBold)
-                            .foregroundStyle(Color.regentTextMuted)
-                            .frame(width: 28, height: 28)
-                            .background(Color.regentTrack, in: Circle())
-                            .frame(minWidth: 36, minHeight: 36)
-                            .contentShape(Rectangle())
+                    VStack(alignment: .trailing, spacing: RegentSpacing.xs) {
+                        Button {
+                            preferences.dismissedTrioSetupGuide = true
+                            router.showToast("Setup guide hidden. Reopen anytime from Control Deck or ? Help.")
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.regentIconMicroBold)
+                                .foregroundStyle(Color.yukonOnMineralMuted)
+                                .frame(width: 26, height: 26)
+                                .background(Color.white.opacity(0.14), in: Circle())
+                                .frame(minWidth: 36, minHeight: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RegentPressScaleButtonStyle())
+                        .accessibilityLabel("Dismiss setup guide")
+
+                        YukonTelemetryGraphic(motif: .triangleNodes, size: CGSize(width: 28, height: 24))
                     }
-                    .buttonStyle(RegentPressScaleButtonStyle())
-                    .accessibilityLabel("Dismiss setup guide")
                 }
 
                 HStack(spacing: RegentSpacing.xs) {
@@ -115,11 +109,11 @@ struct RegentTrioSetupCard: View {
                     } label: {
                         Label(primaryCTATitle, systemImage: primaryCTASymbol)
                             .font(.regentSemiBold(13, relativeTo: .footnote))
-                            .foregroundStyle(Color.regentOnChrome)
+                            .foregroundStyle(YukonTileTone.indigo.bottomColor)
                             .padding(.horizontal, RegentSpacing.content)
                             .frame(minHeight: 38)
                             .frame(maxWidth: .infinity)
-                            .background(Color.regentChrome, in: Capsule())
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
 
@@ -128,33 +122,33 @@ struct RegentTrioSetupCard: View {
                     } label: {
                         Label("Scan QR", systemImage: "qrcode.viewfinder")
                             .font(.regentSemiBold(13, relativeTo: .footnote))
-                            .foregroundStyle(Color.regentChrome)
+                            .foregroundStyle(Color.yukonOnMineral)
                             .padding(.horizontal, RegentSpacing.content)
                             .frame(minHeight: 38)
-                            .background(Color.regentTrack, in: Capsule())
+                            .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .accessibilityLabel("Scan pairing or sign-in QR code")
                 }
             }
-            .regentCard(padding: RegentSpacing.cardInset)
+            .yukonMineralCard(.indigo, padding: RegentSpacing.md)
             .accessibilityElement(children: .contain)
         }
     }
 
     private func stepPill(title: String, connected: Bool) -> some View {
         HStack(spacing: RegentSpacing.xxs) {
-            Image(systemName: connected ? "checkmark.circle.fill" : "circle")
-                .font(.regentIconMicroBold)
-                .foregroundStyle(connected ? Color.regentSuccess : Color.regentTextMuted)
+            Circle()
+                .fill(connected ? Color.yukonSpark : Color.white.opacity(0.35))
+                .frame(width: 6, height: 6)
             Text(title)
                 .font(.regentMono(11, relativeTo: .caption2))
-                .foregroundStyle(connected ? Color.regentChrome : Color.regentTextMuted)
+                .foregroundStyle(connected ? Color.yukonOnMineral : Color.yukonOnMineralMuted)
                 .lineLimit(1)
         }
         .padding(.horizontal, RegentSpacing.compact)
         .padding(.vertical, RegentSpacing.xxs)
-        .background(connected ? Color.regentTintFill(Color.regentSuccess) : Color.regentTrack, in: Capsule())
+        .background(Color.white.opacity(connected ? 0.20 : 0.10), in: Capsule())
     }
 }
 

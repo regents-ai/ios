@@ -46,12 +46,18 @@ struct SignInView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: RegentSpacing.lg) {
-                    VStack(spacing: RegentSpacing.sm) {
-                        RegentEmblem().fill(.regentAccent).frame(width: 40, height: 24).padding(.bottom, RegentSpacing.xs).accessibilityHidden(true)
-                        Text(stepTitle).font(.regentDisplay(24)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                        Text(instructions).font(.regentBody(16)).lineSpacing(1.2).foregroundStyle(.regentKeyMuted)
-                            .multilineTextAlignment(.center).frame(maxWidth: 300).fixedSize(horizontal: false, vertical: true)
-                    }.frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                        HStack {
+                            RegentEmblem().fill(YukonTileTone.indigo.topColor).frame(width: 32, height: 19).accessibilityHidden(true)
+                            Spacer()
+                            Circle().fill(Color.yukonSpark).frame(width: 7, height: 7).accessibilityHidden(true)
+                        }
+                        Text(stepTitle).font(.regentDisplay(24)).tracking(-0.5).foregroundStyle(Color.regentChrome).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                        Text(instructions).font(.regentBody(15)).lineSpacing(2).foregroundStyle(Color.regentTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .regentCard(padding: RegentSpacing.md)
 
                     if showsForm {
                         if codeSent { verificationEntry.transition(RegentMotion.transition(reduceMotion: reduceMotion)) }
@@ -132,14 +138,13 @@ struct SignInView: View {
     private var scanQRButton: some View {
         Button { localError = nil; activeSheet = .qrScanner } label: {
             HStack(spacing: RegentSpacing.cardInset) {
-                Image(systemName: "qrcode.viewfinder").font(.regentIconAction).foregroundStyle(chapter.key)
-                    .frame(width: 44, height: 44).background(Color.regentTintFill(chapter.key), in: Circle()).accessibilityHidden(true)
+                YukonTelemetryGraphic(motif: .triangleNodes, size: CGSize(width: 34, height: 28))
                 VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                    Text("Scan QR from Cloak or regents.sh").font(.regentSemiBold(15, relativeTo: .callout)).foregroundStyle(Color.regentChrome).fixedSize(horizontal: false, vertical: true)
-                    Text("Link a desktop session, Cloak Desktop, or agent instantly").font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
+                    Text("Scan QR from Cloak or regents.sh").font(.regentSemiBold(15, relativeTo: .callout)).foregroundStyle(Color.yukonOnMineral).fixedSize(horizontal: false, vertical: true)
+                    Text("Link a desktop session, Cloak Desktop, or agent instantly").font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.yukonOnMineralMuted).fixedSize(horizontal: false, vertical: true)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.regentIconSmallBold).foregroundStyle(Color.regentTextMuted).accessibilityHidden(true)
-            }.regentCard(padding: RegentSpacing.cardInset)
+                Image(systemName: "arrow.up.right").font(.regentIconSmallBold).foregroundStyle(Color.yukonOnMineralMuted).accessibilityHidden(true)
+            }.yukonMineralCard(.cerulean, padding: RegentSpacing.content)
         }.buttonStyle(RegentPressScaleButtonStyle()).disabled(isSubmitting)
             .accessibilityHint("Opens the camera to scan a Cloak Desktop invite or regents.sh sign-in QR code.")
     }

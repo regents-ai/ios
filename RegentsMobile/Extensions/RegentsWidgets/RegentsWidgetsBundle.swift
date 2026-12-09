@@ -4,17 +4,20 @@ import RegentsCore
 import SwiftUI
 import WidgetKit
 
-// MARK: - Canonical Extension Palette (Matches Regents Design System Dark Chapters)
+// MARK: - Canonical Extension Palette (Yukon Matte Mineral Tiles & Frontier Spark)
 
 private enum RegentsExtPalette {
-    static let bg = Color(red: 0x1C / 255.0, green: 0x1C / 255.0, blue: 0x1C / 255.0)
-    static let surface = Color(red: 0x24 / 255.0, green: 0x24 / 255.0, blue: 0x24 / 255.0)
-    static let lime = Color(red: 0xB6 / 255.0, green: 0xF3 / 255.0, blue: 0x52 / 255.0)
-    static let lilac = Color(red: 0xB8 / 255.0, green: 0xA8 / 255.0, blue: 0xFF / 255.0)
-    static let coral = Color(red: 0xFF / 255.0, green: 0x8A / 255.0, blue: 0x7A / 255.0)
-    static let mint = Color(red: 0xAB / 255.0, green: 0xFA / 255.0, blue: 0xF2 / 255.0)
-    static let error = Color(red: 0xE0 / 255.0, green: 0x5B / 255.0, blue: 0x8E / 255.0)
-    static let muted = Color.white.opacity(0.64)
+    static let forestTop = Color(red: 0x27 / 255.0, green: 0x62 / 255.0, blue: 0x43 / 255.0)
+    static let forestBottom = Color(red: 0x1B / 255.0, green: 0x51 / 255.0, blue: 0x35 / 255.0)
+    static let carbon = Color(red: 0x14 / 255.0, green: 0x14 / 255.0, blue: 0x18 / 255.0)
+    static let surfaceTranslucent = Color.white.opacity(0.14)
+    static let spark = Color(red: 0xF2 / 255.0, green: 0x7D / 255.0, blue: 0x52 / 255.0)
+    static let cerulean = Color(red: 0x5B / 255.0, green: 0xB3 / 255.0, blue: 0xD6 / 255.0)
+    static let pineLight = Color(red: 0x67 / 255.0, green: 0xCF / 255.0, blue: 0xA2 / 255.0)
+    static let crimson = Color(red: 0xEE / 255.0, green: 0x6E / 255.0, blue: 0x8E / 255.0)
+    static let muted = Color.white.opacity(0.72)
+
+    static let forestGradient = LinearGradient(colors: [forestTop, forestBottom], startPoint: .top, endPoint: .bottom)
 }
 
 // MARK: - Widget Bundle
@@ -61,7 +64,7 @@ struct RegentsWalletWidget: Widget {
         StaticConfiguration(kind: Self.kind, provider: RegentsWalletProvider()) { entry in
             RegentsWalletWidgetView(entry: entry)
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .containerBackground(RegentsExtPalette.bg, for: .widget)
+                .containerBackground(RegentsExtPalette.forestGradient, for: .widget)
         }
         .configurationDisplayName("Base Wallet & Agents")
         .description("Track Base USDC, agent requests, and on-device Inkling status — respecting Balance Privacy Shield.")
@@ -104,12 +107,12 @@ private struct RegentsWalletWidgetView: View {
 
     private var smallView: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Image(systemName: "shield.lefthalf.filled")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(RegentsExtPalette.lime)
-                Text("BASE WALLET")
-                    .font(.caption2.weight(.bold))
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(RegentsExtPalette.spark)
+                    .frame(width: 6, height: 6)
+                Text("Base Wallet")
+                    .font(.caption2.monospaced())
                     .foregroundStyle(RegentsExtPalette.muted)
                     .lineLimit(1)
                 Spacer()
@@ -123,15 +126,15 @@ private struct RegentsWalletWidgetView: View {
             Spacer(minLength: 2)
 
             Text(displayBalance)
-                .font(.system(size: 28, weight: .black, design: .rounded))
-                .foregroundStyle(RegentsExtPalette.lime)
+                .font(.system(size: 27, weight: .semibold, design: .default))
+                .foregroundStyle(.white)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.55)
 
             if snap.isSignedIn {
                 Text("Smart Account · USDC")
-                    .font(.caption2)
+                    .font(.caption2.monospaced())
                     .foregroundStyle(RegentsExtPalette.muted)
                     .lineLimit(1)
             }
@@ -140,25 +143,24 @@ private struct RegentsWalletWidgetView: View {
 
             if snap.waitingPaymentRequestCount > 0 {
                 HStack(spacing: 4) {
-                    Image(systemName: "bell.badge.fill")
-                        .font(.caption2)
+                    Circle().fill(RegentsExtPalette.spark).frame(width: 5, height: 5)
                     Text("\(snap.waitingPaymentRequestCount) pending")
                         .font(.caption2.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
-                .foregroundStyle(RegentsExtPalette.coral)
+                .foregroundStyle(.white)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(RegentsExtPalette.coral.opacity(0.16), in: Capsule())
+                .background(RegentsExtPalette.surfaceTranslucent, in: Capsule())
             } else {
                 HStack(spacing: 4) {
                     Circle()
-                        .fill(snap.inklingInstalled ? RegentsExtPalette.mint : RegentsExtPalette.lilac)
+                        .fill(snap.inklingInstalled ? RegentsExtPalette.spark : Color.white.opacity(0.5))
                         .frame(width: 6, height: 6)
                     Text(snap.inklingStatusLabel)
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color.white.opacity(0.85))
+                        .foregroundStyle(Color.white.opacity(0.88))
                         .lineLimit(1)
                 }
             }
@@ -171,17 +173,17 @@ private struct RegentsWalletWidgetView: View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
-                    Image(systemName: "shield.lefthalf.filled")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(RegentsExtPalette.lime)
-                    Text("BASE SMART ACCOUNT")
-                        .font(.caption2.weight(.bold))
+                    Circle()
+                        .fill(RegentsExtPalette.spark)
+                        .frame(width: 6, height: 6)
+                    Text("Base Smart Account")
+                        .font(.caption2.monospaced())
                         .foregroundStyle(RegentsExtPalette.muted)
                 }
 
                 Text(displayBalance)
-                    .font(.system(size: 32, weight: .black, design: .rounded))
-                    .foregroundStyle(RegentsExtPalette.lime)
+                    .font(.system(size: 30, weight: .semibold, design: .default))
+                    .foregroundStyle(.white)
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
@@ -197,7 +199,7 @@ private struct RegentsWalletWidgetView: View {
 
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(snap.inklingInstalled ? RegentsExtPalette.mint : RegentsExtPalette.lilac)
+                        .fill(snap.inklingInstalled ? RegentsExtPalette.spark : Color.white.opacity(0.5))
                         .frame(width: 6, height: 6)
                     Text(snap.inklingStatusLabel)
                         .font(.caption2.weight(.semibold))
@@ -211,19 +213,19 @@ private struct RegentsWalletWidgetView: View {
                 Link(destination: URL(string: "regentsmobile://requests")!) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 4) {
-                            Image(systemName: "bell.badge")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(snap.waitingPaymentRequestCount > 0 ? RegentsExtPalette.coral : RegentsExtPalette.muted)
+                            Circle()
+                                .fill(snap.waitingPaymentRequestCount > 0 ? RegentsExtPalette.spark : Color.white.opacity(0.45))
+                                .frame(width: 5, height: 5)
                             Text("Requests")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(Color.white.opacity(0.9))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
                         if snap.waitingPaymentRequestCount > 0 {
                             Text(snap.latestRequestSummary ?? "\(snap.waitingPaymentRequestCount) awaiting signature")
                                 .font(.caption2)
-                                .foregroundStyle(RegentsExtPalette.coral)
+                                .foregroundStyle(Color.white.opacity(0.86))
                                 .lineLimit(2)
                         } else {
                             Text("All caught up")
@@ -233,22 +235,22 @@ private struct RegentsWalletWidgetView: View {
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RegentsExtPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(RegentsExtPalette.surfaceTranslucent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
                 Link(destination: URL(string: "regentsmobile://chat?new=1")!) {
                     HStack(spacing: 5) {
-                        Image(systemName: "sparkles")
-                            .font(.caption2.weight(.bold))
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption2.weight(.semibold))
                         Text("Ask Inkling")
-                            .font(.caption2.weight(.bold))
+                            .font(.caption2.weight(.semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
-                    .foregroundStyle(RegentsExtPalette.bg)
+                    .foregroundStyle(RegentsExtPalette.forestBottom)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
-                    .background(RegentsExtPalette.lilac, in: Capsule())
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
             .frame(width: 126)
@@ -348,7 +350,7 @@ struct RegentsLiveActivityWidget: Widget {
                 }
             }
             .padding(14)
-            .activityBackgroundTint(RegentsExtPalette.bg)
+            .activityBackgroundTint(RegentsExtPalette.carbon)
             .activitySystemActionForegroundColor(accent)
             .widgetURL(URL(string: context.attributes.deepLinkURL))
         } dynamicIsland: { context in
@@ -418,11 +420,11 @@ struct RegentsLiveActivityWidget: Widget {
     }
 
     private func accentColor(for context: ActivityViewContext<RegentsLiveActivityAttributes>) -> Color {
-        if context.state.isComplete { return RegentsExtPalette.mint }
-        if context.state.isFailed { return RegentsExtPalette.error }
+        if context.state.isComplete { return RegentsExtPalette.pineLight }
+        if context.state.isFailed { return RegentsExtPalette.crimson }
         switch context.attributes.kind {
-        case .modelDownload: return RegentsExtPalette.lilac
-        case .rampSettlement: return RegentsExtPalette.lime
+        case .modelDownload: return RegentsExtPalette.cerulean
+        case .rampSettlement: return RegentsExtPalette.spark
         }
     }
 }

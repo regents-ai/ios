@@ -126,9 +126,9 @@ struct ChatDetailView: View {
                     if awayFromLatest, !followsLatest, thread.messages.last?.role == .assistant { hasUnreadReply = true }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if awayFromLatest && !followsLatest { jumpToLatestButton(proxy: proxy).padding(.trailing, RegentSpacing.md).padding(.bottom, RegentSpacing.xs).transition(.opacity) }
+                    if !thread.messages.isEmpty && awayFromLatest && !followsLatest { jumpToLatestButton(proxy: proxy).padding(.trailing, RegentSpacing.md).padding(.bottom, RegentSpacing.xs).transition(.opacity) }
                 }
-                .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: awayFromLatest && !followsLatest)
+                .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: !thread.messages.isEmpty && awayFromLatest && !followsLatest)
                 .onChange(of: thread.id) { followsLatest = true; hasUnreadReply = false }
             }
         }
@@ -290,7 +290,9 @@ private struct ChatComposerBar: View {
                                 .background(canSend ? Color.regentChrome : Color.regentTrack, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
                         }.buttonStyle(RegentPressScaleButtonStyle()).keyboardShortcut(.return, modifiers: .command).disabled(!canSend).accessibilityLabel("Send message")
                     }
-                }.background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
+                }.background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous))
+                 .overlay(RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous).strokeBorder(Color.regentBorder, lineWidth: 1))
+                 .shadow(color: Color.black.opacity(0.05), radius: 6, x: 0, y: 2)
             }
         }
         .padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.xs)
@@ -366,9 +368,14 @@ private struct ChatMessageRow: View, Equatable {
                 }
                 HStack {
                     Spacer(minLength: 44)
-                    Text(message.text.isEmpty ? "(Attachment only)" : message.text).font(.regentBody(16)).lineSpacing(1.2).foregroundStyle(Color.regentProse)
-                        .padding(.horizontal, RegentSpacing.content).padding(.vertical, RegentSpacing.sm)
-                        .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)).textSelection(.enabled)
+                    Text(message.text.isEmpty ? "(Attachment only)" : message.text)
+                        .font(.regentBody(15))
+                        .lineSpacing(2)
+                        .foregroundStyle(Color.yukonOnMineral)
+                        .padding(.horizontal, RegentSpacing.content)
+                        .padding(.vertical, RegentSpacing.sm)
+                        .background(YukonTileTone.carbon.gradient, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
+                        .textSelection(.enabled)
                         .contextMenu {
                             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
                             Button("Edit & Re-run", systemImage: "pencil") { onEditUserMessage(message) }
@@ -590,37 +597,118 @@ private struct OnDeviceDownloadBanner: View {
 
 private struct EmptyChatWelcomeView: View {
     let thread: ChatThread, hasLocalMemory: Bool, showSuggestions: Bool, onSelectPrompt: (String) -> Void
-    private var suggestions: [(symbol: String, prompt: String)] {
-        thread.toolsEnabled
-            ? [("creditcard", "Check my Base wallet balance"), ("cpu", "List my paired agents"), ("bell", "Show waiting payment requests")]
-            : [("lock.shield", "Compare local AI and private cloud"), ("chevron.left.forwardslash.chevron.right", "Write a rate limiter in Swift"), ("text.alignleft", "Explain how USDC approvals work")]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private struct PromptTile: Identifiable {
+        let id: String
+        let eyebrow: String
+        let title: String
+        let footer: String
+        let prompt: String
+        let tone: YukonTileTone
+        let motif: YukonTelemetryMotif
     }
+
+    private var promptTiles: [PromptTile] {
+        if thread.toolsEnabled {
+            return [
+                PromptTile(id: "balance", eyebrow: "Base Wallet", title: "Check my USDC balance", footer: "base · live", prompt: "Check my Base wallet balance", tone: .forest, motif: .steppedCurve([0.25, 0.42, 0.58, 0.72, 0.88])),
+                PromptTile(id: "agents", eyebrow: "SIWA Agents", title: "List my paired agents", footer: "siwa · keys", prompt: "List my paired agents", tone: .terracotta, motif: .matrixGrid(active: 6, spark: 2)),
+                PromptTile(id: "requests", eyebrow: "Approvals", title: "Show waiting requests", footer: "face id", prompt: "Show waiting payment requests", tone: .ochre, motif: .signalBars([0.92, 0.65, 0.40])),
+                PromptTile(id: "privacy", eyebrow: "Privacy", title: "Local AI vs private cloud", footer: "mlx · tee", prompt: "Compare local AI and private cloud", tone: .teal, motif: .radarRing),
+            ]
+        }
+        return [
+            PromptTile(id: "privacy", eyebrow: "Local · TEE", title: "Compare local AI and private cloud", footer: "inkling · tee", prompt: "Compare local AI and private cloud", tone: .teal, motif: .radarRing),
+            PromptTile(id: "swift", eyebrow: "Code · On-Device", title: "Write a rate limiter in Swift", footer: "0 bytes sent", prompt: "Write a rate limiter in Swift", tone: .cobalt, motif: .signalBars([0.90, 0.68, 0.46])),
+            PromptTile(id: "usdc", eyebrow: "Base USDC", title: "Explain how USDC approvals work", footer: "slide-to-sign", prompt: "Explain how USDC approvals work", tone: .terracotta, motif: .matrixGrid(active: 5, spark: 2)),
+            PromptTile(id: "summary", eyebrow: "Private Draft", title: "Summarize a dense technical paper", footer: "local · mlx", prompt: "Help me summarize key findings and open questions from a technical paper", tone: .steel, motif: .triangleNodes),
+        ]
+    }
+
     var body: some View {
-        VStack(spacing: RegentSpacing.lg) {
-            VStack(spacing: RegentSpacing.sm) {
-                RegentEmblem().foregroundStyle(.regentAccent).frame(width: 40, height: 24).padding(.bottom, RegentSpacing.xs).accessibilityHidden(true)
-                Text("Regents Chat").font(.regentDisplay(24)).foregroundStyle(.regentText).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
-                Text(thread.toolsEnabled ? "Explore your wallet, manage agents, and review payment drafts in one conversation." : "Think through a question on your iPhone, or choose a private cloud model.")
-                    .font(.regentBody(16)).lineSpacing(1.2).foregroundStyle(.regentKeyMuted).multilineTextAlignment(.center).frame(maxWidth: 300).fixedSize(horizontal: false, vertical: true)
-                if hasLocalMemory && !thread.route.privacyBoundary.leavesDevice {
-                    Label("Local memory active", systemImage: "memorychip").font(.regentMedium(12, relativeTo: .caption)).foregroundStyle(Color.regentSuccess)
-                        .padding(.horizontal, RegentSpacing.sm).padding(.vertical, RegentSpacing.xxs).background(Color.regentTintFill(Color.regentSuccess), in: Capsule())
+        VStack(alignment: .leading, spacing: RegentSpacing.md) {
+            // Pure white Yukon editorial statement block
+            VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                HStack(alignment: .center) {
+                    HStack(spacing: RegentSpacing.xs) {
+                        RegentEmblem().fill(YukonTileTone.indigo.topColor).frame(width: 24, height: 14).accessibilityHidden(true)
+                        Text("Regents")
+                            .font(.regentSemiBold(14, relativeTo: .callout))
+                            .foregroundStyle(Color.regentChrome)
+                    }
+                    Spacer(minLength: RegentSpacing.xs)
+                    HStack(spacing: RegentSpacing.xs) {
+                        Circle().fill(Color.yukonSpark).frame(width: 6, height: 6)
+                        Text(hasLocalMemory && !thread.route.privacyBoundary.leavesDevice ? "local memory" : "private ai")
+                            .font(.regentMono(11, relativeTo: .caption2))
+                            .foregroundStyle(Color.regentTextMuted)
+                    }
                 }
+                Text("Private AI on your iPhone, desktop, and cloud.")
+                    .font(.regentDisplay(22, relativeTo: .title2))
+                    .tracking(-0.5)
+                    .foregroundStyle(Color.regentChrome)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text(thread.toolsEnabled
+                     ? "Inspect your Base wallet, manage paired agents, and draft approvals in one thread."
+                     : "Think privately on-device with Inkling, stream from paired Cloak Desktop, or route through zero-retention cloud.")
+                    .font(.regentBody(13, relativeTo: .footnote))
+                    .lineSpacing(1.8)
+                    .foregroundStyle(Color.regentTextMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .regentCard(padding: RegentSpacing.md)
+
             if showSuggestions {
                 RegentTrioSetupCard(compact: true)
-                RegentHairlines {
-                    ForEach(suggestions, id: \.prompt) { item in
-                        Button { onSelectPrompt(item.prompt) } label: {
-                            HStack(spacing: RegentSpacing.sm) {
-                                Image(systemName: item.symbol).font(.regentIconMedium).foregroundStyle(.regentAccent).frame(width: 24)
-                                Text(item.prompt).font(.regentMedium(16, relativeTo: .callout)).foregroundStyle(.regentText).multilineTextAlignment(.leading)
-                                Spacer(minLength: 0); Image(systemName: "arrow.up.right").font(.regentIconSmallBold).foregroundStyle(Color.regentChrome)
-                            }.padding(.vertical, RegentSpacing.content)
-                        }.buttonStyle(RegentPressScaleButtonStyle()).accessibilityHint("Puts this question in your message to edit or send.")
+
+                let cols = typeSize.isAccessibilitySize
+                    ? [GridItem(.flexible())]
+                    : [GridItem(.flexible(), spacing: RegentSpacing.sm), GridItem(.flexible(), spacing: RegentSpacing.sm)]
+
+                LazyVGrid(columns: cols, spacing: RegentSpacing.sm) {
+                    ForEach(promptTiles) { tile in
+                        Button { onSelectPrompt(tile.prompt) } label: {
+                            VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                                HStack(alignment: .top) {
+                                    Text(tile.eyebrow)
+                                        .font(.regentMono(10, relativeTo: .caption2))
+                                        .foregroundStyle(Color.yukonOnMineralMuted)
+                                        .lineLimit(1)
+                                    Spacer(minLength: RegentSpacing.xxs)
+                                    YukonTelemetryGraphic(motif: tile.motif, size: CGSize(width: 28, height: 22))
+                                }
+                                Text(tile.title)
+                                    .font(.regentSemiBold(14, relativeTo: .callout))
+                                    .tracking(-0.2)
+                                    .foregroundStyle(Color.yukonOnMineral)
+                                    .multilineTextAlignment(.leading)
+                                    .lineLimit(3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: RegentSpacing.xs)
+                                HStack {
+                                    Text(tile.footer)
+                                        .font(.regentMono(10, relativeTo: .caption2))
+                                        .foregroundStyle(Color.yukonOnMineralSubtle)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.regentIconMicroBold)
+                                        .foregroundStyle(Color.yukonOnMineralMuted)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
+                            .yukonMineralCard(tile.tone, padding: RegentSpacing.cardInset)
+                        }
+                        .buttonStyle(RegentPressScaleButtonStyle())
+                        .accessibilityHint("Puts this question in your message to edit or send.")
                     }
                 }
             }
-        }.frame(maxWidth: .infinity)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
