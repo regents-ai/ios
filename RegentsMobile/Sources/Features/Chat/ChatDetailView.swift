@@ -485,7 +485,7 @@ private struct ChatMessageRow: View, Equatable {
                 Menu { replyActions } label: { Image(systemName: "ellipsis").foregroundStyle(Color.regentTextMuted).frame(width: 44, height: 44).contentShape(Rectangle()) }
                     .accessibilityLabel("More reply actions").contextMenu { replyActions }
                 receiptAction
-                if let firstVeniceRoute, let prompt = priorUserPrompt, !prompt.isEmpty {
+                if !isStreaming, let firstVeniceRoute, let prompt = priorUserPrompt, !prompt.isEmpty {
                     actionPill("Cloud", symbol: "cloud", tint: chapter.key) { chat.tryMessageInCloud(promptText: prompt, route: firstVeniceRoute) }.accessibilityLabel("Try this prompt in Private Cloud")
                 }
             }

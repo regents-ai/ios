@@ -391,7 +391,7 @@ struct WorkTabView: View {
                     Text(profileBlocked ? "Desktop locked · Private Cloud required" : "Desktop approval waiting")
                         .font(.regentMono(11, relativeTo: .caption2))
                         .foregroundStyle(profileBlocked ? Color.regentTextMuted : Color.regentWarning)
-                    Text("\(approval.title) · \(approval.formattedAmount)")
+                    Text("\(approval.title) · \(approval.verifiedDisplayAmount)")
                         .font(.regentSemiBold(14, relativeTo: .callout))
                         .foregroundStyle(Color.regentChrome)
                         .lineLimit(2)

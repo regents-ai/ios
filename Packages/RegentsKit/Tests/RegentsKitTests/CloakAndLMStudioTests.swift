@@ -143,7 +143,17 @@ struct CloakAndLMStudioTests {
 
         // Populate all required files -> import succeeds and marks excluded from backup.
         for file in storage.spec.requiredFiles {
-            try Data("{\"ok\":true}".utf8).write(to: srcDir.appending(path: file))
+            if file.hasSuffix(".safetensors") {
+                var st = Data()
+                let header = Data("{\"w\":{\"dtype\":\"F16\",\"shape\":[1],\"data_offsets\":[0,2]}}".utf8)
+                var lenLE = UInt64(header.count).littleEndian
+                st.append(Data(bytes: &lenLE, count: 8))
+                st.append(header)
+                st.append(Data([0x00, 0x00]))
+                try st.write(to: srcDir.appending(path: file))
+            } else {
+                try Data("{\"ok\":true}".utf8).write(to: srcDir.appending(path: file))
+            }
         }
         try await manager.importLocalDirectory(from: srcDir)
         let state = await manager.currentState()

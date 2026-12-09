@@ -151,6 +151,7 @@ final class NavigationRouter {
         case .cloakPair(let u): selectedTab = .chat; do { try cloak.reviewPairingURL(u) } catch { cloak.notice = error.localizedDescription }; present(.controlDeck)
         case .chat(let new): selectedTab = .chat; if new { _ = chat.createNewThread(route: .onDeviceInkling(effort: .medium)) }
         case .shareInbox(let id): selectedTab = .chat; Task { await chat.ingestSharedInbox(specificID: id) }
+        case .universalQR(let qr): handleScannedQR(qr, wallet: wallet, cloak: cloak)
         }
     }
 
@@ -163,15 +164,20 @@ final class NavigationRouter {
             qrLookupTask?.cancel()
             showToast("Loading sign-in request…")
             qrLookupTask = Task { [weak self] in
-                let challenge = await wallet.loadQRAuthChallenge(auth, allowsLiveActions: self?.allowsLiveActions ?? false)
-                guard !Task.isCancelled, let self else { return }
-                self.presentAfterDismiss(.qrSignInApproval(challenge))
+                do {
+                    let challenge = try await wallet.loadQRAuthChallenge(auth, allowsLiveActions: self?.allowsLiveActions ?? false)
+                    guard !Task.isCancelled, let self else { return }
+                    self.presentAfterDismiss(.qrSignInApproval(challenge))
+                } catch {
+                    guard !Task.isCancelled, let self else { return }
+                    self.errorMessage = "Could not load sign-in request: \(error.localizedDescription). Check your connection and scan again."
+                }
             }
         case .cloakPairing(let c):
             pendingScannedQR = nil
             selectedTab = .work
             if let invite = try? CloakPairingInvite(version: c.version, invite: c.invite, lanOrigin: c.lanURL, tailscaleOrigin: c.tailscaleURL,
-                bonjourServiceName: c.bonjourServiceName, deviceName: c.deviceName ?? c.preferredURL?.host ?? "Cloak Desktop", fingerprint: c.fingerprint) {
+                bonjourServiceName: c.bonjourServiceName, deviceName: c.deviceName ?? c.preferredURL?.host ?? "Cloak Desktop", fingerprint: c.fingerprint, spkiPin: c.spkiPin) {
                 Task { await cloak.pair(invite: invite, router: self) }
             } else {
                 if let legacy = c.legacyCloakPairURL { do { try cloak.reviewPairingURL(legacy) } catch { cloak.notice = error.localizedDescription } }

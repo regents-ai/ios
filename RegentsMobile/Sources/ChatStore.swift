@@ -81,6 +81,7 @@ final class ChatStore {
         var autoApproveCloudToolRoundsForCurrentTurn = false
         var catalogRefreshTask: Task<Void, Never>?
         var inFlightInboxIDs: Set<UUID> = []
+        var hasExplicitLocalMemoryMutation = false
     }
 
     let preferences: RegentPreferences, hardwareStatus: InklingHardwareStatus, inklingEngine = InklingEngine(), modelManager: InklingModelManager
@@ -223,7 +224,7 @@ final class ChatStore {
     ) async {
         async let cloakLoad: Void = cloakStore?.hydrate() ?? ()
         let result = await Self.loadLocalStateOffMain(historyURL: historyURL, firstOpen: firstOpen, memoryStore: memoryStore, catalogCache: catalogCache); _ = await cloakLoad
-        if localMemory.isEmpty { localMemory = result.localMemory }
+        if !state.hasExplicitLocalMemoryMutation && localMemory.isEmpty { localMemory = result.localMemory }
         if let cached = result.cachedCatalog {
             if veniceModels.isEmpty { veniceModels = cached.payload.veniceModels }
             if boundlessModels.isEmpty { boundlessModels = cached.payload.boundlessModels }
@@ -342,7 +343,7 @@ final class ChatStore {
             router?.errorMessage = error.localizedDescription
         }
     }
-    func saveLocalMemory(_ updated: LocalMemoryStore.Contents) { localMemory = updated; guard preferences.allowsLiveActions else { return }; do { try localMemoryStore.save(updated); router?.showToast("Saved local-only USER.md & MEMORY.md.") } catch { router?.errorMessage = error.localizedDescription } }
+    func saveLocalMemory(_ updated: LocalMemoryStore.Contents) { state.hasExplicitLocalMemoryMutation = true; localMemory = updated; guard preferences.allowsLiveActions else { return }; do { try localMemoryStore.save(updated); router?.showToast("Saved local-only USER.md & MEMORY.md.") } catch { router?.errorMessage = error.localizedDescription } }
 
     func refreshPrivateCloudCatalogsIfStale() async {
         let posture = networkMonitor?.posture ?? .onlineWiFi
@@ -427,6 +428,7 @@ final class ChatStore {
 
     func ingestSharedInbox(specificID: UUID? = nil) async {
         guard preferences.allowsLiveActions else { return }
+        await awaitInitialHydration()
         let loaded: [RegentsSharedInboxItem] = await Task.detached(priority: .userInitiated) {
             specificID.flatMap { RegentsSharedInboxItem.load(id: $0).map { [$0] } } ?? RegentsSharedInboxItem.pendingIDs().compactMap { RegentsSharedInboxItem.load(id: $0) }.sorted { $0.createdAt < $1.createdAt }
         }.value
@@ -487,7 +489,12 @@ final class ChatStore {
             return
         }
         guard let i = threadIndex(threadID), requireRemoteAI(for: newRoute) else { return }; let cur = threads[i].route
-        if cur.shortProviderName != newRoute.shortProviderName && (!threads[i].messages.isEmpty || !threads[i].systemPrompt.isEmpty) && newRoute.privacyBoundary.leavesDevice {
+        let mayLeaveDevice: Bool = {
+            if newRoute.privacyBoundary.leavesDevice { return true }
+            if case .hybridAuto = newRoute, preferences.allowedConnections.allowsRemoteAI { return true }
+            return false
+        }()
+        if cur.shortProviderName != newRoute.shortProviderName && (!threads[i].messages.isEmpty || !threads[i].systemPrompt.isEmpty) && mayLeaveDevice {
             pendingProviderSwitch = PendingProviderSwitch(threadID: threadID, from: cur, to: newRoute, priorMessageCount: threads[i].messages.filter { $0.role == .user || $0.role == .assistant }.count); return
         }
         updateRoute(newRoute, for: threadID)
@@ -666,9 +673,9 @@ final class ChatStore {
     private func prepareCloudRequest(for thread: ChatThread) throws -> PreparedCloudRequest {
         var redaction = RedactionMap(), totalReplacements = 0, wireMessages: [CloudWireMessage] = []
         let policy = preferences.privacyShieldPolicy
-        func shieldText(_ raw: String) throws -> String {
+        func shieldText(_ raw: String, scanSecrets: Bool) throws -> String {
             var content = raw
-            if policy.blockSecrets {
+            if policy.blockSecrets && scanSecrets {
                 let found = SecretTripwire.scan(content)
                 if !found.isEmpty { throw PrivacyShieldError.secretBlocked(found) }
             }
@@ -680,10 +687,11 @@ final class ChatStore {
             return content
         }
         func append(_ text: String, role: String, toolName: String? = nil, toolCalls: [ChatToolCall] = []) throws {
-            let content = try shieldText(text)
+            let scanSecrets = (role != ChatRole.assistant.rawValue)
+            let content = try shieldText(text, scanSecrets: scanSecrets)
             var shieldedCalls: [ChatToolCall] = []
             for call in toolCalls {
-                let shieldedArgs = try shieldText(call.argumentsJSON)
+                let shieldedArgs = try shieldText(call.argumentsJSON, scanSecrets: true)
                 shieldedCalls.append(ChatToolCall(id: call.id, name: call.name, argumentsJSON: shieldedArgs))
             }
             wireMessages.append(CloudWireMessage(index: wireMessages.count, role: role, content: content, toolName: toolName, toolCalls: shieldedCalls))
@@ -871,12 +879,31 @@ final class ChatStore {
                 try Task.checkCancellation()
             } catch {
                 if Task.isCancelled || error is CancellationError { return }
-                if let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) { restoreCloudAliases(threadIndex: t, messageIndex: m); if threads[t].messages[m].text.isEmpty { threads[t].messages[m].text = "Unable to complete response: \(error.localizedDescription)" } }
+                if let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) {
+                    restoreCloudAliases(threadIndex: t, messageIndex: m)
+                    if threads[t].messages[m].text.isEmpty {
+                        threads[t].messages[m].text = "Unable to complete response: \(error.localizedDescription)"
+                    } else {
+                        threads[t].messages[m].wasStopped = true
+                    }
+                }
                 router?.errorMessage = error.localizedDescription; persistThreads(); return
             }
             persistThreads(); guard frozenToolsEnabled, !emittedToolCalls.isEmpty else { return }
             let ctx = RegentsToolContext(walletAddress: wallet?.session?.smartAccountAddress?.rawValue, usdcBalance: wallet?.primaryHoldings?.usdcBalance, ethBalance: wallet?.primaryHoldings?.ethBalance, agents: agentsStore?.agents ?? [], paymentRequests: wallet?.paymentRequests ?? []); var needsApproval = false
-            for call in emittedToolCalls { let res = RegentsToolExecutor.execute(call, context: ctx); if res.walletApproval != nil { needsApproval = true }; if let t = threadIndex(threadID) { threads[t].messages.append(ChatMessage(role: .tool, text: res.outputJSON, toolName: call.name, toolCalls: [call], walletApproval: res.walletApproval)); threads[t].updatedAt = Date() } }
+            for call in emittedToolCalls {
+                let unredactedCall: ChatToolCall = {
+                    guard let map = state.streamingRedaction else { return call }
+                    let restoredArgs = map.restore(call.argumentsJSON).restored
+                    return ChatToolCall(id: call.id, name: call.name, argumentsJSON: restoredArgs)
+                }()
+                let res = RegentsToolExecutor.execute(unredactedCall, context: ctx)
+                if res.walletApproval != nil { needsApproval = true }
+                if let t = threadIndex(threadID) {
+                    threads[t].messages.append(ChatMessage(role: .tool, text: res.outputJSON, toolName: unredactedCall.name, toolCalls: [unredactedCall], walletApproval: res.walletApproval))
+                    threads[t].updatedAt = Date()
+                }
+            }
             persistThreads(); if needsApproval { return }
         }
     }
@@ -905,7 +932,7 @@ final class ChatStore {
             case .completed(var met): flush(force: true); met.timeToFirstVisibleAnswerSeconds = threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds; threads[t].messages[m].metrics = met
             }
         }
-        flush(force: true)
+        if !Task.isCancelled { flush(force: true) }
     }
 
     private func consumeCloakMeshStream(
@@ -913,11 +940,40 @@ final class ChatStore {
         messages: [ChatMessage], parameters: InferenceParameters, requestedAt: TimeInterval
     ) async throws {
         guard let transport = cloakStore?.transport else { throw CloakCompanionTransportError.notPaired }
-        let prompt = messages.last(where: { $0.role == .user })?.effectivePromptText ?? ""
-        let prior = messages.dropLast().compactMap { m -> CloakChatHistoryEntry? in
-            guard let role = CloakTranscript.Role(rawValue: m.role.rawValue) else { return nil }
-            let t = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.isEmpty ? nil : CloakChatHistoryEntry(role: role, text: t)
+        let lastUserIndex = messages.lastIndex(where: { $0.role == .user })
+        let rawUserPrompt = lastUserIndex.map { messages[$0].effectivePromptText } ?? ""
+        let systemPrefix = messages
+            .filter { $0.role == .system }
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        let prompt: String = {
+            guard !systemPrefix.isEmpty else { return rawUserPrompt }
+            let maxBytes = 32_000
+            let suffix = "\n\n[User]\n\(rawUserPrompt)"
+            let header = "[Instructions]\n"
+            let remaining = maxBytes - header.utf8.count - suffix.utf8.count
+            guard remaining > 64 else { return rawUserPrompt }
+            if systemPrefix.utf8.count <= remaining {
+                return header + systemPrefix + suffix
+            }
+            var clipped = ""
+            var bytes = 0
+            for ch in systemPrefix {
+                let len = String(ch).utf8.count
+                if bytes + len > remaining { break }
+                clipped.append(ch)
+                bytes += len
+            }
+            return header + clipped + suffix
+        }()
+        let prior: [CloakChatHistoryEntry] = messages.enumerated().compactMap { idx, m -> CloakChatHistoryEntry? in
+            if idx == lastUserIndex { return nil }
+            guard !m.wasStopped, m.toolCalls.isEmpty, m.walletApproval == nil,
+                  let role = CloakTranscript.Role(rawValue: m.role.rawValue) else { return nil }
+            let rawText = (m.role == .user ? m.effectivePromptText : m.text).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawText.isEmpty, !rawText.hasPrefix("Unable to complete response:") else { return nil }
+            return CloakChatHistoryEntry(role: role, text: rawText)
         }
         let trimmedModel = requestedModel.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedWireModel: String? = {
@@ -934,6 +990,7 @@ final class ChatStore {
         )
         let stream = transport.streamChatTurn(req)
         var pendingText = "", lastFlush: TimeInterval = 0
+        var receivedDone = false
         func flush(force: Bool) {
             guard !pendingText.isEmpty else { return }
             let now = ProcessInfo.processInfo.systemUptime
@@ -961,6 +1018,7 @@ final class ChatStore {
                 pendingText += delta.text
                 flush(force: first)
             case .done(let done):
+                receivedDone = true
                 flush(force: true)
                 if threads[t].messages[m].text.isEmpty && !done.reply.isEmpty {
                     threads[t].messages[m].text = done.reply
@@ -975,7 +1033,13 @@ final class ChatStore {
                 throw CloakCompanionTransportError.serverError(500, payload.message)
             }
         }
-        flush(force: true)
+        if !Task.isCancelled { flush(force: true) }
+        if !receivedDone && !Task.isCancelled {
+            if let (t, m) = messageIndices(threadID: threadID, messageID: messageID), !threads[t].messages[m].text.isEmpty {
+                threads[t].messages[m].wasStopped = true
+            }
+            throw CloakCompanionTransportError.serverError(502, "Cloak Desktop stream ended before completing the response.")
+        }
     }
 
     private func restoreCloudAliases(threadIndex t: Int, messageIndex m: Int) { guard let map = state.streamingRedaction else { return }; let res = map.restore(threads[t].messages[m].text); threads[t].messages[m].text = res.restored; threads[t].messages[m].cloudReceipt?.restoredPlaceholderCount = res.restoredCount }

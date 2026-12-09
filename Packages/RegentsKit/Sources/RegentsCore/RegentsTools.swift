@@ -79,12 +79,24 @@ public enum RegentsToolExecutor {
             }
             let resolvedAddress: String, resolvedName: String
             if let valid = EVMAddress(rawRecipient) {
+                guard !valid.isZeroAddress, !valid.isUSDCContract else {
+                    return .init(outputJSON: RegentsJSON.encodeFoundation(["error": "Refused unsafe recipient address (zero address or Base USDC contract)."]))
+                }
+                guard valid.hasValidEIP55Checksum else {
+                    return .init(outputJSON: RegentsJSON.encodeFoundation(["error": "Recipient 0x address failed EIP-55 mixed-case checksum validation. Verify the address for typos."]))
+                }
                 resolvedAddress = valid.rawValue
                 resolvedName = context.agents.first { $0.walletAddress.lowercased() == valid.lowercased }?.name ?? valid.shortDisplay
-            } else if let matched = context.agents.first(where: { $0.name.localizedCaseInsensitiveCompare(rawRecipient) == .orderedSame }) {
-                resolvedAddress = matched.walletAddress; resolvedName = matched.name
             } else {
-                return .init(outputJSON: RegentsJSON.encodeFoundation(["error": "No listed agent named '\(rawRecipient)' and it is not a valid 0x Base address."]))
+                let matches = context.agents.filter { $0.name.localizedCaseInsensitiveCompare(rawRecipient) == .orderedSame }
+                if matches.count > 1 {
+                    let options = matches.map { "\($0.name) (\(EVMAddress($0.walletAddress)?.shortDisplay ?? $0.walletAddress))" }.joined(separator: ", ")
+                    return .init(outputJSON: RegentsJSON.encodeFoundation(["error": "Multiple agents share the name '\(rawRecipient)': \(options). Ask the user which 0x address to pay."]))
+                }
+                guard let matched = matches.first else {
+                    return .init(outputJSON: RegentsJSON.encodeFoundation(["error": "No listed agent named '\(rawRecipient)' and it is not a valid 0x Base address."]))
+                }
+                resolvedAddress = matched.walletAddress; resolvedName = matched.name
             }
             let note = (args["note"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Agent funding"
             return .init(

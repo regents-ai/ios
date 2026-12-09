@@ -144,23 +144,34 @@ public struct CloakPairingInvite: Codable, Sendable, Equatable, Hashable, Identi
     public let version: Int
     public let invite, deviceName: String
     public let lanOrigin, tailscaleOrigin: URL?
-    public let bonjourServiceName, fingerprint: String?
+    public let bonjourServiceName, fingerprint, spkiPin: String?
     public let platform: CloakDesktopPlatform?
 
     public init(
         version: Int = 2, invite: String, lanOrigin: URL?, tailscaleOrigin: URL?,
-        bonjourServiceName: String? = nil, deviceName: String, fingerprint: String? = nil, platform: CloakDesktopPlatform? = nil
+        bonjourServiceName: String? = nil, deviceName: String, fingerprint: String? = nil,
+        platform: CloakDesktopPlatform? = nil, spkiPin: String? = nil
     ) throws {
         guard CloakEndpointValidator.isValidInviteToken(invite) else { throw CloakCompanionValidationError.invalidPairingPayload("Invalid Cloak pairing token.") }
         guard lanOrigin != nil || tailscaleOrigin != nil else { throw CloakCompanionValidationError.invalidPairingPayload("Pairing invite must include a LAN or Tailscale address.") }
         if let fp = fingerprint, !fp.isEmpty, !CloakBonjourTXTRecord.isValidFingerprint(fp) {
             throw CloakCompanionValidationError.invalidPairingPayload("Invalid Cloak device fingerprint.")
         }
+        let validatedPin: String?
+        if let rawPin = spkiPin?.trimmedOrNil {
+            guard let normalized = CloakSPKIPinVerifier.normalizedPin(rawPin) else {
+                throw CloakCompanionValidationError.invalidPairingPayload("Invalid Cloak TLS SPKI pin.")
+            }
+            validatedPin = normalized
+        } else {
+            validatedPin = nil
+        }
         self.version = version; self.invite = invite; self.lanOrigin = lanOrigin; self.tailscaleOrigin = tailscaleOrigin
         self.bonjourServiceName = bonjourServiceName?.trimmedOrNil
         self.deviceName = deviceName.trimmedOrNil ?? tailscaleOrigin?.host ?? lanOrigin?.host ?? "Cloak Desktop"
         self.fingerprint = fingerprint?.lowercased().trimmedOrNil
         self.platform = platform
+        self.spkiPin = validatedPin
     }
 
     public static func parse(_ raw: String) throws -> CloakPairingInvite {
@@ -179,20 +190,33 @@ public struct CloakPairingInvite: Codable, Sendable, Equatable, Hashable, Identi
               c.user == nil, c.password == nil, c.path.isEmpty, c.fragment == nil, let items = c.queryItems else { throw invalid }
         func value(_ name: String) -> String? { items.first(where: { $0.name == name })?.value?.trimmedOrNil }
         guard let invite = value("invite") else { throw invalid }
-        return try buildValidated(version: value("v").flatMap(Int.init) ?? 1, invite: invite, rawLAN: value("lan"), rawServer: value("server"), bonjour: value("bonjour"), name: value("name"), fp: value("fp"), platform: CloakDesktopPlatform.parse(value("platform") ?? value("os")))
+        return try buildValidated(
+            version: value("v").flatMap(Int.init) ?? 1, invite: invite, rawLAN: value("lan"), rawServer: value("server"),
+            bonjour: value("bonjour"), name: value("name"), fp: value("fp"),
+            platform: CloakDesktopPlatform.parse(value("platform") ?? value("os")),
+            spkiPin: value("spki") ?? value("spkiPin") ?? value("spki_pin")
+        )
     }
 
     public static func parseJSON(_ data: Data) throws -> CloakPairingInvite {
-        struct RawJSON: Decodable { let v: Int?; let type: String?; let invite: String; let lan, server, bonjour, name, fp, platform, os: String? }
+        struct RawJSON: Decodable { let v: Int?; let type: String?; let invite: String; let lan, server, bonjour, name, fp, platform, os, spki, spkiPin, spki_pin: String? }
         let decoded: RawJSON
         do { decoded = try RegentsJSON.decode(RawJSON.self, from: data) } catch {
             throw CloakCompanionValidationError.invalidPairingPayload("Invalid Cloak pairing JSON.")
         }
         if let type = decoded.type, type != "cloak-pair" { throw CloakCompanionValidationError.invalidPairingPayload("Unsupported pairing QR payload type.") }
-        return try buildValidated(version: decoded.v ?? 2, invite: decoded.invite, rawLAN: decoded.lan?.trimmedOrNil, rawServer: decoded.server?.trimmedOrNil, bonjour: decoded.bonjour, name: decoded.name, fp: decoded.fp, platform: CloakDesktopPlatform.parse(decoded.platform ?? decoded.os))
+        return try buildValidated(
+            version: decoded.v ?? 2, invite: decoded.invite, rawLAN: decoded.lan?.trimmedOrNil, rawServer: decoded.server?.trimmedOrNil,
+            bonjour: decoded.bonjour, name: decoded.name, fp: decoded.fp,
+            platform: CloakDesktopPlatform.parse(decoded.platform ?? decoded.os),
+            spkiPin: decoded.spkiPin ?? decoded.spki ?? decoded.spki_pin
+        )
     }
 
-    private static func buildValidated(version: Int, invite: String, rawLAN: String?, rawServer: String?, bonjour: String?, name: String?, fp: String?, platform: CloakDesktopPlatform? = nil) throws -> CloakPairingInvite {
+    private static func buildValidated(
+        version: Int, invite: String, rawLAN: String?, rawServer: String?, bonjour: String?,
+        name: String?, fp: String?, platform: CloakDesktopPlatform? = nil, spkiPin: String? = nil
+    ) throws -> CloakPairingInvite {
         let lan = try rawLAN.map { raw -> URL in
             guard let url = CloakEndpointValidator.validatedLANOrigin(raw) else { throw CloakCompanionValidationError.invalidEndpoint("Cloak LAN address must be a local network host.") }
             return url
@@ -201,7 +225,11 @@ public struct CloakPairingInvite: Codable, Sendable, Equatable, Hashable, Identi
             guard let url = CloakEndpointValidator.validatedTailscaleOrigin(raw) else { throw CloakCompanionValidationError.invalidEndpoint("Cloak remote server must be an https://*.ts.net Tailscale address.") }
             return url
         }
-        return try CloakPairingInvite(version: version, invite: invite, lanOrigin: lan, tailscaleOrigin: tailscale, bonjourServiceName: bonjour, deviceName: name ?? tailscale?.host ?? lan?.host ?? "Cloak Desktop", fingerprint: fp, platform: platform)
+        return try CloakPairingInvite(
+            version: version, invite: invite, lanOrigin: lan, tailscaleOrigin: tailscale,
+            bonjourServiceName: bonjour, deviceName: name ?? tailscale?.host ?? lan?.host ?? "Cloak Desktop",
+            fingerprint: fp, platform: platform, spkiPin: spkiPin
+        )
     }
 }
 
@@ -228,17 +256,18 @@ public struct CloakPairedMacEndpoint: Codable, Identifiable, Sendable, Equatable
     public var lastResolvedRoute: CloakTransportRoute?
     public var lastSeenAt: Date?
     public var platform: CloakDesktopPlatform?
+    public var spkiPin: String?
 
     public init(
         id: UUID = UUID(), deviceName: String, fingerprint: String? = nil, bonjourServiceName: String? = nil,
         lanOrigin: URL? = nil, tailscaleOrigin: URL? = nil, token: String, invitation: String? = nil,
         confirmed: Bool = false, capabilities: [String] = [], lastResolvedRoute: CloakTransportRoute? = nil, lastSeenAt: Date? = nil,
-        platform: CloakDesktopPlatform? = nil
+        platform: CloakDesktopPlatform? = nil, spkiPin: String? = nil
     ) {
         self.id = id; self.deviceName = deviceName; self.fingerprint = fingerprint; self.bonjourServiceName = bonjourServiceName
         self.lanOrigin = lanOrigin; self.tailscaleOrigin = tailscaleOrigin; self.token = token; self.invitation = invitation
         self.confirmed = confirmed; self.capabilities = capabilities; self.lastResolvedRoute = lastResolvedRoute; self.lastSeenAt = lastSeenAt
-        self.platform = platform
+        self.platform = platform; self.spkiPin = CloakSPKIPinVerifier.normalizedPin(spkiPin)
     }
 
     public func resolvedCandidates(discoveredMacs: [CloakDiscoveredMac] = [], preferLAN: Bool = true, allowTailscale: Bool = true) -> [CloakResolvedEndpoint] {
@@ -620,9 +649,44 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
     public func isExpired(at now: Date = Date()) -> Bool { status == .expired || (expiresAtDate.map { $0 <= now } ?? true) }
     public var destinationShortDisplay: String? { destinationAddress.map { EVMAddress($0)?.shortDisplay ?? $0 } }
 
-    /// Fail-closed mobile guardrails: blocks approving a Privacy Pools v2 request with a pending ASP root
-    /// or a Post-Quantum Frame request flagged as non-Tor clearnet.
+    /// Canonical display amount derived from `amountMicroUSD` when non-zero, preventing
+    /// spoofed `formattedAmount` labels from contradicting the numeric amount.
+    public var verifiedDisplayAmount: String {
+        if amountMicroUSD > 0 {
+            let trimmed = formattedAmount.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.localizedCaseInsensitiveContains("OUSD") {
+                return "\(amountUSDC.formattedUSD) OUSD"
+            }
+            if trimmed.localizedCaseInsensitiveContains("USDC") {
+                return "\(amountUSDC.formattedUSD) USDC"
+            }
+            return amountUSDC.formattedUSD
+        }
+        let trimmed = formattedAmount.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "$0.00" : trimmed
+    }
+
+    /// Non-nil when the server-formatted label contradicts `amountMicroUSD`.
+    public var amountMismatchWarning: String? {
+        guard amountMicroUSD > 0 else { return nil }
+        let stripped = formattedAmount
+            .replacingOccurrences(of: "$", with: "")
+            .replacingOccurrences(of: ",", with: "")
+            .replacingOccurrences(of: "USDC", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "OUSD", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "USD", with: "", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stripped.isEmpty, let parsed = BaseUSDC.parse(stripped, allowZero: true) else { return nil }
+        guard parsed != amountUSDC else { return nil }
+        return "Reported display label (\(formattedAmount)) did not match the numeric amount (\(verifiedDisplayAmount))."
+    }
+
+    /// Fail-closed mobile guardrails: blocks approving mismatched display amounts, a Privacy Pools v2
+    /// request with a pending ASP root, or a Post-Quantum Frame request flagged as non-Tor clearnet.
     public var safetyBlockReason: String? {
+        if let mismatch = amountMismatchWarning {
+            return "Blocked: \(mismatch)"
+        }
         if kind == .privacyPoolsV2, privacyMetadata?.isASPPending == true {
             return "Blocked: Privacy Pools v2 Association Set (ASP) root is still pending verification."
         }
@@ -665,9 +729,11 @@ public struct CloakRemoteApprovalDecisionRequest: Codable, Sendable, Equatable {
     }
 
     public static func verifySignature(_ signature: String?, approvalID: UUID, challengeNonce: String, decision: CloakRemoteApprovalDecision, publicKey: P256.Signing.PublicKey) -> Bool {
-        guard let raw = signature?.trimmingCharacters(in: .whitespacesAndNewlines),
-              raw.hasPrefix(CloakCompanionProtocol.approvalSignaturePrefix),
-              let der = Data(base64Encoded: String(raw.dropFirst(CloakCompanionProtocol.approvalSignaturePrefix.count))),
+        guard var raw = signature?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return false }
+        if raw.hasPrefix(CloakCompanionProtocol.approvalSignaturePrefix) {
+            raw = String(raw.dropFirst(CloakCompanionProtocol.approvalSignaturePrefix.count))
+        }
+        guard let der = Data(base64Encoded: raw),
               let ecdsa = try? P256.Signing.ECDSASignature(derRepresentation: der) else { return false }
         return publicKey.isValidSignature(ecdsa, for: canonicalSigningPayload(approvalID: approvalID, challengeNonce: challengeNonce, decision: decision))
     }
@@ -1459,7 +1525,10 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
         if let tm = taskmarket {
             fields.append(contentsOf: [tm.formattedEarnedUSD ?? "", tm.formattedPendingUSD ?? "", tm.settlement, tm.activeModel ?? "", tm.detail])
             for t in tm.activeTasks {
-                fields.append(contentsOf: [t.title, t.requester, t.formattedRewardUSD ?? "", t.detail ?? "", t.txHash ?? "", t.pendingApprovalId ?? "", t.opKind ?? ""])
+                if let txHash = t.txHash?.trimmedOrNil, !Self.isValidTransactionHash(txHash) {
+                    throw CloakCompanionValidationError.redactionViolation("Malformed transaction hash")
+                }
+                fields.append(contentsOf: [t.title, t.requester, t.formattedRewardUSD ?? "", t.detail ?? "", t.pendingApprovalId ?? "", t.opKind ?? ""])
             }
         }
         try darkbloom?.validateRedaction()
@@ -1470,6 +1539,11 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
                 throw CloakCompanionValidationError.redactionViolation("Local filesystem path")
             }
         }
+    }
+
+    static func isValidTransactionHash(_ raw: String) -> Bool {
+        guard raw.count == 66, raw.hasPrefix("0x") || raw.hasPrefix("0X") else { return false }
+        return raw.dropFirst(2).allSatisfy(\.isHexDigit)
     }
 }
 
@@ -1501,7 +1575,10 @@ public struct CloakTaskmarketTasksPage: Codable, Sendable, Equatable {
 
     public func validateRedaction() throws {
         for t in tasks {
-            for field in [t.title, t.requester, t.formattedRewardUSD ?? "", t.detail ?? "", t.txHash ?? "", t.pendingApprovalId ?? "", t.opKind ?? ""] {
+            if let txHash = t.txHash?.trimmedOrNil, !CloakRemoteControlStatus.isValidTransactionHash(txHash) {
+                throw CloakCompanionValidationError.redactionViolation("Malformed transaction hash")
+            }
+            for field in [t.title, t.requester, t.formattedRewardUSD ?? "", t.detail ?? "", t.pendingApprovalId ?? "", t.opKind ?? ""] {
                 if let first = SecretTripwire.scan(field).first { throw CloakCompanionValidationError.redactionViolation(first.kind) }
                 let lower = field.lowercased()
                 if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("c:\\users\\") || lower.contains("file://") {

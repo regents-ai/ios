@@ -86,8 +86,8 @@ final class RegentPreferences {
         privateTermsText = terms
         privacyShieldPolicy = PrivacyShieldPolicy(blockSecrets: d?.object(forKey: "regents.shield.blockSecrets") as? Bool ?? true,
             maskEntities: d?.object(forKey: "regents.shield.maskEntities") as? Bool ?? true, privateTerms: PrivacyShieldPolicy.parsePrivateTerms(terms))
-        reviewBeforeCloudSend = d?.bool(forKey: "regents.cloud.reviewBeforeSend") ?? true
-        useVeniceWalletX402 = d?.bool(forKey: "regents.venice.useX402") ?? true
+        reviewBeforeCloudSend = d?.object(forKey: "regents.cloud.reviewBeforeSend") as? Bool ?? true
+        useVeniceWalletX402 = d?.object(forKey: "regents.venice.useX402") as? Bool ?? true
         chatHistoryID = d?.string(forKey: "regents.chat.historyID")
         lastRampSubdivision = d?.string(forKey: "regents.ramp.lastSubdivision") ?? ""
         hasCompletedExpressFunding = d?.bool(forKey: "regents.funding.hasCompletedExpress") ?? false

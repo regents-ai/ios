@@ -33,23 +33,39 @@ public enum InklingChatTemplate {
             if !effortEmitted && message.role != .system { output += effortLine; effortEmitted = true }
             switch message.role {
             case .system: output += "\(systemToken)\(contentText)\(message.text)\(endMessage)"
-            case .user: output += "\(userToken)\(contentText)\(message.effectivePromptText)\(endMessage)"
-            case .tool: output += "\(toolToken)\(message.toolName ?? "")\(contentText)\(message.text)\(endMessage)"
+            case .user: output += "\(userToken)\(contentText)\(sanitizeUntrustedContent(message.effectivePromptText))\(endMessage)"
+            case .tool: output += "\(toolToken)\(sanitizeUntrustedContent(message.toolName ?? ""))\(contentText)\(sanitizeUntrustedContent(message.text))\(endMessage)"
             case .assistant:
-                if let thinking = message.thinking, !thinking.isEmpty { output += "\(modelToken)\(contentThinking)\(thinking)\(endMessage)" }
+                if let thinking = message.thinking, !thinking.isEmpty { output += "\(modelToken)\(contentThinking)\(sanitizeUntrustedContent(thinking))\(endMessage)" }
                 if !message.text.isEmpty || (message.toolCalls.isEmpty && (message.thinking ?? "").isEmpty) {
-                    output += "\(modelToken)\(contentText)\(message.text)\(endMessage)"
+                    output += "\(modelToken)\(contentText)\(sanitizeUntrustedContent(message.text))\(endMessage)"
                 }
                 for call in message.toolCalls {
                     let args = RegentsJSON.decodeFoundationDict(call.argumentsJSON) ?? [:]
                     let payload = RegentsJSON.encodeFoundation(["name": call.name, "args": args], fallback: "{\"name\":\"\(call.name)\",\"args\":{}}")
-                    output += "\(modelToken)\(call.name)\(contentInvokeToolJSON)\(payload)\(endMessage)"
+                    output += "\(modelToken)\(sanitizeUntrustedContent(call.name))\(contentInvokeToolJSON)\(sanitizeUntrustedContent(payload))\(endMessage)"
                 }
                 output += endSampling
             }
         }
         if !effortEmitted { output += effortLine }
         return output
+    }
+
+    private static let controlTokens = [
+        systemToken, userToken, modelToken, toolToken, contentText, contentThinking,
+        contentXML, contentInvokeToolJSON, endMessage, endSampling,
+    ]
+
+    /// Neutralizes spoofed Inkling special tokens inside user text or attached documents so
+    /// untrusted content can never inject fake `<|message_system|>` instructions.
+    public static func sanitizeUntrustedContent(_ raw: String) -> String {
+        guard raw.contains("<|") else { return raw }
+        var out = raw
+        for token in controlTokens where out.contains(token) {
+            out = out.replacingOccurrences(of: token, with: token.replacingOccurrences(of: "<|", with: "<\\|"))
+        }
+        return out
     }
 }
 

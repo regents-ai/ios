@@ -69,9 +69,24 @@ private struct ExtractedSharePayload: Sendable {
     var attachmentDisplayName: String?
     var attachmentExtension: String?
     var attachmentKind: RegentsSharedInboxItem.AttachmentKind?
+    var rejectionMessage: String?
+
+    var hasContent: Bool {
+        attachmentData != nil
+            || !(sharedURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(sharedText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+}
+
+private enum ShareFileReadResult: Sendable {
+    case loaded(Data)
+    case tooLarge
+    case unreadable
 }
 
 private struct RegentsShareSheetView: View {
+    private nonisolated static let maxAttachmentBytes = 25_000_000
+
     let inputItems: [NSExtensionItem]
     let onCancel: () -> Void
     let onComplete: (UUID) -> Void
@@ -81,6 +96,11 @@ private struct RegentsShareSheetView: View {
     @State private var isLoading = true
     @State private var isSaving = false
     @State private var errorMessage: String?
+
+    private var canSubmit: Bool {
+        guard !isLoading, !isSaving, let payload else { return false }
+        return payload.hasContent || !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     private let bg = Color(red: 0xF3 / 255.0, green: 0xF0 / 255.0, blue: 0xED / 255.0)
     private let surface = Color.white
@@ -177,9 +197,9 @@ private struct RegentsShareSheetView: View {
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(ink, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(canSubmit ? ink : ink.opacity(0.35), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .disabled(isLoading || isSaving || payload == nil)
+                .disabled(!canSubmit)
             }
             .padding(18)
             .background(bg.ignoresSafeArea())
@@ -194,18 +214,25 @@ private struct RegentsShareSheetView: View {
         }
         .preferredColorScheme(.light)
         .task {
-            payload = await Self.extract(from: inputItems)
+            let extracted = await Self.extract(from: inputItems)
+            payload = extracted
+            if let rejection = extracted.rejectionMessage {
+                errorMessage = rejection
+            } else if !extracted.hasContent {
+                errorMessage = "This shared item isn't supported yet. Share text, a link, a PDF, or an image under 25 MB, or type an instruction below."
+            }
             isLoading = false
         }
     }
 
     private func saveAndOpen() {
-        guard let payload, !isSaving else { return }
+        guard let payload, canSubmit, !isSaving else { return }
         isSaving = true
         errorMessage = nil
         let id = UUID()
         let prompt = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        var writtenAttachmentURL: URL?
         do {
             var storedFilename: String?
             if let data = payload.attachmentData {
@@ -215,6 +242,7 @@ private struct RegentsShareSheetView: View {
                     throw CocoaError(.fileWriteNoPermission)
                 }
                 try data.write(to: dest, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                writtenAttachmentURL = dest
                 storedFilename = filename
             }
             let item = RegentsSharedInboxItem(
@@ -230,9 +258,29 @@ private struct RegentsShareSheetView: View {
             try RegentsSharedInboxItem.save(item)
             onComplete(id)
         } catch {
+            if let writtenAttachmentURL {
+                try? FileManager.default.removeItem(at: writtenAttachmentURL)
+            }
             errorMessage = "Could not hand off to Regents: \(error.localizedDescription)"
             isSaving = false
         }
+    }
+
+    private nonisolated static func readBoundedFile(at url: URL) -> ShareFileReadResult {
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxAttachmentBytes {
+            return .tooLarge
+        }
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return .unreadable
+        }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: maxAttachmentBytes + 1) else {
+            return .unreadable
+        }
+        if data.count > maxAttachmentBytes {
+            return .tooLarge
+        }
+        return .loaded(data)
     }
 
     private static func extract(from items: [NSExtensionItem]) async -> ExtractedSharePayload {
@@ -241,35 +289,59 @@ private struct RegentsShareSheetView: View {
 
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier),
-               result.attachmentData == nil,
-               let loaded = await loadFileBytes(from: provider, typeIdentifier: UTType.pdf.identifier, fallbackExt: "pdf")
+               result.attachmentData == nil
             {
-                result.attachmentData = loaded.data
-                result.attachmentDisplayName = loaded.name
-                result.attachmentExtension = loaded.ext
-                result.attachmentKind = .pdf
-                continue
+                switch await loadFileBytes(from: provider, typeIdentifier: UTType.pdf.identifier, fallbackExt: "pdf") {
+                case .loaded(let data, let name, let ext):
+                    result.attachmentData = data
+                    result.attachmentDisplayName = name
+                    result.attachmentExtension = ext
+                    result.attachmentKind = .pdf
+                    continue
+                case .tooLarge:
+                    result.rejectionMessage = "This PDF exceeds the 25 MB Share Extension limit."
+                    continue
+                case .unavailable:
+                    break
+                }
             }
             if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
-               result.attachmentData == nil,
-               let loaded = await loadImageBytes(from: provider)
+               result.attachmentData == nil
             {
-                result.attachmentData = loaded.data
-                result.attachmentDisplayName = loaded.name
-                result.attachmentExtension = loaded.ext
-                result.attachmentKind = .image
-                continue
+                switch await loadImageBytes(from: provider) {
+                case .loaded(let data, let name, let ext):
+                    result.attachmentData = data
+                    result.attachmentDisplayName = name
+                    result.attachmentExtension = ext
+                    result.attachmentKind = .image
+                    continue
+                case .tooLarge:
+                    result.rejectionMessage = "This image exceeds the 25 MB Share Extension limit."
+                    continue
+                case .unavailable:
+                    break
+                }
             }
             if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
                result.sharedURL == nil,
                let url = await loadURL(from: provider)
             {
                 if url.isFileURL {
-                    if result.attachmentData == nil, let data = try? Data(contentsOf: url), data.count <= 25_000_000 {
-                        result.attachmentData = data
-                        result.attachmentDisplayName = url.lastPathComponent
-                        result.attachmentExtension = url.pathExtension.isEmpty ? "txt" : url.pathExtension
-                        result.attachmentKind = url.pathExtension.lowercased() == "pdf" ? .pdf : .file
+                    if result.attachmentData == nil {
+                        let readResult = await Task.detached(priority: .userInitiated) {
+                            Self.readBoundedFile(at: url)
+                        }.value
+                        switch readResult {
+                        case .loaded(let data):
+                            result.attachmentData = data
+                            result.attachmentDisplayName = url.lastPathComponent
+                            result.attachmentExtension = url.pathExtension.isEmpty ? "txt" : url.pathExtension
+                            result.attachmentKind = url.pathExtension.lowercased() == "pdf" ? .pdf : .file
+                        case .tooLarge:
+                            result.rejectionMessage = "Files over 25 MB can't be shared directly into Regents."
+                        case .unreadable:
+                            result.rejectionMessage = "Could not read the shared file."
+                        }
                     }
                 } else {
                     result.sharedURL = url.absoluteString
@@ -290,6 +362,12 @@ private struct RegentsShareSheetView: View {
             result.sharedText = fallback
         }
         return result
+    }
+
+    private enum LoadedAttachmentResult: Sendable {
+        case loaded(data: Data, name: String, ext: String)
+        case tooLarge
+        case unavailable
     }
 
     private static func loadText(from provider: NSItemProvider) async -> String? {
@@ -324,31 +402,53 @@ private struct RegentsShareSheetView: View {
         from provider: NSItemProvider,
         typeIdentifier: String,
         fallbackExt: String
-    ) async -> (data: Data, name: String, ext: String)? {
+    ) async -> LoadedAttachmentResult {
         await withCheckedContinuation { continuation in
             provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, _ in
-                guard let url, let data = try? Data(contentsOf: url), data.count <= 25_000_000 else {
-                    continuation.resume(returning: nil)
+                guard let url else {
+                    continuation.resume(returning: .unavailable)
                     return
                 }
-                let ext = url.pathExtension.isEmpty ? fallbackExt : url.pathExtension
-                continuation.resume(returning: (data, url.lastPathComponent, ext))
+                switch Self.readBoundedFile(at: url) {
+                case .loaded(let data):
+                    let ext = url.pathExtension.isEmpty ? fallbackExt : url.pathExtension
+                    continuation.resume(returning: .loaded(data: data, name: url.lastPathComponent, ext: ext))
+                case .tooLarge:
+                    continuation.resume(returning: .tooLarge)
+                case .unreadable:
+                    continuation.resume(returning: .unavailable)
+                }
             }
         }
     }
 
-    private static func loadImageBytes(from provider: NSItemProvider) async -> (data: Data, name: String, ext: String)? {
+    private static func loadImageBytes(from provider: NSItemProvider) async -> LoadedAttachmentResult {
         await withCheckedContinuation { continuation in
             provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { item, _ in
-                if let url = item as? URL, let data = try? Data(contentsOf: url), data.count <= 25_000_000 {
-                    let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
-                    continuation.resume(returning: (data, url.lastPathComponent, ext))
+                if let url = item as? URL {
+                    switch Self.readBoundedFile(at: url) {
+                    case .loaded(let data):
+                        let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
+                        continuation.resume(returning: .loaded(data: data, name: url.lastPathComponent, ext: ext))
+                    case .tooLarge:
+                        continuation.resume(returning: .tooLarge)
+                    case .unreadable:
+                        continuation.resume(returning: .unavailable)
+                    }
                 } else if let image = item as? UIImage, let data = image.jpegData(compressionQuality: 0.88) {
-                    continuation.resume(returning: (data, "Shared Image.jpg", "jpg"))
-                } else if let data = item as? Data, data.count <= 25_000_000 {
-                    continuation.resume(returning: (data, "Shared Image.jpg", "jpg"))
+                    if data.count > maxAttachmentBytes {
+                        continuation.resume(returning: .tooLarge)
+                    } else {
+                        continuation.resume(returning: .loaded(data: data, name: "Shared Image.jpg", ext: "jpg"))
+                    }
+                } else if let data = item as? Data {
+                    if data.count > maxAttachmentBytes {
+                        continuation.resume(returning: .tooLarge)
+                    } else {
+                        continuation.resume(returning: .loaded(data: data, name: "Shared Image.jpg", ext: "jpg"))
+                    }
                 } else {
-                    continuation.resume(returning: nil)
+                    continuation.resume(returning: .unavailable)
                 }
             }
         }

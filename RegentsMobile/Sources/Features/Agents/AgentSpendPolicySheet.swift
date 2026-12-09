@@ -24,14 +24,16 @@ struct AgentSpendPolicySheet: View {
     }
 
     private static func editableString(for amount: BaseUSDC) -> String {
-        amount.microUnits.isMultiple(of: 1_000_000) ? String(amount.microUnits / 1_000_000) : amount.decimalString
+        amount.microUnits.isMultiple(of: 1_000_000)
+            ? String(amount.microUnits / 1_000_000)
+            : amount.formattedUserInput()
     }
     private var hasUnsavedChanges: Bool {
         draft.dailyAutoApproveLimitUSDC != initialPolicy.dailyAutoApproveLimitUSDC || draft.faceIDThresholdUSDC != initialPolicy.faceIDThresholdUSDC || draft.isPaused != initialPolicy.isPaused
     }
     private var inputValidationError: String? {
-        guard let dailyCap = BaseUSDC.parse(dailyCapText, allowZero: true) else { return "Enter a valid non-negative daily USDC cap." }
-        guard let faceIDThreshold = BaseUSDC.parse(faceIDThresholdText, allowZero: true) else { return "Enter a valid non-negative Face ID threshold." }
+        guard let dailyCap = BaseUSDC.parseUserAmount(dailyCapText, allowZero: true) else { return "Enter a valid non-negative daily USDC cap." }
+        guard let faceIDThreshold = BaseUSDC.parseUserAmount(faceIDThresholdText, allowZero: true) else { return "Enter a valid non-negative Face ID threshold." }
         if faceIDThreshold > dailyCap {
             return "\(RegentBiometricGate.hardwareLabel) threshold cannot exceed the daily auto-approve cap."
         }
@@ -158,9 +160,14 @@ struct AgentSpendPolicySheet: View {
             RegentHairlines {
                 SpendLimitRow(title: "Daily auto-approve cap", hint: "Max per 24h without Face ID", accessibilityLabel: "Daily auto-approve limit in USDC", text: $dailyCapText) { parsed in
                     draft.dailyAutoApproveLimitUSDC = parsed
-                    if draft.faceIDThresholdUSDC > parsed { draft.faceIDThresholdUSDC = parsed; faceIDThresholdText = Self.editableString(for: parsed) }
                 }
                 SpendLimitRow(title: "\(RegentBiometricGate.hardwareLabel) above", hint: "Single transfer trigger", accessibilityLabel: "Face ID threshold in USDC", text: $faceIDThresholdText) { draft.faceIDThresholdUSDC = $0 }
+            }
+            if draft.faceIDThresholdUSDC > draft.dailyAutoApproveLimitUSDC {
+                Text("Requests above your daily cap always require \(RegentBiometricGate.hardwareLabel). Saving will cap the single-transfer trigger at \(draft.dailyAutoApproveLimitUSDC.formattedUSD).")
+                    .font(.regentBody(12, relativeTo: .caption))
+                    .foregroundStyle(Color.regentTextMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }.regentCard(padding: RegentSpacing.md)
     }
@@ -226,7 +233,7 @@ private struct SpendLimitRow: View {
                 Text("$").font(.regentMono(15, relativeTo: .callout)).foregroundStyle(Color.regentTextMuted)
                 TextField("0", text: $text).font(.regentMono(16, relativeTo: .callout)).foregroundStyle(Color.regentChrome)
                     .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(minWidth: 64, maxWidth: 96).accessibilityLabel(accessibilityLabel)
-                    .onChange(of: text) { _, v in if let parsed = BaseUSDC.parse(v, allowZero: true) { onValidUpdate(parsed) } }
+                    .onChange(of: text) { _, v in if let parsed = BaseUSDC.parseUserAmount(v, allowZero: true) { onValidUpdate(parsed) } }
             }.padding(.horizontal, RegentSpacing.sm).padding(.vertical, RegentSpacing.compact)
                 .background(Color.regentTrack, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
         }.padding(.vertical, RegentSpacing.compact)

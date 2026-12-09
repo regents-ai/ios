@@ -879,6 +879,7 @@ public actor InklingModelManager {
     private let parallelSegmentCount: Int
     private var allowedConnections: AllowedConnectionsPolicy = .cloudAllowed
     private var networkPolicy: InklingDownloadNetworkPolicy = .wifiOnly
+    private var isWaitingForWiFiAutoResume = false
     private var activeTask: Task<Void, Never>?
     private var activeRunID: UUID?
     private var hasInspectedDisk: Bool
@@ -1070,10 +1071,12 @@ public actor InklingModelManager {
         self.networkPolicy = networkPolicy
         if networkPolicy == .wifiOnly && enforcesWiFiOnlyGate && !currentNetworkIsWiFiEligible() {
             // Wait for Wi-Fi: start zero network transfers and preserve any paused parallel checkpoints intact.
+            isWaitingForWiFiAutoResume = true
             updateState(waitingForWiFiState())
             return
         }
         guard activeTask == nil else { return }
+        isWaitingForWiFiAutoResume = false
         let runID = UUID()
         activeRunID = runID
         activeTask = Task {
@@ -1082,21 +1085,32 @@ public actor InklingModelManager {
         }
     }
 
+    /// Resumes a Wi-Fi-deferred download automatically when unconstrained Wi-Fi returns.
+    public func resumeIfWaitingForWiFi() {
+        guard isWaitingForWiFiAutoResume || state == .waitingForWiFi else { return }
+        guard activeTask == nil, allowedConnections != .localOnly, currentNetworkIsWiFiEligible() else { return }
+        isWaitingForWiFiAutoResume = false
+        startDownload(networkPolicy: .wifiOnly)
+    }
+
     /// Explicitly honors "Wait for Wi-Fi": cancels any active transfer without touching `.part` or `.part.json` checkpoints.
     public func waitForWiFi() {
         networkPolicy = .wifiOnly
+        isWaitingForWiFiAutoResume = true
         activeRunID = nil
         activeTask?.cancel(); activeTask = nil
         updateState(waitingForWiFiState())
     }
 
     public func pauseDownload() {
+        isWaitingForWiFiAutoResume = false
         activeRunID = nil
         activeTask?.cancel(); activeTask = nil
         updateState(pausedOrInstalledState(fallbackTotalBytes: 9_460_000_000))
     }
 
     public func deleteModel() throws {
+        isWaitingForWiFiAutoResume = false
         activeRunID = nil
         activeTask?.cancel(); activeTask = nil
         try storage.deleteInstalledFiles()
@@ -1106,16 +1120,21 @@ public actor InklingModelManager {
     /// Imports an already-downloaded `Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB` folder from
     /// iOS Files / Finder File Sharing into Application Support with `isExcludedFromBackup = true`.
     public func importLocalDirectory(from sourceDirectory: URL) async throws {
+        isWaitingForWiFiAutoResume = false
         activeRunID = nil
         activeTask?.cancel(); activeTask = nil
         let accessed = sourceDirectory.startAccessingSecurityScopedResource()
         defer { if accessed { sourceDirectory.stopAccessingSecurityScopedResource() } }
 
         let fm = FileManager.default
-        let missing = storage.spec.requiredFiles.filter { !fm.fileExists(atPath: sourceDirectory.appending(path: $0).path) }
+        let missing = storage.spec.requiredFiles.filter { rel in
+            let url = sourceDirectory.appending(path: rel)
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  values.isRegularFile == true, (values.fileSize ?? 0) > 0 else { return true }
+            return false
+        }
         guard missing.isEmpty else { throw InklingModelError.missingRequiredFiles(missing) }
 
-        try storage.ensureModelDirectoryExcludedFromBackup()
         guard let enumerator = fm.enumerator(at: sourceDirectory, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]) else {
             throw InklingModelError.emptyManifest
         }
@@ -1128,12 +1147,34 @@ public actor InklingModelManager {
             let fullPath = item.standardizedFileURL.path
             guard fullPath.hasPrefix(basePath + "/") else { continue }
             let rel = String(fullPath.dropFirst(basePath.count + 1))
-            guard !rel.hasSuffix(".part") else { continue }
+            guard !rel.hasSuffix(".part"), !rel.hasSuffix(".part.json"), !rel.hasSuffix(".resume") else { continue }
             files.append((item, rel, Int64(values?.fileSize ?? 0)))
         }
+        guard !files.isEmpty else { throw InklingModelError.emptyManifest }
 
+        // Pre-validate metadata JSON and safetensors headers before overwriting any local files.
+        for file in files {
+            try Task.checkCancellation()
+            _ = try storage.safeDestinationURL(for: file.relativePath)
+            let lower = file.relativePath.lowercased()
+            if lower.hasSuffix(".json") {
+                let data = try Data(contentsOf: file.source)
+                do {
+                    _ = try JSONSerialization.jsonObject(with: data)
+                } catch {
+                    throw InklingModelError.invalidJSON(file: file.relativePath)
+                }
+            } else if lower.hasSuffix(".safetensors") {
+                try Self.validateSafetensorsHeader(at: file.source, relativePath: file.relativePath, fileSize: file.size)
+            }
+        }
+
+        try storage.ensureModelDirectoryExcludedFromBackup()
         let totalBytes = files.reduce(Int64(0)) { $0 + $1.size }
         try storage.verifyFreeSpace(requiredBytes: totalBytes + 256_000_000)
+
+        fm.createFile(atPath: storage.inProgressMarkerURL.path, contents: Data())
+        try? storage.markExcludedFromBackup(storage.inProgressMarkerURL)
 
         var copiedBytes: Int64 = 0
         do {
@@ -1156,8 +1197,40 @@ public actor InklingModelManager {
             try? fm.removeItem(at: storage.inProgressMarkerURL)
             updateState(storage.inspectInstalledState())
         } catch {
+            // Keep `.download-in-progress` on disk so interrupted imports never report as `.installed`.
             updateState(storage.inspectInstalledState())
             throw error
+        }
+    }
+
+    private nonisolated static func validateSafetensorsHeader(at url: URL, relativePath: String, fileSize: Int64) throws {
+        guard fileSize >= 10 else {
+            throw InklingModelError.sizeMismatch(file: relativePath, expected: 10, actual: fileSize)
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let lenBytes = try handle.read(upToCount: 8), lenBytes.count == 8 else {
+            throw InklingModelError.sizeMismatch(file: relativePath, expected: 8, actual: fileSize)
+        }
+        var headerLen: UInt64 = 0
+        for (i, byte) in lenBytes.enumerated() {
+            headerLen |= UInt64(byte) << (UInt64(i) * 8)
+        }
+        guard headerLen >= 2, headerLen <= 64 * 1024 * 1024, Int64(headerLen) + 8 <= fileSize else {
+            throw InklingModelError.invalidJSON(file: relativePath)
+        }
+        guard let headerData = try handle.read(upToCount: Int(headerLen)), headerData.count == Int(headerLen) else {
+            throw InklingModelError.sizeMismatch(file: relativePath, expected: Int64(headerLen) + 8, actual: fileSize)
+        }
+        do {
+            let parsed = try JSONSerialization.jsonObject(with: headerData)
+            guard parsed is [String: Any] else {
+                throw InklingModelError.invalidJSON(file: relativePath)
+            }
+        } catch let err as InklingModelError {
+            throw err
+        } catch {
+            throw InklingModelError.invalidJSON(file: relativePath)
         }
     }
 
@@ -1401,6 +1474,7 @@ public actor InklingModelManager {
             if Self.isCancellationError(error) {
                 updateState(pausedOrInstalledState(fallbackTotalBytes: 9_460_000_000))
             } else if case InklingModelError.waitingForWiFi = error {
+                isWaitingForWiFiAutoResume = true
                 updateState(waitingForWiFiState())
             } else {
                 Self.logger.error("Inkling download failed: \(error.localizedDescription, privacy: .public)")

@@ -251,7 +251,18 @@ struct RegentCommandPaletteSheet: View {
                 symbol: control.appsPaused ? "play.circle.fill" : "pause.circle.fill", shortcutBadge: nil,
                 keywords: ["cloak", "cloakdoor", "pause", "stop", "start", "kill", "agents", "desktop"],
                 accent: control.appsPaused ? Color.regentSuccess : Color.regentWarning
-            ) { Task { _ = try? await model.cloak.setAppsPaused(!control.appsPaused) } }, at: 3)
+            ) {
+                let nextPaused = !control.appsPaused
+                Task {
+                    do {
+                        _ = try await model.cloak.setAppsPaused(nextPaused)
+                        router.showToast(nextPaused ? "CloakDoor apps paused." : "CloakDoor apps started.")
+                    } catch {
+                        RegentHapticEngine.shared.playCancelSnapBack()
+                        router.errorMessage = "Could not update CloakDoor: \(error.localizedDescription)"
+                    }
+                }
+            }, at: 3)
         }
         entries += model.agentsStore.agents.prefix(3).map { agent in
             CommandEntry(id: "agent-\(agent.id)", title: "Open \(agent.name)",

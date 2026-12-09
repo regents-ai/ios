@@ -15,6 +15,7 @@ struct ConnectedVaultsDrawer: View {
     @Environment(\.regentChapter) private var chapter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded = false
+    @State private var isTogglingApps = false
 
     private var transport: CloakCompanionTransport { cloak.transport }
     private var connectedCount: Int { (transport.isPairedAndConfirmed ? 1 : 0) + agentsStore.agents.count + (chat.veniceCreditUSD != nil ? 1 : 0) }
@@ -96,15 +97,30 @@ struct ConnectedVaultsDrawer: View {
                         }
                     } trailing: {
                         Button {
-                            Task { _ = try? await transport.setAppsPaused(!control.appsPaused) }
-                            RegentHapticEngine.shared.playPrivacyToggle()
+                            guard !isTogglingApps else { return }
+                            isTogglingApps = true
+                            let nextPaused = !control.appsPaused
+                            Task {
+                                defer { isTogglingApps = false }
+                                do {
+                                    _ = try await transport.setAppsPaused(nextPaused)
+                                    RegentHapticEngine.shared.playPrivacyToggle()
+                                    router.showToast(nextPaused ? "CloakDoor apps paused." : "CloakDoor apps started.")
+                                } catch {
+                                    RegentHapticEngine.shared.playCancelSnapBack()
+                                    router.errorMessage = "Could not update CloakDoor: \(error.localizedDescription)"
+                                }
+                            }
                         } label: {
-                            Text(control.appsPaused ? "Start Apps" : "Stop Apps")
-                                .font(.regentSemiBold(12, relativeTo: .caption))
-                                .foregroundStyle(control.appsPaused ? Color.regentSuccess : Color.regentWarning)
-                                .padding(.horizontal, RegentSpacing.sm).frame(minHeight: 32)
-                                .background(Color.regentTintFill(control.appsPaused ? Color.regentSuccess : Color.regentWarning), in: Capsule())
-                        }.buttonStyle(RegentPressScaleButtonStyle()).disabled(!router.allowsLiveActions)
+                            HStack(spacing: RegentSpacing.xxs) {
+                                if isTogglingApps { ProgressView().controlSize(.mini) }
+                                Text(control.appsPaused ? "Start Apps" : "Stop Apps")
+                            }
+                            .font(.regentSemiBold(12, relativeTo: .caption))
+                            .foregroundStyle(control.appsPaused ? Color.regentSuccess : Color.regentWarning)
+                            .padding(.horizontal, RegentSpacing.sm).frame(minHeight: 32)
+                            .background(Color.regentTintFill(control.appsPaused ? Color.regentSuccess : Color.regentWarning), in: Capsule())
+                        }.buttonStyle(RegentPressScaleButtonStyle()).disabled(!router.allowsLiveActions || isTogglingApps)
                     }
                 }
                 if let firstApproval = transport.pendingApprovals.first {
@@ -113,7 +129,7 @@ struct ConnectedVaultsDrawer: View {
                             Image(systemName: firstApproval.kind.systemSymbol).font(.regentIconMedium).foregroundStyle(Color.regentWarning)
                             VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                                 Text("Approval waiting on \(transport.pairedPlatform.shortLabel)").font(.regentSemiBold(13, relativeTo: .footnote)).foregroundStyle(Color.regentWarning)
-                                Text("\(firstApproval.title) · \(firstApproval.formattedAmount)").font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentChrome).lineLimit(2)
+                                Text("\(firstApproval.title) · \(firstApproval.verifiedDisplayAmount)").font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentChrome).lineLimit(2)
                             }
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.right").font(.regentIconSmallBold).foregroundStyle(Color.regentWarning)
@@ -122,6 +138,13 @@ struct ConnectedVaultsDrawer: View {
                 }
 
                 if let s = transport.walletsSummary {
+                    let refillTransportVerified = transport.lastWalletsSummaryWasAuthenticatedTLS
+                    if !refillTransportVerified {
+                        Label("Refill is locked on unencrypted Wi-Fi. Re-pair Cloak Desktop over TLS or Tailscale to verify refill addresses.", systemImage: "exclamationmark.shield.fill")
+                            .font(.regentBody(12, relativeTo: .caption))
+                            .foregroundStyle(Color.regentWarning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     let rails: [(String, String, String, Bool, CloakRefillRail)] = [
                         ("Surplus", "\(s.surplus.network) · \(s.surplus.status.displayLabel)", maskedOr(s.surplus.totalUSDC.formattedUSD), s.surplus.status.isHealthy, .surplus),
                         ("Venice", "\(s.venice.network) · \(s.venice.status.displayLabel)", maskedOr(s.venice.totalUSDC.formattedUSD), s.venice.status.isHealthy, .venice),
@@ -133,7 +156,12 @@ struct ConnectedVaultsDrawer: View {
                             let target = s.refillTargets.first { $0.rail == rail }
                             railRow(title, subtitle: sub, amount: amt, dotTone: healthy ? .regentSuccess : .regentWarning) {
                                 if let target {
-                                    if target.supportsDirectBaseUSDCRefill { refillPill(target).accessibilityLabel("Refill \(title) from iPhone") }
+                                    if target.supportsDirectBaseUSDCRefill {
+                                        refillPill(target)
+                                            .disabled(!refillTransportVerified)
+                                            .opacity(refillTransportVerified ? 1 : 0.45)
+                                            .accessibilityLabel("Refill \(title) from iPhone")
+                                    }
                                     else { RegentCopyButton(target.depositAddress.rawValue, style: .icon).accessibilityLabel("Copy \(title) deposit address") }
                                 }
                             }
@@ -146,7 +174,7 @@ struct ConnectedVaultsDrawer: View {
                         if let primaryTarget = s.primaryBaseRefillTarget {
                             actionCapsule("Refill from iPhone", symbol: "arrow.up.right.circle.fill", fg: .regentOnChrome, bg: .regentChrome) {
                                 router.present(.cloakRefill(primaryTarget))
-                            }.disabled(!router.allowsLiveActions || wallet.session?.smartAccountAddress == nil)
+                            }.disabled(!router.allowsLiveActions || !refillTransportVerified || wallet.session?.smartAccountAddress == nil)
                         }
                         actionCapsule("Vault Guardian", symbol: "lock.shield", fg: .regentChrome, bg: .regentTrack) {
                             router.present(.vaultGuardian)

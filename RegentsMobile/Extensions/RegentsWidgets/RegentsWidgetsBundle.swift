@@ -133,10 +133,14 @@ private struct RegentsWalletWidgetView: View {
                 .minimumScaleFactor(0.55)
 
             if snap.isSignedIn {
-                Text("Smart Account · USDC")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(RegentsExtPalette.muted)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text("USDC ·")
+                    Text(snap.updatedAt, style: .relative)
+                }
+                .font(.caption2.monospaced())
+                .foregroundStyle(RegentsExtPalette.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             }
 
             Spacer(minLength: 2)
@@ -193,6 +197,16 @@ private struct RegentsWalletWidgetView: View {
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(RegentsExtPalette.muted)
                         .lineLimit(1)
+                }
+
+                if snap.isSignedIn {
+                    HStack(spacing: 4) {
+                        Text("Updated")
+                        Text(snap.updatedAt, style: .relative)
+                    }
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(RegentsExtPalette.muted.opacity(0.9))
+                    .lineLimit(1)
                 }
 
                 Spacer(minLength: 2)

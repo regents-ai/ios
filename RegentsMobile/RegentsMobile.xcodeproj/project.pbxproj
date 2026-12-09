@@ -47,6 +47,7 @@
 		E1800003000000000000BA03 /* AgentSpendPolicySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1800003000000000000FA03 /* AgentSpendPolicySheet.swift */; };
 		E1800004000000000000BA04 /* UnifiedActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1800004000000000000FA04 /* UnifiedActivityView.swift */; };
 		E1800005000000000000BA05 /* RegentUniversalPrivacyMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1800005000000000000FA05 /* RegentUniversalPrivacyMode.swift */; };
+		E1800006000000000000BA06 /* RegentPrivacyCurtainWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1800006000000000000FA06 /* RegentPrivacyCurtainWindow.swift */; };
 		01AAE159310DE703B6158BC9 /* AnswerTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */; };
 		1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0138655FC703BEACF520FDDC /* ChatDetailView.swift */; };
 		67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A439831FBB07EB6756DDE /* ChatTabView.swift */; };
@@ -164,6 +165,7 @@
 		E1800003000000000000FA03 /* AgentSpendPolicySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Agents/AgentSpendPolicySheet.swift"; sourceTree = "<group>"; };
 		E1800004000000000000FA04 /* UnifiedActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/UnifiedActivityView.swift"; sourceTree = "<group>"; };
 		E1800005000000000000FA05 /* RegentUniversalPrivacyMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Shared/RegentUniversalPrivacyMode.swift"; sourceTree = "<group>"; };
+		E1800006000000000000FA06 /* RegentPrivacyCurtainWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Shared/RegentPrivacyCurtainWindow.swift"; sourceTree = "<group>"; };
 		0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/AnswerTextView.swift"; sourceTree = "<group>"; };
 		0138655FC703BEACF520FDDC /* ChatDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatDetailView.swift"; sourceTree = "<group>"; };
 		4C5A439831FBB07EB6756DDE /* ChatTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatTabView.swift"; sourceTree = "<group>"; };
@@ -308,6 +310,7 @@
 				E1800003000000000000FA03 /* AgentSpendPolicySheet.swift */,
 				E1800004000000000000FA04 /* UnifiedActivityView.swift */,
 				E1800005000000000000FA05 /* RegentUniversalPrivacyMode.swift */,
+				E1800006000000000000FA06 /* RegentPrivacyCurtainWindow.swift */,
 				0461BE062699B2DFC44B6D79 /* AnswerTextView.swift */,
 				0138655FC703BEACF520FDDC /* ChatDetailView.swift */,
 				4C5A439831FBB07EB6756DDE /* ChatTabView.swift */,
@@ -566,6 +569,7 @@
 				E1800003000000000000BA03 /* AgentSpendPolicySheet.swift in Sources */,
 				E1800004000000000000BA04 /* UnifiedActivityView.swift in Sources */,
 				E1800005000000000000BA05 /* RegentUniversalPrivacyMode.swift in Sources */,
+				E1800006000000000000BA06 /* RegentPrivacyCurtainWindow.swift in Sources */,
 				01AAE159310DE703B6158BC9 /* AnswerTextView.swift in Sources */,
 				1131356D56B0B2E1E9731A8E /* ChatDetailView.swift in Sources */,
 				67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */,

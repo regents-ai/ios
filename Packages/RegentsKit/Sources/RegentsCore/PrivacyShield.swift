@@ -49,21 +49,86 @@ public enum SecretTripwire {
         ("GitHub Token", #"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{24,}\b"#),
         ("AWS Access Key", #"\bAKIA[0-9A-Z]{16}\b"#),
         ("Stripe Live Key", #"\bsk_live_[A-Za-z0-9]{20,}\b"#),
-        ("64-Hex Private Key", #"(?:private[_ -]?key|secret[_ -]?key|signing[_ -]?key)\s*[:=]\s*['"]?(?:0x)?[0-9a-fA-F]{64}\b"#),
-        ("Seed Phrase Keyword", #"(?:seed\s+phrase|mnemonic|recovery\s+phrase)\s*[:=]\s*['"]?(?:[a-z]{3,10}\s+){11,23}[a-z]{3,10}\b"#),
+        ("Extended Private Key", #"\b(?:xprv|yprv|zprv|tprv)[1-9A-HJ-NP-Za-km-z]{60,120}\b"#),
+        ("Nostr Private Key", #"\bnsec1[02-9ac-hj-np-z]{58}\b"#),
+        ("64-Hex Private Key", #"(?:private|secret|signing|wallet)[_ -]?key\b[^0-9a-fA-F\n]{0,24}(?:0x)?[0-9a-fA-F]{64}\b"#),
+        ("Seed Phrase Keyword", #"(?:seed\s*phrase|mnemonic|recovery\s*phrase|secret\s*phrase)\b[^a-zA-Z\n]{0,24}(?:[a-z]{3,10}\s+){11,23}[a-z]{3,10}\b"#),
         ("JWT Bearer Token", #"\bBearer\s+eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"#),
     ].compactMap { kind, pattern in
         (try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])).map { (kind, $0) }
     }
 
+    private static let bareHex64Regex = try! NSRegularExpression(pattern: #"(?<![0-9a-fA-F])0x[0-9a-fA-F]{64}\b"#)
+    private static let benignHashPrefixRegex = try! NSRegularExpression(
+        pattern: #"(?:/tx/|/transaction/|/block/|(?:tx|txhash|tx_hash|transaction|userop|user_op|useroperation|hash|digest|sha256|sha-256|commitment|root|block)\s*[:=#]?\s*)$"#,
+        options: [.caseInsensitive]
+    )
+
     public static func scan(_ text: String) -> [SecretFinding] {
         guard !text.isEmpty else { return [] }
-        let range = NSRange(location: 0, length: (text as NSString).length)
+        let ns = text as NSString
+        let range = NSRange(location: 0, length: ns.length)
         var seen: Set<String> = []
-        return rules.compactMap { rule in
+        var findings = rules.compactMap { rule -> SecretFinding? in
             guard rule.regex.firstMatch(in: text, options: [], range: range) != nil, seen.insert(rule.kind).inserted else { return nil }
             return SecretFinding(kind: rule.kind)
         }
+        if !seen.contains("64-Hex Private Key"), containsBarePrivateKeyHex(in: text, ns: ns) {
+            seen.insert("64-Hex Private Key")
+            findings.append(SecretFinding(kind: "64-Hex Private Key"))
+        }
+        if !seen.contains("Seed Phrase Keyword"), containsBareBIP39Phrase(in: text) {
+            seen.insert("Recovery Seed Phrase")
+            findings.append(SecretFinding(kind: "Recovery Seed Phrase"))
+        }
+        return findings
+    }
+
+    private static func containsBarePrivateKeyHex(in text: String, ns: NSString) -> Bool {
+        let range = NSRange(location: 0, length: ns.length)
+        for match in bareHex64Regex.matches(in: text, options: [], range: range) {
+            let prefixStart = max(0, match.range.location - 32)
+            let prefix = ns.substring(with: NSRange(location: prefixStart, length: match.range.location - prefixStart))
+            let prefixRange = NSRange(location: 0, length: (prefix as NSString).length)
+            if benignHashPrefixRegex.firstMatch(in: prefix, options: [], range: prefixRange) != nil {
+                continue
+            }
+            return true
+        }
+        return false
+    }
+
+    /// Detects any contiguous run of 12, 15, 18, 21, or 24 whitespace-separated BIP-39 English words.
+    private static func containsBareBIP39Phrase(in text: String) -> Bool {
+        var consecutive = 0
+        var token = ""
+        let validCounts: Set<Int> = [12, 15, 18, 21, 24]
+        func finishToken() -> Bool {
+            defer { token.removeAll(keepingCapacity: true) }
+            guard !token.isEmpty else { return false }
+            let clean = token.lowercased()
+            if clean.count >= 3, clean.count <= 8, clean.utf8.allSatisfy({ (0x61...0x7A).contains($0) }),
+               BIP39EnglishWordlist.words.contains(clean) {
+                consecutive += 1
+                if consecutive >= 12 { return true }
+            } else {
+                if validCounts.contains(consecutive) { return true }
+                consecutive = 0
+            }
+            return false
+        }
+        for ch in text {
+            if ch.isWhitespace || ch == "," || ch == ";" {
+                if finishToken() { return true }
+            } else if ch == "\n" || ch == "." || ch == "!" || ch == "?" || ch == ":" {
+                if finishToken() { return true }
+                if validCounts.contains(consecutive) { return true }
+                consecutive = 0
+            } else {
+                token.append(ch)
+            }
+        }
+        return finishToken() || validCounts.contains(consecutive)
     }
 
     public static func scrub(_ text: String) -> (scrubbed: String, count: Int) {
@@ -101,7 +166,15 @@ public struct RedactionMap: Sendable, Equatable {
     private static let ethRegex = try! NSRegularExpression(pattern: #"\b0[xX][0-9a-fA-F]{40}\b"#)
     private static let ensRegex = try! NSRegularExpression(pattern: #"\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.eth\b"#, options: [.caseInsensitive])
     private static let ipv4Regex = try! NSRegularExpression(pattern: #"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"#)
+    private static let ipv6Regex = try! NSRegularExpression(pattern: #"(?<![0-9a-fA-F:])[0-9a-fA-F:]{3,39}(?![0-9a-fA-F:])"#)
     private static let aliasTokenRegex = try! NSRegularExpression(pattern: #"\[[A-Z]+_[0-9]+\]"#)
+
+    private static func isMaskworthyIPv6(_ raw: String) -> Bool {
+        let low = raw.lowercased()
+        guard low != "::1", low != "::", low.contains(":") else { return false }
+        var addr6 = in6_addr()
+        return inet_pton(AF_INET6, low, &addr6) == 1
+    }
 
     public mutating func mask(_ text: String, privateTerms: [String] = []) -> (masked: String, replacements: Int) {
         guard !text.isEmpty else { return (text, 0) }
@@ -111,15 +184,24 @@ public struct RedactionMap: Sendable, Equatable {
             (Self.ethRegex, "ETH", { _ in true }),
             (Self.ensRegex, "ENS", { _ in true }),
             (Self.ipv4Regex, "IP", { $0 != "127.0.0.1" && $0 != "0.0.0.0" && !$0.hasPrefix("127.") }),
+            (Self.ipv6Regex, "IP", Self.isMaskworthyIPv6),
         ]
         for (regex, kind, accept) in steps {
             let (updated, count) = replaceMatches(in: current, regex: regex, kind: kind, accept: accept)
             current = updated; total += count
         }
         let terms = privateTerms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { $0.count >= 2 }.sorted { $0.count > $1.count }
-        if !terms.isEmpty, let combined = try? NSRegularExpression(pattern: "(?i)(?:" + terms.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|") + ")") {
-            let (updated, count) = replaceMatches(in: current, regex: combined, kind: "ENTITY", accept: { _ in true })
-            current = updated; total += count
+        if !terms.isEmpty {
+            let patterns = terms.map { term -> String in
+                let escaped = NSRegularExpression.escapedPattern(for: term)
+                let startsWord = term.first.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false
+                let endsWord = term.last.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false
+                return "\(startsWord ? "\\b" : "")\(escaped)\(endsWord ? "\\b" : "")"
+            }
+            if let combined = try? NSRegularExpression(pattern: "(?i)(?:" + patterns.joined(separator: "|") + ")") {
+                let (updated, count) = replaceMatches(in: current, regex: combined, kind: "ENTITY", accept: { _ in true })
+                current = updated; total += count
+            }
         }
         return (current, total)
     }
@@ -144,13 +226,16 @@ public struct RedactionMap: Sendable, Equatable {
 
     private mutating func replaceMatches(in text: String, regex: NSRegularExpression, kind: String, accept: (String) -> Bool) -> (String, Int) {
         let ns = text as NSString
-        let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
+        let fullRange = NSRange(location: 0, length: ns.length)
+        let matches = regex.matches(in: text, options: [], range: fullRange)
         guard !matches.isEmpty else { return (text, 0) }
+        let protectedRanges = Self.aliasTokenRegex.matches(in: text, options: [], range: fullRange).map(\.range)
         var output = "", cursor = 0, count = 0
         output.reserveCapacity(text.count)
         for match in matches {
             let r = match.range
             guard r.location >= cursor else { continue }
+            if protectedRanges.contains(where: { NSIntersectionRange($0, r).length > 0 }) { continue }
             let value = ns.substring(with: r)
             guard accept(value), !isAliasToken(value) else { continue }
             if r.location > cursor { output += ns.substring(with: NSRange(location: cursor, length: r.location - cursor)) }

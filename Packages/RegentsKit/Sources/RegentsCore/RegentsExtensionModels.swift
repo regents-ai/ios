@@ -150,24 +150,44 @@ public enum RegentsDeepLinkRoute: Equatable, Sendable {
     case cloakPair(URL)
     case chat(newThread: Bool)
     case shareInbox(itemID: UUID?)
+    case universalQR(RegentUniversalQR)
 
     public static func parse(_ url: URL) -> RegentsDeepLinkRoute? {
         let scheme = url.scheme?.lowercased(), urlHost = url.host?.lowercased()
         let isCleanHTTPS = scheme == "https" && url.user == nil && url.password == nil && (url.port == nil || url.port == 443)
         let rawParts = url.pathComponents.filter { $0 != "/" }
 
-        let (host, parts): (String, [String])
         if isCleanHTTPS, urlHost == "regents-mobile-server.fly.dev", url.path == "/onramp-return" {
-            (host, parts) = ("onramp-return", [])
-        } else if isCleanHTTPS, urlHost == "regents.sh" {
-            if rawParts.first == "techtree" { (host, parts) = ("agents", Array(rawParts.dropFirst())) }
-            else if rawParts.first == "mobile", let route = rawParts.dropFirst().first { (host, parts) = (route.lowercased(), Array(rawParts.dropFirst(2))) }
-            else if let route = rawParts.first?.lowercased(), route == "onramp-return" || route == "offramp-return" { (host, parts) = (route, Array(rawParts.dropFirst())) }
-            else { return nil }
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            let rampID = items?.first(where: { $0.name == "rampId" })?.value.flatMap(UUID.init(uuidString:))
+            return .wallet(rampID: rampID, openSend: false)
+        }
+        if isCleanHTTPS, urlHost == "regents.sh" {
+            if rawParts.first == "techtree" { return .agents(openScreenshots: false) }
+            if let route = rawParts.first?.lowercased(), route == "onramp-return" || route == "offramp-return" {
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                let rampID = items?.first(where: { $0.name == "rampId" })?.value.flatMap(UUID.init(uuidString:))
+                return .wallet(rampID: rampID, openSend: false)
+            }
+            if rawParts.first == "mobile", let route = rawParts.dropFirst().first?.lowercased() {
+                if let explicit = parseExplicitRoute(host: route, parts: Array(rawParts.dropFirst(2)), url: url) {
+                    return explicit
+                }
+            }
         } else if scheme == "regentsmobile" {
-            (host, parts) = (urlHost ?? "", rawParts)
-        } else { return nil }
+            if let explicit = parseExplicitRoute(host: urlHost ?? "", parts: rawParts, url: url) {
+                return explicit
+            }
+        }
+        // Fallback to universal QR parser so Camera / Safari / Messages links for regents.sh
+        // QR sign-in, EIP-681 Base payments, agent pairing, and cloak:// links all work.
+        if let qr = try? RegentUniversalQR.parse(url.absoluteString) {
+            return .universalQR(qr)
+        }
+        return nil
+    }
 
+    private static func parseExplicitRoute(host: String, parts: [String], url: URL) -> RegentsDeepLinkRoute? {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
         func q(_ name: String) -> String? { items?.first(where: { $0.name == name })?.value }
         switch host {

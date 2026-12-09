@@ -49,14 +49,15 @@ final class RegentsAppRouteRelay {
         guard model.wallet.isSignedIn else {
             return "You are not signed in to Regents Wallet yet."
         }
-        if model.preferences.hideBalances {
+        if model.preferences.hideBalances || model.universalPrivacy.maskWidgets || model.universalPrivacy.isPrivacyModeEnabled {
             return "Balance privacy mode is enabled in Regents."
         }
         let smart = model.wallet.primaryHoldings?.usdcBalance ?? "0.00"
+        let prefix = model.networkMonitor.posture.isOnline ? "Your Base Smart Account holds" : "Offline cached balance: your Base Smart Account last held"
         if let total = model.wallet.totalEcosystemUSDC(agents: model.agentsStore.agents) {
-            return "Your Base Smart Account holds $\(smart) USDC, with \(total.formattedUSD) USDC across your wallet and paired agents."
+            return "\(prefix) $\(smart) USDC, with \(total.formattedUSD) USDC across your wallet and paired agents."
         }
-        return "Your Base Smart Account holds $\(smart) USDC."
+        return "\(prefix) $\(smart) USDC."
     }
 
     func pendingRequestsDialog() -> String {
@@ -65,6 +66,9 @@ final class RegentsAppRouteRelay {
         }
         if model.isAppLocked {
             return "Unlock Regents to review agent payment requests."
+        }
+        guard model.wallet.isSignedIn else {
+            return "Sign in to Regents first to review agent payment requests."
         }
         let count = model.wallet.waitingPaymentRequestCount
         if count == 0 {

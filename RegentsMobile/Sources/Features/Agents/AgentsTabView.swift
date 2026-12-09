@@ -20,6 +20,7 @@ struct AgentsTabView: View {
     @State private var showingScreenshotSearch = false
     @State private var agentToRename: MobileAgent?
     @State private var renameDraft = ""
+    @State private var agentToRemove: MobileAgent?
 
     static let maxAgentNameLength = 60
 
@@ -111,6 +112,27 @@ struct AgentsTabView: View {
                     }
                 }
             }
+            .confirmationDialog(
+                "Remove \(agentToRemove?.name ?? "Agent")?",
+                isPresented: Binding(get: { agentToRemove != nil }, set: { if !$0 { agentToRemove = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Remove Agent", role: .destructive) {
+                    guard let target = agentToRemove else { return }
+                    agentToRemove = nil
+                    Task {
+                        do {
+                            try await agentsStore.removeAgent(id: target.id)
+                            router.showToast("Removed \(target.name).")
+                        } catch {
+                            router.errorMessage = error.localizedDescription
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) { agentToRemove = nil }
+            } message: {
+                Text("This disconnects \(agentToRemove?.name ?? "this agent") from your iPhone. Its on-chain Base wallet and funds are untouched.")
+            }
         }
     }
 
@@ -159,16 +181,7 @@ struct AgentsTabView: View {
                                 onSpendGuardrails: { router.present(.spendPolicy(wallet.spendPolicy(for: agent))) },
                                 onRename: { renameDraft = agent.name; agentToRename = agent },
                                 allowsChanges: router.allowsLiveActions,
-                                onRemove: {
-                                    Task {
-                                        do {
-                                            try await agentsStore.removeAgent(id: agent.id)
-                                            router.showToast("Removed \(agent.name).")
-                                        } catch {
-                                            router.errorMessage = error.localizedDescription
-                                        }
-                                    }
-                                }
+                                onRemove: { agentToRemove = agent }
                             )
                             .equatable()
                             .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.xs, trailing: RegentSpacing.md))
@@ -709,6 +722,18 @@ private struct AddAgentAddressSheet: View {
     }
     private func addAgent() async {
         guard !isSubmitting, let addr = EVMAddress(addressText) else { return }
+        if addr.isZeroAddress {
+            localError = "The burn address (0x000…000) can't be added as an agent wallet."
+            return
+        }
+        if addr.isUSDCContract {
+            localError = "That is the Base USDC token contract, not an agent wallet."
+            return
+        }
+        if !addr.hasValidEIP55Checksum {
+            localError = "Mixed-case address checksum is invalid. Re-copy the address or paste it in lowercase."
+            return
+        }
         localError = nil; isSubmitting = true; defer { isSubmitting = false }
         do { _ = try await agentsStore.addAgent(name: name.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, address: addr); dismiss() } catch { localError = error.localizedDescription }
     }

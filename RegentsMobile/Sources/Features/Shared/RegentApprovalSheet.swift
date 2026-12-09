@@ -157,8 +157,8 @@ struct RegentApprovalSheet: View {
                     Spacer(minLength: RegentSpacing.xs)
                     YukonTelemetryGraphic(motif: r.kind.isPrivateMoneyRail ? .radarRing : .signalBars([0.92, 0.70, 0.45]), size: CGSize(width: 30, height: 26))
                 }
-                Text(r.formattedAmount).font(.regentNumeral(38, relativeTo: .largeTitle)).tracking(-0.8).monospacedDigit()
-                    .foregroundStyle(Color.yukonOnMineral).lineLimit(1).minimumScaleFactor(0.5).accessibilityLabel("Amount \(r.formattedAmount)")
+                Text(r.verifiedDisplayAmount).font(.regentNumeral(38, relativeTo: .largeTitle)).tracking(-0.8).monospacedDigit()
+                    .foregroundStyle(Color.yukonOnMineral).lineLimit(1).minimumScaleFactor(0.5).accessibilityLabel("Amount \(r.verifiedDisplayAmount)")
                 Text(r.summary).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.yukonOnMineralMuted).fixedSize(horizontal: false, vertical: true)
                 Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
                 statusPill(expired: expired, onMineral: true)
@@ -283,7 +283,7 @@ struct RegentApprovalSheet: View {
                 }
             } else {
                 RegentSlideToSignControl(label: target.isCloak ? "Slide to approve" : "Slide to Sign In",
-                                         biometricEnabled: target.isCloak || preferences.requireBiometricForSigning,
+                                         biometricEnabled: true,
                                          isDisabled: !canAct || isActionLocked, phase: slidePhase) { Task { await perform(approve: true) } }
                 if target.isCloak {
                     RegentHoldToConfirmButton(title: "Hold to Reject on Desktop", holdingTitle: "Keep Holding to Reject…", symbol: "xmark.circle",
@@ -310,7 +310,7 @@ struct RegentApprovalSheet: View {
         do {
             switch (target, approve) {
             case (.qrSignIn(let c), true):
-                let verified = try await RegentBiometricGate.authorize(reason: "Approve Regents sign-in for \(c.origin)", required: preferences.requireBiometricForSigning)
+                let verified = try await RegentBiometricGate.authorize(reason: "Approve Regents sign-in for \(c.origin)", required: true)
                 if target.isExpired(at: .now) {
                     isExpired = true
                     approvalState = .ready
@@ -332,7 +332,7 @@ struct RegentApprovalSheet: View {
                     RegentHapticEngine.shared.playCancelSnapBack()
                     return
                 }
-                let verified = try await RegentBiometricGate.authorize(reason: "Approve \(r.formattedAmount) (\(r.kind.label)) on \(r.deviceName)", required: true)
+                let verified = try await RegentBiometricGate.authorize(reason: "Approve \(r.verifiedDisplayAmount) (\(r.kind.label)) on \(r.deviceName)", required: true)
                 if target.isExpired(at: .now) {
                     isExpired = true
                     approvalState = .ready
@@ -356,7 +356,7 @@ struct RegentApprovalSheet: View {
                 isDismissingAfterConfirm = false
                 dismiss()
             case (.cloakRemote(let r), false):
-                let signature = try? CloakCompanionKeychain.signApprovalDecision(approvalID: r.id, challengeNonce: r.challengeNonce, decision: .rejected)
+                let signature = try CloakCompanionKeychain.signApprovalDecision(approvalID: r.id, challengeNonce: r.challengeNonce, decision: .rejected)
                 _ = try await cloak.transport.submitApprovalDecision(
                     id: r.id,
                     decision: try CloakRemoteApprovalDecisionRequest(

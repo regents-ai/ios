@@ -105,18 +105,21 @@ public struct CloakPairingQR: Equatable, Hashable, Sendable {
     public let version: Int
     public let invite: String
     public let lanURL, tailscaleURL: URL?
-    public let bonjourServiceName, deviceName, fingerprint: String?
+    public let bonjourServiceName, deviceName, fingerprint, spkiPin: String?
 
-    public init(version: Int = 2, invite: String, lanURL: URL?, tailscaleURL: URL?, bonjourServiceName: String? = nil, deviceName: String? = nil, fingerprint: String? = nil) {
+    public init(version: Int = 2, invite: String, lanURL: URL?, tailscaleURL: URL?, bonjourServiceName: String? = nil, deviceName: String? = nil, fingerprint: String? = nil, spkiPin: String? = nil) {
         self.version = version; self.invite = invite; self.lanURL = lanURL; self.tailscaleURL = tailscaleURL
         self.bonjourServiceName = bonjourServiceName; self.deviceName = deviceName; self.fingerprint = fingerprint
+        self.spkiPin = spkiPin
     }
 
     public var preferredURL: URL? { lanURL ?? tailscaleURL }
     public var legacyCloakPairURL: URL? {
         guard let tailscaleURL else { return nil }
         var c = URLComponents(); c.scheme = "regentsmobile"; c.host = "cloak-pair"
-        c.queryItems = [.init(name: "server", value: tailscaleURL.absoluteString), .init(name: "invite", value: invite)]
+        var items: [URLQueryItem] = [.init(name: "server", value: tailscaleURL.absoluteString), .init(name: "invite", value: invite)]
+        if let spkiPin, !spkiPin.isEmpty { items.append(.init(name: "spki", value: spkiPin)) }
+        c.queryItems = items
         return c.url
     }
 }
@@ -157,7 +160,9 @@ private extension RegentUniversalQR {
                 tsRaw: stringValue(obj, ["server", "tailscale", "tailscaleUrl", "tailscale_url"]),
                 bonjourRaw: stringValue(obj, ["bonjour", "bonjourService", "bonjour_service", "serviceName"]),
                 nameRaw: stringValue(obj, ["name", "deviceName", "device_name", "device"]),
-                fpRaw: stringValue(obj, ["fp", "fingerprint", "deviceId", "device_id"]), version: intValue(obj, ["v", "version"]) ?? 2
+                fpRaw: stringValue(obj, ["fp", "fingerprint", "deviceId", "device_id"]),
+                spkiRaw: stringValue(obj, ["spki", "spkiPin", "spki_pin"]),
+                version: intValue(obj, ["v", "version"]) ?? 2
             ))
         }
         if ["regents_qr_auth", "qr_auth", "qr-auth", "regents_device_link", "device_link", "device-link"].contains(rawType)
@@ -202,6 +207,7 @@ private extension RegentUniversalQR {
             return try buildCloakPairing(
                 invite: q["invite"] ?? q["token"], lanRaw: lanRaw, tsRaw: tsRaw, bonjourRaw: bj,
                 nameRaw: q["name"] ?? q["device"] ?? q["deviceName"], fpRaw: q["fp"] ?? q["fingerprint"],
+                spkiRaw: q["spki"] ?? q["spkiPin"] ?? q["spki_pin"],
                 version: q["v"].flatMap(Int.init) ?? ((lanRaw != nil || bj != nil) ? 2 : 1)
             )
         }
@@ -249,7 +255,7 @@ private extension RegentUniversalQR {
         return nil
     }
 
-    static func buildCloakPairing(invite: String?, lanRaw: String?, tsRaw: String?, bonjourRaw: String?, nameRaw: String?, fpRaw: String?, version: Int) throws -> CloakPairingQR {
+    static func buildCloakPairing(invite: String?, lanRaw: String?, tsRaw: String?, bonjourRaw: String?, nameRaw: String?, fpRaw: String?, spkiRaw: String? = nil, version: Int) throws -> CloakPairingQR {
         guard let invite, CloakEndpointValidator.isValidInviteToken(invite) else { throw RegentUniversalQRError.invalidCloakInvite }
         let lanURL = try lanRaw.map { raw -> URL in
             guard let url = CloakEndpointValidator.validatedLANOrigin(raw) else { throw RegentUniversalQRError.untrustedCloakEndpoint(raw) }
@@ -261,7 +267,16 @@ private extension RegentUniversalQR {
         }
         let bonjour = sanitizedOptionalLabel(bonjourRaw)
         guard lanURL != nil || tsURL != nil || bonjour != nil else { throw RegentUniversalQRError.missingCloakEndpoint }
-        return CloakPairingQR(version: version, invite: invite, lanURL: lanURL, tailscaleURL: tsURL, bonjourServiceName: bonjour, deviceName: sanitizedOptionalLabel(nameRaw), fingerprint: sanitizedFingerprint(fpRaw))
+        let spkiPin = sanitizedSPKIPin(spkiRaw)
+        return CloakPairingQR(version: version, invite: invite, lanURL: lanURL, tailscaleURL: tsURL, bonjourServiceName: bonjour, deviceName: sanitizedOptionalLabel(nameRaw), fingerprint: sanitizedFingerprint(fpRaw), spkiPin: spkiPin)
+    }
+
+    static func sanitizedSPKIPin(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmedOrNil, trimmed.count <= 128 else { return nil }
+        let raw = trimmed.hasPrefix("sha256/") ? String(trimmed.dropFirst("sha256/".count)) : trimmed
+        if raw.count == 64 && raw.isASCIIHex { return "sha256/\(raw.lowercased())" }
+        if let decoded = Data(base64Encoded: raw), decoded.count == 32 { return "sha256/\(decoded.base64EncodedString())" }
+        return nil
     }
 
     static func buildRegentsAuth(challenge: String?, originRaw: String, targetRaw: String?, action: RegentsAuthQR.Action, deviceRaw: String?, locationRaw: String?, expiresRaw: String?, sourceURL: URL?) throws -> RegentsAuthQR {
@@ -394,7 +409,7 @@ private extension RegentUniversalQR {
             }
             host = trimmed.lowercased()
         }
-        guard isTrustedRegentsHost(host) || hasNonEmptySubdomain(host, suffix: ".ts.net") else {
+        guard isTrustedRegentsHost(host) else {
             throw RegentUniversalQRError.untrustedOrigin(host)
         }
         return host

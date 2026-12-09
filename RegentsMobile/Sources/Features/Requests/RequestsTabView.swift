@@ -170,7 +170,7 @@ struct AgentRequestsContentView: View {
                     .padding(.top, RegentSpacing.xs)
                 ForEach(items) { request in
                     Button { router.present(.paymentRequest(request)) } label: {
-                        PaymentRequestRow(request: request).equatable()
+                        PaymentRequestRow(request: request, isConfirmingOnChain: wallet.isPaymentRequestPendingOnChain(id: request.id)).equatable()
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .accessibilityHint("Opens the amount, recipient, and payment details.")
@@ -182,11 +182,25 @@ struct AgentRequestsContentView: View {
 
 private struct PaymentRequestRow: View, Equatable {
     let request: MobilePaymentRequest
-    nonisolated static func == (lhs: PaymentRequestRow, rhs: PaymentRequestRow) -> Bool { lhs.request == rhs.request }
+    let isConfirmingOnChain: Bool
+    nonisolated static func == (lhs: PaymentRequestRow, rhs: PaymentRequestRow) -> Bool {
+        lhs.request == rhs.request && lhs.isConfirmingOnChain == rhs.isConfirmingOnChain
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    private var statusColor: Color { switch request.status { case .waiting: .yukonSpark; case .paid: .regentSuccess; case .declined: .regentTextMuted } }
+    @Environment(\.regentChapter) private var chapter
+    private var statusColor: Color {
+        if request.status == .waiting && isConfirmingOnChain { return chapter.key }
+        switch request.status {
+        case .waiting: return .yukonSpark
+        case .paid: return .regentSuccess
+        case .declined: return .regentTextMuted
+        }
+    }
+    private var statusLabel: String {
+        (request.status == .waiting && isConfirmingOnChain) ? "Confirming" : request.status.label
+    }
 
     private var formattedAmount: String { "\(BaseUSDC.formatUSD(request.amount)) USDC" }
 
@@ -194,9 +208,9 @@ private struct PaymentRequestRow: View, Equatable {
         let shouldStack = typeSize.isAccessibilitySize || formattedAmount.count > 15
         let statusView = HStack(spacing: RegentSpacing.xs) {
             Circle().fill(statusColor).frame(width: 6, height: 6).accessibilityHidden(true)
-            Text(request.status.label)
+            Text(statusLabel)
                 .font(.regentMono(11, relativeTo: .caption2))
-                .foregroundStyle(request.status == .waiting ? Color.regentWarning : Color.regentTextMuted)
+                .foregroundStyle(request.status == .waiting ? (isConfirmingOnChain ? chapter.key : Color.regentWarning) : Color.regentTextMuted)
         }
         let amountText = Text(formattedAmount)
             .font(.regentNumeral(request.status == .waiting ? 19 : 16, relativeTo: .headline))

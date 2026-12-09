@@ -51,7 +51,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Scan QR codes to sign in to regents.sh, pair Cloak on Mac, connect agents, or send Base USDC.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Confirm Base USDC transfers and agent payment approvals with Face ID.</string>
+	<string>Unlock Regents and confirm website sign-ins, Cloak Mac approvals, Base USDC transfers, and agent payments with Face ID.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Discover and connect directly to Cloak on your Mac over local Wi-Fi.</string>
 	<key>NSSupportsLiveActivities</key>

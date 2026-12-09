@@ -404,11 +404,20 @@ public enum RegentFeedbackSubmitter {
     public static func prepareImage(_ payload: RegentFeedbackAttachment) throws(RegentFeedbackError) -> PreparedFeedbackImage {
         let baseName = sanitizeFilename(payload.filename)
         let opts = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(payload.data as CFData, opts),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, opts) else {
+        guard let source = CGImageSourceCreateWithData(payload.data as CFData, opts) else {
             throw .invalidImage(name: baseName)
         }
-        let sized = downscaleIfNeeded(cgImage, maxEdge: maxImageEdgePixels)
+        // Apply EXIF orientation transform directly into pixels while downscaling & stripping EXIF/GPS metadata.
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxImageEdgePixels,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let sized = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(source, 0, opts).map({ downscaleIfNeeded($0, maxEdge: maxImageEdgePixels) }) else {
+            throw .invalidImage(name: baseName)
+        }
         if (payload.isCurrentScreen || baseName.lowercased().hasSuffix(".png")),
            let png = encodeImage(sized, type: UTType.png.identifier as CFString, quality: nil),
            png.count <= maxSingleImageBytes {

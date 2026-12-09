@@ -73,7 +73,12 @@ final class AgentsStore {
         await refreshAgents(); return added
     }
     func renameAgent(id: String, name: String) async throws { _ = try await requireAPI().renameAgent(id: id, name: name); await refreshAgents() }
-    func removeAgent(id: String) async throws { try await requireAPI().removeAgent(id: id); await refreshAgents() }
+    func removeAgent(id: String) async throws {
+        try await requireAPI().removeAgent(id: id)
+        agents.removeAll { $0.id == id }
+        onAgentsChanged?()
+        await refreshAgents(silentOnConnectivity: true)
+    }
     func startAgentPairing(name: String, kind: AgentKind) async throws -> PairingCodeIssued { try await requireAPI().createPairingCode(name: name, kind: kind) }
     func pollAgentPairing(code: String) async throws -> PairingCodeStatus { try await requireAPI().pairingCodeStatus(code: code) }
     func confirmAgentPairing(code: String) async throws -> MobileAgent {

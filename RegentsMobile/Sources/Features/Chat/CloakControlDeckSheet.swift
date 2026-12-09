@@ -152,12 +152,21 @@ struct CloakControlDeckSheet: View {
             .onDisappear { chat.lastModelOpError = nil }
             .task(id: scenePhase) {
                 guard scenePhase == .active, preferences.allowsLiveActions else { return }
+                var consecutiveOfflinePolls = 0
                 while !Task.isCancelled {
                     if !handoffBusy {
                         await cloak.syncCloak(chat: chat)
                         if cloak.isPairedAndConfirmed { await cloak.refreshCompanionState() }
                     }
-                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    if cloak.pairedEndpoint == nil {
+                        consecutiveOfflinePolls = 0
+                    } else if cloak.activeRoute == .offline {
+                        consecutiveOfflinePolls = min(consecutiveOfflinePolls + 1, 4)
+                    } else {
+                        consecutiveOfflinePolls = 0
+                    }
+                    let delaySeconds = consecutiveOfflinePolls == 0 ? 5 : min(30, 5 * (1 << consecutiveOfflinePolls))
+                    do { try await Task.sleep(for: .seconds(delaySeconds)) } catch { return }
                 }
             }
         }.sensoryFeedback(.impact(weight: .light), trigger: commandCount).sensoryFeedback(.selection, trigger: preferences.privacyShieldPolicy.blockSecrets).regentSheet()

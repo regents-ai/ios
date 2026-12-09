@@ -92,6 +92,16 @@ struct RegentsMobileApp: App {
                     model.evaluateAppLockOnForeground()
                     Task { await model.handleForegroundTransition() }
                 }
+                .background {
+                    let showCurtain = model.isAppLocked || (model.allowsLiveActions && scenePhase != .active
+                        && (model.preferences.hideBalances || model.preferences.requireBiometricAppLock || model.universalPrivacy.appSwitcherCurtain))
+                    RegentPrivacyCurtainWindowBridge(
+                        isVisible: showCurtain,
+                        isLocked: model.isAppLocked,
+                        isAuthenticating: model.isAuthenticatingUnlock,
+                        authError: model.appLockError
+                    ) { Task { await model.unlockAppWithBiometrics() } }
+                }
                 .overlay {
                     let showCurtain = model.isAppLocked || (model.allowsLiveActions && scenePhase != .active
                         && (model.preferences.hideBalances || model.preferences.requireBiometricAppLock || model.universalPrivacy.appSwitcherCurtain))

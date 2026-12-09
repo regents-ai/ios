@@ -20,6 +20,7 @@ final class AppModel {
     private(set) var isAuthenticatingUnlock = false
     var appLockError: String?
     @ObservationIgnored private var backgroundedAt: Date?
+    @ObservationIgnored private var hasCompletedInitialHydration = false
     @ObservationIgnored private var pendingOpenURLs: [URL] = []
     @ObservationIgnored private var pendingNotificationRoutes: [(requestID: String, declineImmediately: Bool)] = []
 
@@ -55,6 +56,7 @@ final class AppModel {
             if self.cloak.isPairedAndConfirmed {
                 Task { await self.cloak.refreshCompanionState() }
             }
+            Task { await self.chat.modelManager.resumeIfWaitingForWiFi() }
         }
         preferences.onHideBalancesChanged = { [weak self] in
             guard let self else { return }
@@ -116,6 +118,8 @@ final class AppModel {
         async let chatHydration: Void = chat.awaitInitialHydration()
         async let walletCacheHydration: Void = wallet.hydrateOfflineSnapshotIfNeeded()
         _ = await (policySync, chatHydration, walletCacheHydration)
+        hasCompletedInitialHydration = true
+        flushDeferredRoutesAfterUnlock()
 
         let posture = networkMonitor.posture
         if posture.isWiFi || posture.isOnline {
@@ -224,7 +228,7 @@ final class AppModel {
 
     func handleIncomingURL(_ url: URL) {
         guard allowsLiveActions else { return }
-        if isAppLocked {
+        if isAppLocked || !hasCompletedInitialHydration {
             if !pendingOpenURLs.contains(url) { pendingOpenURLs.append(url) }
             return
         }
@@ -232,7 +236,7 @@ final class AppModel {
     }
 
     func handleNotificationRoute(requestID: String, declineImmediately: Bool) async {
-        if isAppLocked {
+        if isAppLocked || !hasCompletedInitialHydration {
             pendingNotificationRoutes.append((requestID, declineImmediately))
             return
         }
@@ -243,7 +247,7 @@ final class AppModel {
     }
 
     private func flushDeferredRoutesAfterUnlock() {
-        guard !isAppLocked else { return }
+        guard !isAppLocked, hasCompletedInitialHydration else { return }
         RegentsAppRouteRelay.shared.flushIfUnlocked()
         if !pendingOpenURLs.isEmpty {
             let urls = pendingOpenURLs

@@ -492,7 +492,19 @@ public actor InklingEngine {
         )
         #else
         guard let tok = tokenizer else { throw InklingEngineError.checkpointNotInstalled }
-        let promptIDs = tok.encode(text: prompt, addSpecialTokens: false)
+        let reservedGenerationTokens = min(256, max(64, maxGlobalKVLen / 4))
+        let maxPromptTokens = max(256, maxGlobalKVLen - reservedGenerationTokens)
+        let budgeted = InklingPromptBudgeter.fitPrompt(
+            messages: messages,
+            reasoningEffort: effort,
+            tools: tools,
+            maxPromptTokens: maxPromptTokens,
+            tokenCount: { tok.encode(text: $0, addSpecialTokens: false).count }
+        )
+        if budgeted.droppedMessageCount > 0 {
+            Self.logger.info("Trimmed \(budgeted.droppedMessageCount) oldest on-device turns to keep system instructions within \(self.maxGlobalKVLen)-token KV window")
+        }
+        let promptIDs = tok.encode(text: budgeted.prompt, addSpecialTokens: false)
         guard !promptIDs.isEmpty else { throw InklingEngineError.emptyPrompt }
 
         let cache: Inkling2Cache; let prefillIDs: [Int]; let reusedPrefixCount: Int
@@ -507,11 +519,9 @@ public actor InklingEngine {
         cachedTokenIDs = []
         activeCache = cache
         var parser = InklingStreamParser()
-        var decodeWindowIDs: [Int] = []
-        var emittedWindowChars = 0
+        var streamingDecoder = InklingStreamingDecoder()
+        var stopMatcher = InklingStopSequenceMatcher(stopSequences: parameters.stopSequences)
         var generatedTokenIDs: [Int] = []
-        var emittedVisibleText = ""
-        let stopSequences = parameters.stopSequences
 
         let start = ProcessInfo.processInfo.systemUptime
         var currentToken = try nextToken(inputIDs: prefillIDs, cache: cache, recentTokens: Array(promptIDs.suffix(64)), parameters: parameters)
@@ -529,27 +539,27 @@ public actor InklingEngine {
         var inReasoning = false; var reasoningCount = 0; var generatedCount = 0; var hitStopSequence = false
         var lastTelemetryAt = firstTokenAt; var lastTelemetryCount = 1
 
+        func emitParsedEvents(_ events: [StreamEvent]) {
+            for event in events {
+                if case .text(let chunk) = event, !stopMatcher.stopSequences.isEmpty {
+                    let safe = stopMatcher.push(chunk)
+                    if !safe.isEmpty { continuation.yield(.text(safe)) }
+                    if stopMatcher.didHitStopSequence { hitStopSequence = true; return }
+                } else {
+                    continuation.yield(event)
+                }
+            }
+        }
+
         func emitDecodedToken(_ tokenID: Int) {
             if tokenID == reasoningStart { inReasoning = true }
             else if tokenID == sectionEnd { inReasoning = false }
             else if inReasoning { reasoningCount += 1 }
-            decodeWindowIDs.append(tokenID)
-            let decoded = tok.decode(tokens: decodeWindowIDs, skipSpecialTokens: false)
-            guard !decoded.hasSuffix("\u{FFFD}") else { return }
-            if decoded.count > emittedWindowChars {
-                let delta = String(decoded.dropFirst(emittedWindowChars))
-                emittedWindowChars = decoded.count
-                for event in parser.push(delta) {
-                    if case .text(let chunk) = event, !stopSequences.isEmpty {
-                        emittedVisibleText += chunk
-                        if stopSequences.contains(where: { emittedVisibleText.hasSuffix($0) }) { hitStopSequence = true; return }
-                    }
-                    continuation.yield(event)
-                }
+            let delta = streamingDecoder.push(tokenID: tokenID) { ids in
+                tok.decode(tokens: ids, skipSpecialTokens: false)
             }
-            if (decodeWindowIDs.count >= 64 && (decoded.last == "\n" || decoded.last == ">" || decoded.last?.isWhitespace == true))
-                || decodeWindowIDs.count >= 128 {
-                decodeWindowIDs.removeAll(keepingCapacity: true); emittedWindowChars = 0
+            if !delta.isEmpty {
+                emitParsedEvents(parser.push(delta))
             }
         }
 
@@ -592,13 +602,21 @@ public actor InklingEngine {
         }
 
         try checkGeneration(generationID)
-        if !decodeWindowIDs.isEmpty && !hitStopSequence {
-            let decoded = tok.decode(tokens: decodeWindowIDs, skipSpecialTokens: false)
-            if decoded.count > emittedWindowChars {
-                for event in parser.push(String(decoded.dropFirst(emittedWindowChars))) { continuation.yield(event) }
+        if !hitStopSequence {
+            let tail = streamingDecoder.finish { ids in
+                tok.decode(tokens: ids, skipSpecialTokens: false)
+            }
+            if !tail.isEmpty {
+                emitParsedEvents(parser.push(tail))
             }
         }
-        for event in parser.finish() { continuation.yield(event) }
+        if !hitStopSequence {
+            emitParsedEvents(parser.finish())
+        }
+        let trailingStopSafe = stopMatcher.finish()
+        if !trailingStopSafe.isEmpty {
+            continuation.yield(.text(trailingStopSafe))
+        }
 
         cachedTokenIDs = Array((promptIDs + generatedTokenIDs).prefix(cache.seqLen))
         let decodeElapsed = max(ProcessInfo.processInfo.systemUptime - firstTokenAt, 1e-6)

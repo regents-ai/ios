@@ -242,19 +242,28 @@ public enum Markdown {
             index += 1
             return String(trimmed(afterOpen.dropLast(close.count)))
         }
+        // Only treat an unclosed opening line (e.g. "$$100 plan") as display math if a matching
+        // closing delimiter actually exists on a later line.
+        let startIndex = index
         var body: [String] = []
         if !afterOpen.isEmpty { body.append(String(afterOpen)) }
-        index += 1
-        while index < lines.endIndex {
-            let current = trimmed(lines[index])
-            if current == close { index += 1; break }
+        var scan = index + 1
+        var foundClose = false
+        while scan < lines.endIndex {
+            let current = trimmed(lines[scan])
+            if current == close { scan += 1; foundClose = true; break }
             if current.hasSuffix(close) {
                 let prefix = trimmed(current.dropLast(close.count))
                 if !prefix.isEmpty { body.append(String(prefix)) }
-                index += 1; break
+                scan += 1; foundClose = true; break
             }
-            body.append(String(lines[index])); index += 1
+            body.append(String(lines[scan])); scan += 1
         }
+        guard foundClose else {
+            index = startIndex
+            return nil
+        }
+        index = scan
         return body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

@@ -30,6 +30,7 @@ final class MemoryTerminationHistory {
     private(set) var reports: [MemoryTermination] = []
     private(set) var storageError: String?
     @ObservationIgnored private var hasHydrated = false
+    @ObservationIgnored private var pendingIO: Task<Void, Never>?
 
     init(fileURL: URL = URL.applicationSupportDirectory
         .appending(path: "MemoryDiagnostics/history.json")) {
@@ -39,16 +40,29 @@ final class MemoryTerminationHistory {
     func hydrate() async {
         guard !hasHydrated else { return }
         hasHydrated = true
+        let previous = pendingIO
         let url = fileURL
-        do {
-            let loaded = try await Self.loadOffMain(from: url)
-            if reports.isEmpty {
-                reports = loaded
+        let task = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            do {
+                let loaded = try await Self.loadOffMain(from: url)
+                self.reports = Self.mergedRecent(existing: self.reports, incoming: loaded)
+                self.storageError = nil
+            } catch {
+                self.storageError = "Saved reports could not be read."
             }
-            storageError = nil
-        } catch {
-            storageError = "Saved reports could not be read."
         }
+        pendingIO = task
+        await task.value
+    }
+
+    private static func mergedRecent(existing: [MemoryTermination], incoming: [MemoryTermination]) -> [MemoryTermination] {
+        var unique = Set(existing)
+        for item in incoming {
+            unique.insert(item)
+        }
+        return Array(unique.sorted { $0.end > $1.end }.prefix(10))
     }
 
     @concurrent
@@ -102,20 +116,20 @@ final class MemoryTerminationHistory {
             bundleIdentifier: details.bundleIdentifier
         )
         let url = fileURL
-        Task {
+        let previous = pendingIO
+        pendingIO = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
             do {
                 let saved = try await Self.loadOffMain(from: url)
-                if saved.contains(entry) {
-                    reports = saved
-                    storageError = nil
-                    return
+                let recent = Self.mergedRecent(existing: saved, incoming: self.reports + [entry])
+                if saved != recent {
+                    try await Self.saveOffMain(recent, to: url)
                 }
-                let recent = Array((saved + [entry]).sorted { $0.end > $1.end }.prefix(10))
-                try await Self.saveOffMain(recent, to: url)
-                reports = recent
-                storageError = nil
+                self.reports = recent
+                self.storageError = nil
             } catch {
-                storageError = "The latest report could not be saved on this device."
+                self.storageError = "The latest report could not be saved on this device."
             }
         }
     }

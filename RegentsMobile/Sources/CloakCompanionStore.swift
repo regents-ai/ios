@@ -148,6 +148,10 @@ final class CloakCompanionStore {
             }
             notice = nil
         } catch {
+            if transport.pairedMac == nil {
+                incomingTransfers = []
+                lastCloakDelivery = nil
+            }
             notice = error.localizedDescription
         }
     }

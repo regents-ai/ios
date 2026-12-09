@@ -24,6 +24,7 @@ struct CloakVaultGuardianView: View {
     @State private var statusBanner: String?
     @State private var errorMessage: String?
     @State private var feedbackTicks = 0
+    @State private var pendingOverwriteBundle: CloakVaultGuardianBundle?
 
     private var isMutating: Bool { activeOp == .syncing || activeOp == .removing }
     private var isBusy: Bool { activeOp != nil }
@@ -63,6 +64,20 @@ struct CloakVaultGuardianView: View {
                 if let restoreQRPayload, let bundle = storedBundle {
                     CloakVaultRestoreQRSheet(deviceName: bundle.deviceName, checksum: bundle.shortChecksum, payload: restoreQRPayload)
                 }
+            }
+            .confirmationDialog(
+                "Replace Saved Recovery Shard?",
+                isPresented: Binding(get: { pendingOverwriteBundle != nil }, set: { if !$0 { pendingOverwriteBundle = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingOverwriteBundle
+            ) { incoming in
+                Button("Replace Shard", role: .destructive) {
+                    pendingOverwriteBundle = nil
+                    Task { await saveFetchedBundle(incoming) }
+                }
+                Button("Keep Existing", role: .cancel) { pendingOverwriteBundle = nil }
+            } message: { incoming in
+                Text("This iPhone already stores a recovery shard. Replacing it with \(incoming.deviceName) (\(incoming.shortChecksum)) permanently overwrites the earlier shard.")
             }
         }.sensoryFeedback(.success, trigger: feedbackTicks).regentSheet(detents: [.large])
     }
@@ -177,18 +192,40 @@ struct CloakVaultGuardianView: View {
         errorMessage = message
     }
 
-    private func runBiometricAction(op: GuardianOp, reason: String, work: () async throws -> Void) async {
+    private func runAction(op: GuardianOp, work: () async throws -> Void) async {
         guard activeOp == nil else { return }
         activeOp = op
         defer { activeOp = nil }
         errorMessage = nil; statusBanner = nil
-        do { try await RegentBiometricGate.authorize(reason: reason, required: requireBiometric); try await work() }
+        do { try await work() }
         catch { setError(error.localizedDescription) }
     }
 
     private func syncFromMac() async {
-        await runBiometricAction(op: .syncing, reason: "Store your encrypted .cloakvault recovery shard in Keychain") {
+        await runAction(op: .syncing) {
             let bundle = try await transport.fetchGuardianBundle()
+            if let existing = storedBundle, existing.envelopeSHA256.lowercased() == bundle.envelopeSHA256.lowercased() {
+                setStatus("Recovery shard from \(bundle.deviceName) is already up to date.")
+                feedbackTicks += 1
+                return
+            }
+            if hasUnloadedShard || storedBundle != nil {
+                pendingOverwriteBundle = bundle
+                return
+            }
+            try await RegentBiometricGate.authorize(reason: "Store your encrypted .cloakvault recovery shard in Keychain", required: requireBiometric)
+            try await CloakCompanionKeychain.saveGuardianBundleOffMain(bundle)
+            storedBundle = bundle
+            hasUnloadedShard = true
+            await cloak.refreshGuardianStatus()
+            setStatus("Verified & sealed encrypted shard from \(bundle.deviceName).")
+            feedbackTicks += 1
+        }
+    }
+
+    private func saveFetchedBundle(_ bundle: CloakVaultGuardianBundle) async {
+        await runAction(op: .syncing) {
+            try await RegentBiometricGate.authorize(reason: "Store your encrypted .cloakvault recovery shard in Keychain", required: requireBiometric)
             try await CloakCompanionKeychain.saveGuardianBundleOffMain(bundle)
             storedBundle = bundle
             hasUnloadedShard = true
@@ -199,8 +236,10 @@ struct CloakVaultGuardianView: View {
     }
 
     private func verifyStoredShard() async {
-        await runBiometricAction(op: .verifying, reason: "Verify your encrypted .cloakvault recovery guardian") {
-            switch await CloakCompanionKeychain.loadGuardianBundleOffMain() {
+        // Keychain item is protected with `.userPresence`, so reading it prompts Face ID once
+        // without double-prompting via RegentBiometricGate beforehand.
+        await runAction(op: .verifying) {
+            switch await CloakCompanionKeychain.loadGuardianBundleOffMain(prompt: "Verify your encrypted .cloakvault recovery guardian") {
             case .loaded(let loaded):
                 try loaded.verifyIntegrity()
                 storedBundle = loaded
@@ -221,12 +260,13 @@ struct CloakVaultGuardianView: View {
     }
 
     private func openRestoreQR() async {
-        await runBiometricAction(op: .openingQR, reason: "Display encrypted .cloakvault restore QR code") {
+        await runAction(op: .openingQR) {
             let bundle: CloakVaultGuardianBundle
             if let existing = storedBundle {
+                try await RegentBiometricGate.authorize(reason: "Display encrypted .cloakvault restore QR code", required: requireBiometric)
                 bundle = existing
             } else {
-                switch await CloakCompanionKeychain.loadGuardianBundleOffMain() {
+                switch await CloakCompanionKeychain.loadGuardianBundleOffMain(prompt: "Display encrypted .cloakvault restore QR code") {
                 case .loaded(let loaded):
                     storedBundle = loaded
                     hasUnloadedShard = true
