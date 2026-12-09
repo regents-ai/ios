@@ -43,7 +43,7 @@ enum PreviewDataPreset: String, CaseIterable, Identifiable, Sendable {
 
 enum UIPreviewMode: String {
     case chatEmpty = "chat-empty", chatPopulated = "chat-populated", wallet, agents, requests, work, inspector, settings, signin
-    case workComingSoon = "work-coming-soon"
+    case workComingSoon = "work-coming-soon", darkbloomMonitor = "darkbloom-monitor"
     case requestDetail = "request-detail", controlDeck = "control-deck", extensionsShowcase = "extensions-showcase"
     case commandPalette = "command-palette", appLock = "app-lock", modelPicker = "model-picker"
     case threadList = "thread-list", accountCard = "account-card"
@@ -469,6 +469,40 @@ enum PreviewFixtures {
                 )
             ]
         )
+        let worstDarkbloom = CloakDarkbloomMonitor(
+            state: "running", servingMode: "network", providerStatus: "online",
+            routableModelCount: 2, linked: true,
+            providerName: "aleksandra-northwind-m4max-lab-04", version: "0.9.14-rc2",
+            memoryUsedGB: 94.6, memoryBudgetGB: 100.0, cloakMemoryGB: 23.8,
+            totalRAMGB: 128.0, idleMaxRAMGB: 100,
+            localBurstYielded: true,
+            handoffNote: "Yielded momentarily for Aleksandra’s local 235B MLX chat burst · auto-resuming in 12s",
+            tokensPerSecond: 142.8, activeRequests: 7, requestsServed: 1_048_576, outputTokens: 92_450_000,
+            uptimeSeconds: 438_200,
+            sessionStartedAt: RegentsTimestamp.format(now.addingTimeInterval(-438_200)),
+            lastHeartbeatAt: RegentsTimestamp.format(now.addingTimeInterval(-3)),
+            sessionEarnedMicroUSD: 123_456_780_000, todayEarnedMicroUSD: 18_920_000_000,
+            weekEarnedMicroUSD: 94_500_000_000, lifetimeEarnedMicroUSD: 1_234_567_890_000,
+            payoutBalanceMicroUSD: 45_678_900_000, settledRecords: 14_820,
+            pausedByQoS: false, qosReason: nil,
+            pauseOnBattery: true, pauseOnHighThermal: true, quietHoursEnabled: true,
+            models: [
+                .init(id: longModelID, displayName: longModelID, quantization: "4bit-DWQ", memoryGB: 68.4, sizeGB: 71.2, downloaded: true, serving: true, loaded: true, registration: "routable", compactRate: "$0.18 / $0.54 /M"),
+                .init(id: "qwen3-32b-enterprise", displayName: "Đặng Thị Ngọc Hân · Qwen 3 32B Instruct (Benachrichtigungseinstellungen)", quantization: "Q4_K_M", memoryGB: 26.2, sizeGB: 24.8, downloaded: true, serving: true, loaded: true, registration: "routable", compactRate: "$0.09 / $0.27 /M"),
+                .init(id: "llama3.3-70b", displayName: "نور الهدى عبد الرحمن · Llama 3.3 70B", quantization: "Q4_K_M", memoryGB: 42.5, sizeGB: 41.0, downloaded: true, serving: true, loaded: false, registration: "joining", compactRate: "$0.12 / $0.36 /M")
+            ],
+            activeOperation: .init(id: "op_dl_worst", action: "download", state: "running", model: longModelID, message: "Verifying shard 14 of 18 (9.8 GB/s)", progress: 0.78)
+        )
+        let worstDarkbloomHistory: [DarkbloomTelemetrySample] = [88.4, 96.2, 110.5, 118.0, 129.4, 134.2, 121.0, 138.6, 145.1, 139.8, 141.2, 142.8].enumerated().map { idx, tps in
+            DarkbloomTelemetrySample(
+                timestamp: now.addingTimeInterval(Double(idx - 11) * 5),
+                tokensPerSecond: tps,
+                memoryUsedGB: 94.6,
+                requestsServed: 1_048_500 + idx * 7,
+                activeRequests: idx % 3 + 5,
+                isServing: true
+            )
+        }
         let control = CloakRemoteControlStatus(
             platform: .macos, deviceName: longDevice, securityProfile: .privateCloud, appsPaused: false, connectedAppCount: 1,
             earn: .init(providers: [
@@ -476,12 +510,13 @@ enum PreviewFixtures {
                 .init(id: "antseed", name: "Antseed · Benachrichtigungseinstellungen", status: "coming_soon", canControl: false, settlement: "P2P USDC on Base Mainnet", detail: "Peer-to-peer AI inference marketplace")
             ]),
             taskmarket: mode == .workComingSoon ? nil : worstTM,
+            darkbloom: worstDarkbloom,
             updatedAt: summary.generatedAt
         )
         let models = [
             CloakMeshModel(id: longModelID, name: longModelID, family: "qwen", sizeBytes: 142_800_000_000, loaded: true, pinned: true, capabilities: ["tools", "reasoning"], quant: "Q4_K_M_XL")
         ]
-        cloak.transport.seedPreviewCompanion(deviceName: longDevice, platform: .macos, summary: summary, approvals: [approval], control: control, remoteModels: models)
+        cloak.transport.seedPreviewCompanion(deviceName: longDevice, platform: .macos, summary: summary, approvals: [approval], control: control, remoteModels: models, darkbloomHistory: worstDarkbloomHistory)
         if applyNavigation { routeForPreview(mode: mode, router: router, preferences: preferences, wallet: wallet, onAppLock: onAppLock) }
     }
 
@@ -557,9 +592,24 @@ enum PreviewFixtures {
             arc: .init(status: .idle, depositAddress: "0xA00400000000000000000000000000000000DEF0", erc20BalanceMicroUSD: 0, gatewayBalanceMicroUSD: 0, totalMicroUSD: 0, pendingCCTPBurns: 1, bridgeAvailable: true, canRefill: true),
             shielded: .init(status: .ready, torPosture: .connected, noteCount: 1, shieldedBalanceText: "1 ETH", isAvailable: true)
         )
+        let oneDarkbloom = CloakDarkbloomMonitor(
+            state: "running", servingMode: "network", providerStatus: "online",
+            routableModelCount: 1, linked: true, providerName: "mac-solo", version: "0.9.14",
+            memoryUsedGB: 8.0, memoryBudgetGB: 16.0, cloakMemoryGB: 2.0, totalRAMGB: 24.0, idleMaxRAMGB: 16,
+            tokensPerSecond: 31.2, activeRequests: 1, requestsServed: 1, outputTokens: 512,
+            uptimeSeconds: 3600,
+            sessionStartedAt: RegentsTimestamp.format(now.addingTimeInterval(-3600)),
+            lastHeartbeatAt: RegentsTimestamp.format(now.addingTimeInterval(-2)),
+            sessionEarnedMicroUSD: 1_000_000, todayEarnedMicroUSD: 1_000_000,
+            weekEarnedMicroUSD: 1_000_000, lifetimeEarnedMicroUSD: 1_000_000,
+            payoutBalanceMicroUSD: 1_000_000, settledRecords: 1,
+            pauseOnBattery: true, pauseOnHighThermal: true, quietHoursEnabled: false,
+            models: [.init(id: "qwen", displayName: "Qwen", quantization: "Q4", memoryGB: 8.0, sizeGB: 7.5, downloaded: true, serving: true, loaded: true, registration: "routable", compactRate: "$0.05 / $0.15 /M")]
+        )
         let control = CloakRemoteControlStatus(
             platform: .macos, deviceName: "Mac", securityProfile: .privateCloud, appsPaused: false, connectedAppCount: 1,
             earn: .init(providers: [.init(id: "darkbloom", name: "Darkbloom", status: "serving", canControl: true, activeModel: "Qwen", requestsServed: 1, formattedEarnedUSD: "$1.00", settlement: "EigenLayer", detail: "Serving")]),
+            darkbloom: oneDarkbloom,
             updatedAt: summary.generatedAt
         )
         cloak.transport.seedPreviewCompanion(deviceName: "Mac", platform: .macos, summary: summary, approvals: [], control: control)
@@ -657,6 +707,39 @@ enum PreviewFixtures {
                 )
             ]
         ) : nil
+        let demoDarkbloom = CloakDarkbloomMonitor(
+            state: "running", servingMode: "network", providerStatus: "online",
+            routableModelCount: 2, linked: true,
+            providerName: "sean-mac-studio", version: "0.9.14",
+            memoryUsedGB: 21.4, memoryBudgetGB: 44.0, cloakMemoryGB: 8.2,
+            totalRAMGB: 64.0, idleMaxRAMGB: 40,
+            localBurstYielded: false, handoffNote: nil,
+            tokensPerSecond: 46.8, activeRequests: 2, requestsServed: 48, outputTokens: 184_200,
+            uptimeSeconds: 16_920,
+            sessionStartedAt: RegentsTimestamp.format(now.addingTimeInterval(-16_920)),
+            lastHeartbeatAt: RegentsTimestamp.format(now.addingTimeInterval(-2)),
+            sessionEarnedMicroUSD: 3_400_000, todayEarnedMicroUSD: 6_850_000,
+            weekEarnedMicroUSD: 28_400_000, lifetimeEarnedMicroUSD: 142_900_000,
+            payoutBalanceMicroUSD: 19_250_000, settledRecords: 312,
+            pausedByQoS: false, qosReason: nil,
+            pauseOnBattery: true, pauseOnHighThermal: true, quietHoursEnabled: false,
+            models: [
+                .init(id: "qwen3.8-27b-q4", displayName: "Qwen 3.8 27B", quantization: "Q4_K_M", memoryGB: 17.2, sizeGB: 16.4, downloaded: true, serving: true, loaded: true, registration: "routable", compactRate: "$0.08 / $0.24 /M"),
+                .init(id: "qwen3-8b-q4", displayName: "Qwen 3 8B Fast", quantization: "Q4_K_M", memoryGB: 4.2, sizeGB: 4.6, downloaded: true, serving: true, loaded: true, registration: "routable", compactRate: "$0.03 / $0.09 /M"),
+                .init(id: "llama3.3-70b", displayName: "Llama 3.3 70B", quantization: "Q4_K_M", memoryGB: 42.5, sizeGB: 41.0, downloaded: true, serving: false, loaded: false, registration: nil, compactRate: "$0.14 / $0.40 /M")
+            ],
+            activeOperation: nil
+        )
+        let demoDarkbloomHistory: [DarkbloomTelemetrySample] = [31.2, 34.8, 36.1, 41.5, 44.0, 42.3, 45.9, 48.2, 46.4, 44.7, 47.1, 46.8].enumerated().map { idx, tps in
+            DarkbloomTelemetrySample(
+                timestamp: now.addingTimeInterval(Double(idx - 11) * 5),
+                tokensPerSecond: tps,
+                memoryUsedGB: 21.4,
+                requestsServed: 37 + idx,
+                activeRequests: idx.isMultiple(of: 2) ? 2 : 1,
+                isServing: true
+            )
+        }
         let control = CloakRemoteControlStatus(
             platform: .macos, deviceName: "Sean’s Mac Studio", securityProfile: .privateCloud, appsPaused: false, connectedAppCount: 2,
             earn: .init(providers: [
@@ -664,9 +747,10 @@ enum PreviewFixtures {
                 .init(id: "antseed", name: "Antseed", status: "coming_soon", canControl: false, settlement: "P2P USDC on Base", detail: "Peer-to-peer AI inference marketplace")
             ]),
             taskmarket: taskmarket,
+            darkbloom: demoDarkbloom,
             updatedAt: summary.generatedAt
         )
-        cloak.transport.seedPreviewCompanion(summary: summary, approvals: [approval], control: control)
+        cloak.transport.seedPreviewCompanion(summary: summary, approvals: [approval], control: control, darkbloomHistory: demoDarkbloomHistory)
     }
 
     private static func routeForPreview(
@@ -676,7 +760,7 @@ enum PreviewFixtures {
         switch mode {
         case .wallet:
             router.selectedTab = .wallet
-        case .work, .workComingSoon:
+        case .work, .workComingSoon, .darkbloomMonitor:
             router.selectedTab = .work
         case .agents:
             router.selectedTab = .agents

@@ -1158,6 +1158,191 @@ struct CloakCompanionTests {
         let decodedMsg = try RegentsJSON.decode(ChatMessage.self, from: encodedMsg)
         #expect(decodedMsg.darkbloomYielded == true)
     }
+
+    @Test("CloakDarkbloomMonitor decodes live telemetry Golden JSON, preserves legacy omitted compatibility, sanitizes negatives, computes RAM coexistence, and enforces redaction")
+    func darkbloomMonitorContractAndRedaction() throws {
+        let goldenJSON = """
+        {
+          "version": 1,
+          "platform": "macos",
+          "deviceName": "Sean's Mac Studio",
+          "securityProfile": "privateCloud",
+          "appsPaused": false,
+          "connectedAppCount": 2,
+          "earn": {
+            "providers": [
+              {
+                "id": "darkbloom",
+                "name": "Darkbloom",
+                "status": "serving",
+                "canControl": true,
+                "activeModel": "Qwen 3.8 27B",
+                "pausedByQoS": false,
+                "requestsServed": 48,
+                "earnedMicroUSD": 3400000,
+                "formattedEarnedUSD": "$3.40",
+                "settlement": "0% Regents cut · EigenLayer",
+                "detail": "Serving idle compute"
+              }
+            ]
+          },
+          "darkbloom": {
+            "state": "running",
+            "servingMode": "network",
+            "providerStatus": "online",
+            "routableModelCount": 2,
+            "linked": true,
+            "providerName": "sean-mac-studio",
+            "version": "0.9.14",
+            "memoryUsedGB": 21.4,
+            "memoryBudgetGB": 44.0,
+            "cloakMemoryGB": 8.2,
+            "totalRAMGB": 64.0,
+            "idleMaxRAMGB": 40,
+            "localBurstYielded": false,
+            "handoffNote": null,
+            "tokensPerSecond": 46.8,
+            "activeRequests": 2,
+            "requestsServed": 48,
+            "outputTokens": 184200,
+            "uptimeSeconds": 16920,
+            "sessionStartedAt": "2026-12-09T15:00:00Z",
+            "lastHeartbeatAt": "2026-12-09T19:42:00Z",
+            "sessionEarnedMicroUSD": 3400000,
+            "todayEarnedMicroUSD": 6850000,
+            "weekEarnedMicroUSD": 28400000,
+            "lifetimeEarnedMicroUSD": 142900000,
+            "payoutBalanceMicroUSD": 19250000,
+            "settledRecords": 312,
+            "pausedByQoS": false,
+            "qosReason": null,
+            "pauseOnBattery": true,
+            "pauseOnHighThermal": true,
+            "quietHoursEnabled": false,
+            "models": [
+              {
+                "id": "qwen3.8-27b-q4",
+                "displayName": "Qwen 3.8 27B",
+                "quantization": "Q4_K_M",
+                "memoryGB": 17.2,
+                "sizeGB": 16.4,
+                "downloaded": true,
+                "serving": true,
+                "loaded": true,
+                "registration": "routable",
+                "compactRate": "$0.08 / $0.24 /M"
+              },
+              {
+                "id": "qwen3-8b-q4",
+                "displayName": "Qwen 3 8B Fast",
+                "quantization": "Q4_K_M",
+                "memoryGB": 4.2,
+                "sizeGB": 4.6,
+                "downloaded": true,
+                "serving": true,
+                "loaded": true,
+                "registration": "routable",
+                "compactRate": "$0.03 / $0.09 /M"
+              }
+            ],
+            "activeOperation": {
+              "id": "op_1",
+              "action": "download",
+              "state": "running",
+              "model": "llama3.3-70b",
+              "message": "Downloading shard 3 of 8",
+              "progress": 1.35
+            }
+          },
+          "updatedAt": "2026-12-09T19:42:00Z"
+        }
+        """
+
+        let decoded = try JSONDecoder().decode(CloakRemoteControlStatus.self, from: Data(goldenJSON.utf8))
+        try decoded.validateRedaction()
+        let db = try #require(decoded.darkbloom)
+        #expect(db.state == "running")
+        #expect(db.servingModeLabel == "Earn (Network + Local)")
+        #expect(db.healthSummary.label == "Live · 2 models")
+        #expect(db.healthSummary.severity == .live)
+        #expect(db.resolvedMemoryUsedGB == 21.4)
+        #expect(db.effectiveMemoryBudgetGB == 40.0)
+        #expect(abs(db.combinedRAMUsedGB - 29.6) < 0.001)
+        #expect(db.ramUtilizationFraction != nil && abs(db.ramUtilizationFraction! - (29.6 / 64.0)) < 0.001)
+        #expect(!db.isLoadsOnDemand)
+        #expect(db.formattedPayoutBalanceUSD == "$19.25")
+        #expect(db.formattedSessionEarnedUSD == "$3.40")
+        #expect(db.formattedTodayEarnedUSD == "$6.85")
+        #expect(db.formattedWeekEarnedUSD == "$28.40")
+        #expect(db.formattedLifetimeEarnedUSD == "$142.90")
+        #expect(db.parsedSessionStartedAt != nil)
+        #expect(db.parsedLastHeartbeatAt != nil)
+        #expect(db.models.count == 2)
+        #expect(db.models[0].isRoutable)
+        #expect(db.activeOperation?.isRunning == true)
+        #expect(db.activeOperation?.clampedProgress == 1.0)
+
+        // Legacy payload without `darkbloom` decodes cleanly
+        let legacyJSON = """
+        {
+          "version": 1,
+          "platform": "macos",
+          "deviceName": "Legacy Mac",
+          "securityProfile": "privateCloud",
+          "appsPaused": false,
+          "connectedAppCount": 0,
+          "earn": { "providers": [] },
+          "updatedAt": "2026-12-09T19:42:00Z"
+        }
+        """
+        let legacy = try JSONDecoder().decode(CloakRemoteControlStatus.self, from: Data(legacyJSON.utf8))
+        #expect(legacy.darkbloom == nil)
+
+        // Sanitizes negative metrics & evaluates QoS / Yielded / Loads-on-demand states
+        let negativeJSON = """
+        {
+          "state": "running",
+          "servingMode": "network",
+          "routableModelCount": -5,
+          "memoryUsedGB": -4.0,
+          "tokensPerSecond": -12.5,
+          "activeRequests": -2,
+          "requestsServed": -10,
+          "pausedByQoS": true,
+          "qosReason": "Paused on battery power"
+        }
+        """
+        let qosMonitor = try JSONDecoder().decode(CloakDarkbloomMonitor.self, from: Data(negativeJSON.utf8))
+        #expect(qosMonitor.routableModelCount == 0)
+        #expect(qosMonitor.memoryUsedGB == nil)
+        #expect(qosMonitor.tokensPerSecond == nil)
+        #expect(qosMonitor.activeRequests == 0)
+        #expect(qosMonitor.requestsServed == 0)
+        #expect(qosMonitor.isLoadsOnDemand)
+        #expect(qosMonitor.healthSummary.label == "QoS Paused")
+        #expect(qosMonitor.healthSummary.severity == .attention)
+
+        let yieldedMonitor = CloakDarkbloomMonitor(state: "running", localBurstYielded: true, handoffNote: "Yielded for local chat")
+        #expect(yieldedMonitor.healthSummary.label == "Yielded")
+        #expect(yieldedMonitor.healthSummary.severity == .working)
+
+        // Redaction rejects local filesystem paths and leaked secrets inside Darkbloom telemetry
+        for badNote in [
+            "Model at /Users/sean/.darkbloom/models/qwen.gguf",
+            "Cache in C:\\Users\\sean\\AppData\\darkbloom",
+            "Token sk-1234567890abcdef1234567890abcdef"
+        ] {
+            let leakyControl = CloakRemoteControlStatus(
+                deviceName: "Mac", securityProfile: .privateCloud, appsPaused: false, connectedAppCount: 1,
+                earn: .init(providers: []),
+                darkbloom: CloakDarkbloomMonitor(state: "running", handoffNote: badNote),
+                updatedAt: "2026-12-09T19:42:00Z"
+            )
+            #expect(throws: CloakCompanionValidationError.self) {
+                try leakyControl.validateRedaction()
+            }
+        }
+    }
 }
 
 private final class MockCloakSSEURLProtocol: URLProtocol, @unchecked Sendable {

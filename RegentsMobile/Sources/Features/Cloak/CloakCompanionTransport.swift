@@ -14,6 +14,25 @@ struct CloakScreenshotFolder: Decodable, Identifiable, Sendable { let id, name: 
 struct CloakScreenshotSearch: Encodable, Identifiable, Equatable, Sendable { let id: UUID; let folderID, query: String }
 struct CloakScreenshotResult: Decodable, Identifiable, Sendable { let id, name: String }
 
+struct DarkbloomTelemetrySample: Identifiable, Sendable, Equatable {
+    let id: UUID
+    let timestamp: Date
+    let tokensPerSecond: Double?
+    let memoryUsedGB: Double?
+    let requestsServed: Int
+    let activeRequests: Int
+    let isServing: Bool
+
+    init(
+        id: UUID = UUID(), timestamp: Date = Date(), tokensPerSecond: Double?,
+        memoryUsedGB: Double?, requestsServed: Int, activeRequests: Int, isServing: Bool
+    ) {
+        self.id = id; self.timestamp = timestamp; self.tokensPerSecond = tokensPerSecond
+        self.memoryUsedGB = memoryUsedGB; self.requestsServed = requestsServed
+        self.activeRequests = activeRequests; self.isServing = isServing
+    }
+}
+
 enum CloakCompanionTransportError: LocalizedError, Equatable {
     case notPaired, unreachable(String), unauthorized, invalidSignature, serverError(Int, String?)
     case conflict(String), expired(String), forbidden(String), notFound(String)
@@ -221,6 +240,7 @@ final class CloakCompanionTransport {
     private(set) var activeRoute: CloakTransportRoute = .offline
     private(set) var walletsSummary: CloakLocalWalletsSummary?
     private(set) var controlStatus: CloakRemoteControlStatus?
+    private(set) var darkbloomTelemetryHistory: [DarkbloomTelemetrySample] = []
     private(set) var pendingApprovals: [CloakRemoteApprovalRequest] = []
     private(set) var remoteModels: [CloakMeshModel] = []
     private(set) var isLoadingRemoteModels = false
@@ -561,7 +581,7 @@ final class CloakCompanionTransport {
         Task.detached(priority: .utility) { store.clear() }
         lastCompanionRefreshAt = .distantPast
         CloakCompanionKeychain.deletePairedEndpointAsync()
-        pairedMac = nil; walletsSummary = nil; controlStatus = nil; pendingApprovals = []; remoteModels = []; activeRoute = .offline; lastError = nil
+        pairedMac = nil; walletsSummary = nil; controlStatus = nil; darkbloomTelemetryHistory = []; pendingApprovals = []; remoteModels = []; activeRoute = .offline; lastError = nil
         onDisconnected?()
     }
 
@@ -705,8 +725,27 @@ final class CloakCompanionTransport {
     private func applyControlStatus(_ status: CloakRemoteControlStatus, epoch: UInt64, generation: UInt64) {
         guard pairingEpoch == epoch, generation >= controlGeneration else { return }
         controlStatus = status
+        recordDarkbloomTelemetrySample(from: status)
         if var mac = pairedMac, mac.platform != status.platform {
             mac.platform = status.platform; pairedMac = mac; CloakCompanionKeychain.savePairedEndpointAsync(mac)
+        }
+    }
+
+    private func recordDarkbloomTelemetrySample(from status: CloakRemoteControlStatus) {
+        let provider = status.earn.providers.first { $0.id.lowercased() == "darkbloom" }
+        let monitor = status.darkbloom
+        guard provider != nil || monitor != nil else { return }
+        let sample = DarkbloomTelemetrySample(
+            timestamp: monitor?.parsedLastHeartbeatAt ?? status.parsedUpdatedAt ?? Date(),
+            tokensPerSecond: monitor?.tokensPerSecond,
+            memoryUsedGB: monitor?.resolvedMemoryUsedGB,
+            requestsServed: monitor?.requestsServed ?? provider?.requestsServed ?? 0,
+            activeRequests: monitor?.activeRequests ?? 0,
+            isServing: provider?.isServing ?? (monitor?.state.lowercased() == "running")
+        )
+        darkbloomTelemetryHistory.append(sample)
+        if darkbloomTelemetryHistory.count > 24 {
+            darkbloomTelemetryHistory.removeFirst(darkbloomTelemetryHistory.count - 24)
         }
     }
 
@@ -1020,7 +1059,7 @@ final class CloakCompanionTransport {
 
     #if DEBUG
     func seedPreviewUnpaired() {
-        hasHydrated = true; pairedMac = nil; activeRoute = .offline; walletsSummary = nil; pendingApprovals = []; remoteModels = []; controlStatus = nil
+        hasHydrated = true; pairedMac = nil; activeRoute = .offline; walletsSummary = nil; pendingApprovals = []; remoteModels = []; controlStatus = nil; darkbloomTelemetryHistory = []
     }
 
     func seedPreviewCompanion(
@@ -1029,7 +1068,8 @@ final class CloakCompanionTransport {
         summary: CloakLocalWalletsSummary,
         approvals: [CloakRemoteApprovalRequest] = [],
         control: CloakRemoteControlStatus? = nil,
-        remoteModels customModels: [CloakMeshModel]? = nil
+        remoteModels customModels: [CloakMeshModel]? = nil,
+        darkbloomHistory: [DarkbloomTelemetrySample]? = nil
     ) {
         hasHydrated = true
         pairedMac = CloakPairedMacEndpoint(
@@ -1050,6 +1090,12 @@ final class CloakCompanionTransport {
             ]),
             updatedAt: summary.generatedAt
         )
+        if let darkbloomHistory {
+            darkbloomTelemetryHistory = darkbloomHistory
+        } else if let currentControl = controlStatus {
+            darkbloomTelemetryHistory = []
+            recordDarkbloomTelemetrySample(from: currentControl)
+        }
     }
     #endif
 }

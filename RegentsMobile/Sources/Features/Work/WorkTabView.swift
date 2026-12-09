@@ -60,6 +60,9 @@ struct WorkTabView: View {
     @State private var actionError: String?
     @State private var pendingConfirm: ConfirmAction?
     @State private var commandCount = 0
+    #if DEBUG
+    @State private var openPreviewDarkbloomMonitor = false
+    #endif
 
     private var control: CloakRemoteControlStatus? { cloak.controlStatus }
     private var isLocalOnlyLocked: Bool { control?.securityProfile == .localOnly }
@@ -188,6 +191,16 @@ struct WorkTabView: View {
                     do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 }
             }
+            #if DEBUG
+            .navigationDestination(isPresented: $openPreviewDarkbloomMonitor) {
+                DarkbloomMonitorDetailView()
+            }
+            .onAppear {
+                if router.previewMode == .darkbloomMonitor, !openPreviewDarkbloomMonitor {
+                    openPreviewDarkbloomMonitor = true
+                }
+            }
+            #endif
         }
     }
 
@@ -241,7 +254,7 @@ struct WorkTabView: View {
                     ? [GridItem(.flexible())]
                     : [GridItem(.flexible(), spacing: RegentSpacing.sm), GridItem(.flexible(), spacing: RegentSpacing.sm)]
                 LazyVGrid(columns: cols, spacing: RegentSpacing.sm) {
-                    unpairedFeatureTile(eyebrow: "Idle Compute", title: "Darkbloom", detail: "Start/stop Apple Silicon serving · 0% cut", tone: .olive, motif: .steppedCurve([0.22, 0.38, 0.52, 0.78, 0.90]))
+                    unpairedFeatureTile(eyebrow: "Idle Compute", title: "Darkbloom", detail: "Monitor live tok/s, RAM, models & control serving · 0% cut", tone: .olive, motif: .steppedCurve([0.22, 0.38, 0.52, 0.78, 0.90]))
                     unpairedFeatureTile(eyebrow: "P2P Compute", title: "Antseed", detail: "Base USDC compute routing · Coming soon", tone: .teal, motif: .radarRing)
                 }
                 unpairedFeatureTile(eyebrow: "Agent Jobs · Base USDC", title: "Taskmarket", detail: "Approve, monitor, and pause laptop-executed x402 tasks remotely.", tone: .cobalt, motif: .signalBars([0.92, 0.72, 0.48]))
@@ -273,13 +286,22 @@ struct WorkTabView: View {
         }()
         let servingCount = control?.earn.providers.filter(\.isServing).count ?? 0
         let activeJobs = control?.taskmarket?.activeTaskCount ?? 0
-        let curveSeries: [Double] = (servingCount > 0 || activeJobs > 0)
-            ? [0.22, 0.34, 0.34, 0.56, 0.68, 0.68, 0.88]
-            : [0.28, 0.28, 0.30, 0.28, 0.28, 0.30]
+        let liveDarkbloomCurve = cloak.darkbloomTelemetryHistory.compactMap(\.tokensPerSecond).filter { $0.isFinite && $0 >= 0 }
+        let curveSeries: [Double] = {
+            if liveDarkbloomCurve.count >= 2 { return liveDarkbloomCurve }
+            return (servingCount > 0 || activeJobs > 0)
+                ? [0.22, 0.34, 0.34, 0.56, 0.68, 0.68, 0.88]
+                : [0.28, 0.28, 0.30, 0.28, 0.28, 0.30]
+        }()
 
         let liveSummary: String = {
             var parts: [String] = []
             if servingCount > 0 { parts.append("\(servingCount) serving") }
+            if let db = control?.darkbloom, let tps = db.tokensPerSecond, tps > 0 {
+                parts.append(String(format: "%.1f tok/s", tps))
+            } else if let db = control?.darkbloom, db.activeRequests > 0 {
+                parts.append(db.activeRequests == 1 ? "1 live req" : "\(db.activeRequests) live reqs")
+            }
             if activeJobs > 0 { parts.append(activeJobs == 1 ? "1 active job" : "\(activeJobs) active jobs") }
             if let tm = control?.taskmarket, tm.offeredTaskCount > 0 {
                 parts.append(tm.offeredTaskCount == 1 ? "1 offer" : "\(tm.offeredTaskCount) offers")
@@ -491,6 +513,16 @@ struct WorkTabView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            let isDarkbloom = provider.id.lowercased() == "darkbloom"
+            if isDarkbloom && !isComingSoon {
+                DarkbloomInlineMonitorStrip(
+                    provider: provider,
+                    monitor: control?.darkbloom,
+                    updatedAt: control?.parsedUpdatedAt,
+                    history: cloak.darkbloomTelemetryHistory
+                )
+            }
+
             if !isComingSoon {
                 RegentDivider(tone: .rule)
                 RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.compact) {
@@ -498,7 +530,7 @@ struct WorkTabView: View {
                         if let earned = provider.displayEarnedUSD {
                             compactMetric(label: "Earned", value: preferences.hideBalances ? "••••" : earned)
                         }
-                        if provider.requestsServed > 0 || provider.isServing {
+                        if !(isDarkbloom && control?.darkbloom != nil), (provider.requestsServed > 0 || provider.isServing) {
                             let reqText = provider.requestsServed == 1 ? "1 req" : "\(provider.requestsServed.formatted()) reqs"
                             compactMetric(label: "Served", value: reqText)
                         }
@@ -527,6 +559,47 @@ struct WorkTabView: View {
                         .disabled(disabled)
                         .opacity(disabled ? 0.45 : 1)
                     }
+                }
+
+                if isDarkbloom {
+                    RegentDivider(tone: .rule)
+                    NavigationLink {
+                        DarkbloomMonitorDetailView()
+                    } label: {
+                        HStack(spacing: RegentSpacing.sm) {
+                            Image(systemName: "waveform.path.ecg")
+                                .font(.regentIconSmallBold)
+                                .foregroundStyle(YukonTileTone.olive.topColor)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Live Monitor")
+                                    .font(.regentSemiBold(14, relativeTo: .callout))
+                                    .foregroundStyle(Color.regentChrome)
+                                Text({
+                                    if let db = control?.darkbloom {
+                                        let routable = db.resolvedRoutableCount
+                                        let modelsSummary = routable > 0
+                                            ? "\(routable) routable \(routable == 1 ? "model" : "models")"
+                                            : "\(db.models.count) \(db.models.count == 1 ? "model" : "models")"
+                                        return "\(modelsSummary) · Unified RAM, QoS & payouts"
+                                    }
+                                    return "Throughput, unified RAM, models & payout breakdown"
+                                }())
+                                .font(.regentBody(12, relativeTo: .caption))
+                                .foregroundStyle(Color.regentTextMuted)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: RegentSpacing.xs)
+                            Image(systemName: "chevron.right")
+                                .font(.regentIconSmallBold)
+                                .foregroundStyle(Color.regentTextMuted)
+                                .flipsForRightToLeftLayoutDirection(true)
+                        }
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens full Darkbloom throughput, unified memory, models, and payout telemetry.")
                 }
             }
         }

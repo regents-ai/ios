@@ -20,6 +20,8 @@ final class CloakCompanionStore {
     var discoveredMacs: [CloakDiscoveredMac] { transport.discoveredMacs }
     var walletsSummary: CloakLocalWalletsSummary? { transport.walletsSummary }
     var controlStatus: CloakRemoteControlStatus? { transport.controlStatus }
+    var darkbloomMonitor: CloakDarkbloomMonitor? { transport.controlStatus?.darkbloom }
+    var darkbloomTelemetryHistory: [DarkbloomTelemetrySample] { transport.darkbloomTelemetryHistory }
     var pendingApprovals: [CloakRemoteApprovalRequest] { transport.pendingApprovals }
     var remoteModels: [CloakMeshModel] { transport.remoteModels }
     var isLoadingRemoteModels: Bool { transport.isLoadingRemoteModels }

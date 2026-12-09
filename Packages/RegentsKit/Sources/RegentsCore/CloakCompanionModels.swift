@@ -911,6 +911,295 @@ public struct CloakEarnStatus: Codable, Sendable, Equatable {
     public init(providers: [CloakEarnProviderStatus]) { self.providers = providers }
 }
 
+public struct CloakDarkbloomModelStatus: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let displayName: String
+    public let quantization: String?
+    public let memoryGB: Double?
+    public let sizeGB: Double?
+    public let downloaded: Bool
+    public let serving: Bool
+    public let loaded: Bool
+    public let registration: String?
+    public let compactRate: String?
+
+    public init(
+        id: String, displayName: String, quantization: String? = nil,
+        memoryGB: Double? = nil, sizeGB: Double? = nil,
+        downloaded: Bool = false, serving: Bool = false, loaded: Bool = false,
+        registration: String? = nil, compactRate: String? = nil
+    ) {
+        self.id = id; self.displayName = displayName; self.quantization = quantization
+        self.memoryGB = memoryGB; self.sizeGB = sizeGB
+        self.downloaded = downloaded; self.serving = serving; self.loaded = loaded
+        self.registration = registration; self.compactRate = compactRate
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? id
+        quantization = try c.decodeIfPresent(String.self, forKey: .quantization)
+        memoryGB = try c.decodeIfPresent(Double.self, forKey: .memoryGB).flatMap { ($0.isFinite && $0 >= 0) ? $0 : nil }
+        sizeGB = try c.decodeIfPresent(Double.self, forKey: .sizeGB).flatMap { ($0.isFinite && $0 >= 0) ? $0 : nil }
+        downloaded = try c.decodeIfPresent(Bool.self, forKey: .downloaded) ?? false
+        serving = try c.decodeIfPresent(Bool.self, forKey: .serving) ?? false
+        loaded = try c.decodeIfPresent(Bool.self, forKey: .loaded) ?? false
+        registration = try c.decodeIfPresent(String.self, forKey: .registration)
+        compactRate = try c.decodeIfPresent(String.self, forKey: .compactRate)
+    }
+
+    public var isRoutable: Bool { registration?.lowercased() == "routable" }
+}
+
+public struct CloakDarkbloomOperationStatus: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let action: String
+    public let state: String
+    public let model: String?
+    public let message: String
+    public let progress: Double?
+
+    public init(id: String, action: String, state: String, model: String? = nil, message: String = "", progress: Double? = nil) {
+        self.id = id; self.action = action; self.state = state; self.model = model; self.message = message; self.progress = progress
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        action = try c.decode(String.self, forKey: .action)
+        state = try c.decode(String.self, forKey: .state)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
+        progress = try c.decodeIfPresent(Double.self, forKey: .progress).flatMap { $0.isFinite ? min(1, max(0, $0)) : nil }
+    }
+
+    public var clampedProgress: Double? {
+        guard let progress, progress.isFinite else { return nil }
+        return min(1, max(0, progress))
+    }
+
+    public var isRunning: Bool { state.lowercased() == "running" }
+}
+
+public struct CloakDarkbloomMonitor: Codable, Sendable, Equatable {
+    public enum HealthSeverity: String, Sendable, Equatable {
+        case live, working, attention, offline
+    }
+
+    public let state: String
+    public let servingMode: String
+    public let providerStatus: String?
+    public let routableModelCount: Int
+    public let linked: Bool
+    public let providerName: String?
+    public let version: String?
+
+    public let memoryUsedGB: Double?
+    public let memoryBudgetGB: Double?
+    public let cloakMemoryGB: Double?
+    public let totalRAMGB: Double?
+    public let idleMaxRAMGB: Int?
+    public let localBurstYielded: Bool
+    public let handoffNote: String?
+
+    public let tokensPerSecond: Double?
+    public let activeRequests: Int
+    public let requestsServed: Int
+    public let outputTokens: Int?
+    public let uptimeSeconds: Double?
+    public let sessionStartedAt: String?
+    public let lastHeartbeatAt: String?
+
+    public let sessionEarnedMicroUSD: UInt64?
+    public let todayEarnedMicroUSD: UInt64?
+    public let weekEarnedMicroUSD: UInt64?
+    public let lifetimeEarnedMicroUSD: UInt64?
+    public let payoutBalanceMicroUSD: UInt64?
+    public let settledRecords: Int?
+
+    public let pausedByQoS: Bool
+    public let qosReason: String?
+    public let pauseOnBattery: Bool
+    public let pauseOnHighThermal: Bool
+    public let quietHoursEnabled: Bool
+
+    public let models: [CloakDarkbloomModelStatus]
+    public let activeOperation: CloakDarkbloomOperationStatus?
+
+    public init(
+        state: String, servingMode: String = "network", providerStatus: String? = nil,
+        routableModelCount: Int = 0, linked: Bool = false, providerName: String? = nil, version: String? = nil,
+        memoryUsedGB: Double? = nil, memoryBudgetGB: Double? = nil, cloakMemoryGB: Double? = nil,
+        totalRAMGB: Double? = nil, idleMaxRAMGB: Int? = nil, localBurstYielded: Bool = false, handoffNote: String? = nil,
+        tokensPerSecond: Double? = nil, activeRequests: Int = 0, requestsServed: Int = 0, outputTokens: Int? = nil,
+        uptimeSeconds: Double? = nil, sessionStartedAt: String? = nil, lastHeartbeatAt: String? = nil,
+        sessionEarnedMicroUSD: UInt64? = nil, todayEarnedMicroUSD: UInt64? = nil, weekEarnedMicroUSD: UInt64? = nil,
+        lifetimeEarnedMicroUSD: UInt64? = nil, payoutBalanceMicroUSD: UInt64? = nil, settledRecords: Int? = nil,
+        pausedByQoS: Bool = false, qosReason: String? = nil, pauseOnBattery: Bool = false,
+        pauseOnHighThermal: Bool = false, quietHoursEnabled: Bool = false,
+        models: [CloakDarkbloomModelStatus] = [], activeOperation: CloakDarkbloomOperationStatus? = nil
+    ) {
+        self.state = state; self.servingMode = servingMode; self.providerStatus = providerStatus
+        self.routableModelCount = max(0, routableModelCount); self.linked = linked
+        self.providerName = providerName; self.version = version
+        self.memoryUsedGB = memoryUsedGB; self.memoryBudgetGB = memoryBudgetGB
+        self.cloakMemoryGB = cloakMemoryGB; self.totalRAMGB = totalRAMGB; self.idleMaxRAMGB = idleMaxRAMGB
+        self.localBurstYielded = localBurstYielded; self.handoffNote = handoffNote
+        self.tokensPerSecond = tokensPerSecond; self.activeRequests = max(0, activeRequests)
+        self.requestsServed = max(0, requestsServed); self.outputTokens = outputTokens.map { max(0, $0) }
+        self.uptimeSeconds = uptimeSeconds; self.sessionStartedAt = sessionStartedAt; self.lastHeartbeatAt = lastHeartbeatAt
+        self.sessionEarnedMicroUSD = sessionEarnedMicroUSD; self.todayEarnedMicroUSD = todayEarnedMicroUSD
+        self.weekEarnedMicroUSD = weekEarnedMicroUSD; self.lifetimeEarnedMicroUSD = lifetimeEarnedMicroUSD
+        self.payoutBalanceMicroUSD = payoutBalanceMicroUSD; self.settledRecords = settledRecords.map { max(0, $0) }
+        self.pausedByQoS = pausedByQoS; self.qosReason = qosReason
+        self.pauseOnBattery = pauseOnBattery; self.pauseOnHighThermal = pauseOnHighThermal
+        self.quietHoursEnabled = quietHoursEnabled
+        self.models = models; self.activeOperation = activeOperation
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func nonNegDouble(_ key: CodingKeys) -> Double? {
+            guard let v = try? c.decodeIfPresent(Double.self, forKey: key), v.isFinite, v >= 0 else { return nil }
+            return v
+        }
+        state = try c.decodeIfPresent(String.self, forKey: .state) ?? "stopped"
+        servingMode = try c.decodeIfPresent(String.self, forKey: .servingMode) ?? "off"
+        providerStatus = try c.decodeIfPresent(String.self, forKey: .providerStatus)
+        routableModelCount = max(0, try c.decodeIfPresent(Int.self, forKey: .routableModelCount) ?? 0)
+        linked = try c.decodeIfPresent(Bool.self, forKey: .linked) ?? false
+        providerName = try c.decodeIfPresent(String.self, forKey: .providerName)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        memoryUsedGB = nonNegDouble(.memoryUsedGB)
+        memoryBudgetGB = nonNegDouble(.memoryBudgetGB)
+        cloakMemoryGB = nonNegDouble(.cloakMemoryGB)
+        totalRAMGB = nonNegDouble(.totalRAMGB)
+        idleMaxRAMGB = (try? c.decodeIfPresent(Int.self, forKey: .idleMaxRAMGB)).flatMap { $0 > 0 ? $0 : nil }
+        localBurstYielded = try c.decodeIfPresent(Bool.self, forKey: .localBurstYielded) ?? false
+        handoffNote = try c.decodeIfPresent(String.self, forKey: .handoffNote)
+        tokensPerSecond = nonNegDouble(.tokensPerSecond)
+        activeRequests = max(0, try c.decodeIfPresent(Int.self, forKey: .activeRequests) ?? 0)
+        requestsServed = max(0, try c.decodeIfPresent(Int.self, forKey: .requestsServed) ?? 0)
+        outputTokens = (try? c.decodeIfPresent(Int.self, forKey: .outputTokens)).map { max(0, $0) }
+        uptimeSeconds = nonNegDouble(.uptimeSeconds)
+        sessionStartedAt = try c.decodeIfPresent(String.self, forKey: .sessionStartedAt)
+        lastHeartbeatAt = try c.decodeIfPresent(String.self, forKey: .lastHeartbeatAt)
+        sessionEarnedMicroUSD = try c.decodeIfPresent(UInt64.self, forKey: .sessionEarnedMicroUSD)
+        todayEarnedMicroUSD = try c.decodeIfPresent(UInt64.self, forKey: .todayEarnedMicroUSD)
+        weekEarnedMicroUSD = try c.decodeIfPresent(UInt64.self, forKey: .weekEarnedMicroUSD)
+        lifetimeEarnedMicroUSD = try c.decodeIfPresent(UInt64.self, forKey: .lifetimeEarnedMicroUSD)
+        payoutBalanceMicroUSD = try c.decodeIfPresent(UInt64.self, forKey: .payoutBalanceMicroUSD)
+        settledRecords = (try? c.decodeIfPresent(Int.self, forKey: .settledRecords)).map { max(0, $0) }
+        pausedByQoS = try c.decodeIfPresent(Bool.self, forKey: .pausedByQoS) ?? false
+        qosReason = try c.decodeIfPresent(String.self, forKey: .qosReason)
+        pauseOnBattery = try c.decodeIfPresent(Bool.self, forKey: .pauseOnBattery) ?? false
+        pauseOnHighThermal = try c.decodeIfPresent(Bool.self, forKey: .pauseOnHighThermal) ?? false
+        quietHoursEnabled = try c.decodeIfPresent(Bool.self, forKey: .quietHoursEnabled) ?? false
+        models = try c.decodeIfPresent([CloakDarkbloomModelStatus].self, forKey: .models) ?? []
+        activeOperation = try c.decodeIfPresent(CloakDarkbloomOperationStatus.self, forKey: .activeOperation)
+    }
+
+    public var resolvedRoutableCount: Int {
+        max(routableModelCount, models.filter(\.isRoutable).count)
+    }
+
+    public var resolvedMemoryUsedGB: Double {
+        if let memoryUsedGB, memoryUsedGB.isFinite, memoryUsedGB >= 0 { return memoryUsedGB }
+        return models.filter(\.loaded).compactMap(\.memoryGB).reduce(0, +)
+    }
+
+    public var effectiveMemoryBudgetGB: Double? {
+        guard let budget = memoryBudgetGB, budget.isFinite, budget > 0 else { return nil }
+        if let cap = idleMaxRAMGB, cap > 0 { return min(budget, Double(cap)) }
+        return budget
+    }
+
+    public var combinedRAMUsedGB: Double {
+        max(0, (cloakMemoryGB ?? 0) + resolvedMemoryUsedGB)
+    }
+
+    public var ramUtilizationFraction: Double? {
+        guard let total = totalRAMGB, total.isFinite, total > 0 else { return nil }
+        return min(1.0, max(0.0, combinedRAMUsedGB / total))
+    }
+
+    public var isLoadsOnDemand: Bool {
+        state.lowercased() == "running" && resolvedMemoryUsedGB == 0
+    }
+
+    public var healthSummary: (label: String, severity: HealthSeverity) {
+        if localBurstYielded { return ("Yielded", .working) }
+        if pausedByQoS { return ("QoS Paused", .attention) }
+        switch state.lowercased() {
+        case "running":
+            if servingMode.lowercased() == "local_only" || servingMode.lowercased() == "localonly" || servingMode.lowercased() == "only_me" {
+                return ("Healthy · Local", .live)
+            }
+            if resolvedRoutableCount > 0 {
+                let unit = resolvedRoutableCount == 1 ? "model" : "models"
+                return ("Live · \(resolvedRoutableCount) \(unit)", .live)
+            }
+            if let ps = providerStatus?.lowercased() {
+                if ps == "untrusted" { return ("Not Verified", .attention) }
+                if ps == "offline" { return ("Connecting", .working) }
+                if ps == "online" || ps == "trusted" { return ("Live", .live) }
+                if !ps.isEmpty { return (ps.replacingOccurrences(of: "_", with: " ").capitalized, .attention) }
+            }
+            return ("Joining", .working)
+        case "starting": return ("Starting", .working)
+        case "draining", "stopping": return ("Draining", .working)
+        case "stale": return ("Stale Report", .attention)
+        default: return ("Stopped", .offline)
+        }
+    }
+
+    public var servingModeLabel: String {
+        switch servingMode.lowercased() {
+        case "network", "both": "Earn (Network + Local)"
+        case "local_only", "localonly", "only_me": "My Apps Only"
+        case "off": "Off"
+        default: servingMode.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    public var parsedSessionStartedAt: Date? {
+        guard let raw = sessionStartedAt?.trimmedOrNil else { return nil }
+        return RegentsTimestamp.parse(raw)
+    }
+
+    public var parsedLastHeartbeatAt: Date? {
+        guard let raw = lastHeartbeatAt?.trimmedOrNil else { return nil }
+        return RegentsTimestamp.parse(raw)
+    }
+
+    public var formattedPayoutBalanceUSD: String? { payoutBalanceMicroUSD.map { BaseUSDC(microUnits: $0).formattedUSD } }
+    public var formattedSessionEarnedUSD: String? { sessionEarnedMicroUSD.map { BaseUSDC(microUnits: $0).formattedUSD } }
+    public var formattedTodayEarnedUSD: String? { todayEarnedMicroUSD.map { BaseUSDC(microUnits: $0).formattedUSD } }
+    public var formattedWeekEarnedUSD: String? { weekEarnedMicroUSD.map { BaseUSDC(microUnits: $0).formattedUSD } }
+    public var formattedLifetimeEarnedUSD: String? { lifetimeEarnedMicroUSD.map { BaseUSDC(microUnits: $0).formattedUSD } }
+
+    public func validateRedaction() throws {
+        var fields: [String] = [
+            state, servingMode, providerStatus ?? "", providerName ?? "", version ?? "",
+            handoffNote ?? "", qosReason ?? "",
+            activeOperation?.action ?? "", activeOperation?.model ?? "", activeOperation?.message ?? "",
+        ]
+        for model in models {
+            fields.append(contentsOf: [model.id, model.displayName, model.quantization ?? "", model.registration ?? "", model.compactRate ?? ""])
+        }
+        for field in fields where !field.isEmpty {
+            if let first = SecretTripwire.scan(field).first {
+                throw CloakCompanionValidationError.redactionViolation(first.kind)
+            }
+            let lower = field.lowercased()
+            if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("c:\\users\\") || lower.contains("file://") {
+                throw CloakCompanionValidationError.redactionViolation("Local filesystem path")
+            }
+        }
+    }
+}
+
 public struct CloakTaskmarketTask: Codable, Identifiable, Sendable, Equatable, Hashable {
     public let id, title, requester, status: String
     public let rewardMicroUSD: UInt64?
@@ -1121,17 +1410,19 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     public let connectedAppCount: Int
     public let earn: CloakEarnStatus
     public let taskmarket: CloakTaskmarketStatus?
+    public let darkbloom: CloakDarkbloomMonitor?
     public let updatedAt: String
 
     public init(
         version: Int = 1, platform: CloakDesktopPlatform = .macos, deviceName: String,
         securityProfile: CloakSecurityProfile, appsPaused: Bool, connectedAppCount: Int,
-        earn: CloakEarnStatus, taskmarket: CloakTaskmarketStatus? = nil, updatedAt: String
+        earn: CloakEarnStatus, taskmarket: CloakTaskmarketStatus? = nil,
+        darkbloom: CloakDarkbloomMonitor? = nil, updatedAt: String
     ) {
         self.version = version; self.platform = platform; self.deviceName = deviceName
         self.securityProfile = securityProfile; self.appsPaused = appsPaused
         self.connectedAppCount = connectedAppCount; self.earn = earn
-        self.taskmarket = taskmarket; self.updatedAt = updatedAt
+        self.taskmarket = taskmarket; self.darkbloom = darkbloom; self.updatedAt = updatedAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1144,11 +1435,20 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
         connectedAppCount = try c.decodeIfPresent(Int.self, forKey: .connectedAppCount) ?? 0
         earn = try c.decode(CloakEarnStatus.self, forKey: .earn)
         taskmarket = try c.decodeIfPresent(CloakTaskmarketStatus.self, forKey: .taskmarket)
+        darkbloom = try c.decodeIfPresent(CloakDarkbloomMonitor.self, forKey: .darkbloom)
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+    }
+
+    public var parsedUpdatedAt: Date? {
+        guard let raw = updatedAt.trimmedOrNil else { return nil }
+        return RegentsTimestamp.parse(raw)
     }
 
     public var combinedEarnedUSDC: BaseUSDC {
         var amounts = earn.providers.compactMap(\.resolvedEarnedUSDC)
+        if amounts.isEmpty, let dbSession = darkbloom?.sessionEarnedMicroUSD {
+            amounts.append(BaseUSDC(microUnits: dbSession))
+        }
         if let tm = taskmarket?.resolvedEarnedUSDC { amounts.append(tm) }
         return BaseUSDC.sum(amounts)
     }
@@ -1162,6 +1462,7 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
                 fields.append(contentsOf: [t.title, t.requester, t.formattedRewardUSD ?? "", t.detail ?? "", t.txHash ?? "", t.pendingApprovalId ?? "", t.opKind ?? ""])
             }
         }
+        try darkbloom?.validateRedaction()
         for field in fields {
             if let first = SecretTripwire.scan(field).first { throw CloakCompanionValidationError.redactionViolation(first.kind) }
             let lower = field.lowercased()
