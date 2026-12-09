@@ -40,11 +40,19 @@ private struct LegacyCloakPeerConnection: Decodable {
 }
 
 enum CloakCompanionKeychain {
+    enum GuardianLoadResult: Sendable {
+        case loaded(CloakVaultGuardianBundle)
+        case notFound
+        case authCancelled
+        case corrupted(String)
+    }
+
     private static let endpointService = "com.regentslabs.mobile.cloak-companion-endpoint.v2"
     private static let guardianService = "com.regentslabs.mobile.cloak-vault-guardian.v1"
     private static let approvalSigningKeyService = "com.regentslabs.mobile.cloak-approval-signing-key.v1"
     private static let account = "default"
     private static let writeQueue = DispatchQueue(label: "com.regentslabs.mobile.cloak-keychain", qos: .utility)
+    private static let guardianQueue = DispatchQueue(label: "com.regentslabs.mobile.cloak-guardian-keychain", qos: .userInitiated)
 
     static func read<T: Decodable>(_ service: String, as type: T.Type, prompt: String? = nil) -> T? {
         var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
@@ -82,10 +90,65 @@ enum CloakCompanionKeychain {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: guardianService, kSecAttrAccount as String: account, kSecReturnAttributes as String: true, kSecUseAuthenticationContext as String: ctx, kSecMatchLimit as String: kSecMatchLimitOne]
         var res: AnyObject?; let status = SecItemCopyMatching(q as CFDictionary, &res); return status == errSecSuccess || status == errSecInteractionNotAllowed
     }
-    @concurrent static func hasStoredGuardianBundleOffMain() async -> Bool { hasStoredGuardianBundle() }
-    @concurrent static func saveGuardianBundleOffMain(_ bundle: CloakVaultGuardianBundle) async throws { try saveGuardianBundle(bundle) }
-    @concurrent static func loadGuardianBundleOffMain(prompt: String? = "Verify your .cloakvault recovery guardian") async -> CloakVaultGuardianBundle? { read(guardianService, as: CloakVaultGuardianBundle.self, prompt: prompt) }
-    @concurrent static func deleteGuardianBundleOffMain() async { delete(service: guardianService) }
+    static func hasStoredGuardianBundleOffMain() async -> Bool {
+        await withCheckedContinuation { continuation in
+            guardianQueue.async { continuation.resume(returning: hasStoredGuardianBundle()) }
+        }
+    }
+    static func saveGuardianBundleOffMain(_ bundle: CloakVaultGuardianBundle) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            guardianQueue.async {
+                do {
+                    try saveGuardianBundle(bundle)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+    static func loadGuardianBundleOffMain(prompt: String? = "Verify your .cloakvault recovery guardian") async -> GuardianLoadResult {
+        await withCheckedContinuation { continuation in
+            guardianQueue.async {
+                var q: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: guardianService,
+                    kSecAttrAccount as String: account,
+                    kSecReturnData as String: true,
+                    kSecMatchLimit as String: kSecMatchLimitOne,
+                ]
+                if let prompt {
+                    let ctx = LAContext()
+                    ctx.localizedReason = prompt
+                    q[kSecUseAuthenticationContext as String] = ctx
+                }
+                var res: AnyObject?
+                let status = SecItemCopyMatching(q as CFDictionary, &res)
+                switch status {
+                case errSecSuccess:
+                    guard let data = res as? Data, let decoded = try? RegentsJSON.decode(CloakVaultGuardianBundle.self, from: data) else {
+                        continuation.resume(returning: .corrupted("Stored recovery shard could not be decoded. Re-sync from Cloak Desktop."))
+                        return
+                    }
+                    continuation.resume(returning: .loaded(decoded))
+                case errSecItemNotFound:
+                    continuation.resume(returning: .notFound)
+                case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
+                    continuation.resume(returning: .authCancelled)
+                default:
+                    continuation.resume(returning: .corrupted("Keychain could not read the recovery shard (status \(status))."))
+                }
+            }
+        }
+    }
+    static func deleteGuardianBundleOffMain() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            guardianQueue.async {
+                delete(service: guardianService)
+                continuation.resume()
+            }
+        }
+    }
 
     /// Signs a Cloak remote approval decision (`approvalId || challengeNonce || decision`)
     /// with a device-bound P-256 key stored in Secure Enclave (when available) or Keychain
@@ -162,16 +225,24 @@ final class CloakCompanionTransport {
     private(set) var remoteModels: [CloakMeshModel] = []
     private(set) var isLoadingRemoteModels = false
     private(set) var isRefreshing = false
+    private(set) var isPairing = false
     private(set) var isBrowsingLAN = false
     var lastError: String?
 
     @ObservationIgnored var allowedConnectionsProvider: @MainActor () -> AllowedConnectionsPolicy = { .cloudAllowed }
     @ObservationIgnored var networkPostureProvider: @MainActor () -> RegentNetworkPosture = { .onlineWiFi }
+    @ObservationIgnored var onDisconnected: (@MainActor () -> Void)?
     @ObservationIgnored private let snapshotStore = RegentDiskSnapshotStore<CompanionCacheSnapshot>(
         fileURL: RegentDiskSnapshotStore<CompanionCacheSnapshot>.defaultCacheURL(filename: "cloak-companion.v1.json")
     )
     @ObservationIgnored private var lastCompanionRefreshAt: Date = .distantPast
     @ObservationIgnored private var hasHydrated = false
+    @ObservationIgnored private var pairingEpoch: UInt64 = 0
+    @ObservationIgnored private var controlGeneration: UInt64 = 0
+    @ObservationIgnored private var approvalsGeneration: UInt64 = 0
+    @ObservationIgnored private var walletsGeneration: UInt64 = 0
+    @ObservationIgnored private var modelsGeneration: UInt64 = 0
+    @ObservationIgnored private var activeTailscaleStreamTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var activeResolvers: [String: NWConnection] = [:]
     @ObservationIgnored private var activeProbeOrigins: Set<String> = []
@@ -227,23 +298,54 @@ final class CloakCompanionTransport {
          snapshotStore.load())
     }
 
+    func handleAllowedConnectionsChanged(_ policy: AllowedConnectionsPolicy) {
+        guard policy == .localOnly else { return }
+        let tasks = activeTailscaleStreamTasks.values
+        activeTailscaleStreamTasks.removeAll()
+        for task in tasks { task.cancel() }
+        if activeRoute == .tailscale {
+            activeRoute = .offline
+            if var mac = pairedMac, mac.lastResolvedRoute == .tailscale {
+                mac.lastResolvedRoute = .offline
+                pairedMac = mac
+            }
+        }
+    }
+
     func startLANDiscovery() {
         let posture = networkPostureProvider()
         guard posture.isWiFi || posture.isOnline else { return }
         guard browser == nil else { return }
         let params = NWParameters(); params.includePeerToPeer = true
         let nwBrowser = NWBrowser(for: .bonjourWithTXTRecord(type: CloakCompanionProtocol.bonjourServiceType, domain: "local."), using: params)
-        nwBrowser.stateUpdateHandler = { [weak self] state in
-            Task { @MainActor [weak self] in
-                switch state { case .ready: self?.isBrowsingLAN = true; case .failed, .cancelled: self?.isBrowsingLAN = false; default: break }
+        nwBrowser.stateUpdateHandler = { [weak self, weak nwBrowser] state in
+            Task { @MainActor [weak self, weak nwBrowser] in
+                guard let self, let nwBrowser, self.browser === nwBrowser else { return }
+                switch state {
+                case .ready:
+                    self.isBrowsingLAN = true
+                case .failed, .cancelled:
+                    self.browser = nil
+                    self.isBrowsingLAN = false
+                default:
+                    break
+                }
             }
         }
-        nwBrowser.browseResultsChangedHandler = { [weak self] results, _ in Task { @MainActor [weak self] in self?.handleBrowseResults(results) } }
+        nwBrowser.browseResultsChangedHandler = { [weak self, weak nwBrowser] results, _ in
+            Task { @MainActor [weak self, weak nwBrowser] in
+                guard let self, let nwBrowser, self.browser === nwBrowser else { return }
+                self.handleBrowseResults(results)
+            }
+        }
         nwBrowser.start(queue: networkQueue); browser = nwBrowser; isBrowsingLAN = true
     }
 
     func stopLANDiscovery() {
-        browser?.cancel(); browser = nil; activeResolvers.values.forEach { $0.cancel() }; activeResolvers.removeAll(); isBrowsingLAN = false
+        browser?.cancel(); browser = nil
+        activeResolvers.values.forEach { $0.cancel() }; activeResolvers.removeAll()
+        discoveredMacs = []
+        isBrowsingLAN = false
     }
 
     private func handleBrowseResults(_ results: Set<NWBrowser.Result>) {
@@ -254,15 +356,20 @@ final class CloakCompanionTransport {
             valid.insert(parsed.fingerprint)
             let key = parsed.fingerprint; guard activeResolvers[key] == nil else { continue }
             let conn = NWConnection(to: result.endpoint, using: .tcp); activeResolvers[key] = conn
-            conn.stateUpdateHandler = { [weak self] state in
+            conn.stateUpdateHandler = { [weak self, weak conn] state in
                 switch state {
                 case .ready:
-                    let url = Self.lanURL(from: conn.currentPath?.remoteEndpoint); conn.cancel()
-                    Task { @MainActor [weak self] in
-                        self?.activeResolvers.removeValue(forKey: key)
-                        if let url { self?.upsertDiscoveredMac(CloakDiscoveredMac(serviceName: serviceName, lanOrigin: url, txt: parsed)) }
+                    let url = Self.lanURL(from: conn?.currentPath?.remoteEndpoint); conn?.cancel()
+                    Task { @MainActor [weak self, weak conn] in
+                        guard let self else { return }
+                        if let conn, self.activeResolvers[key] === conn { self.activeResolvers.removeValue(forKey: key) }
+                        if let url { self.upsertDiscoveredMac(CloakDiscoveredMac(serviceName: serviceName, lanOrigin: url, txt: parsed)) }
                     }
-                case .failed, .cancelled: Task { @MainActor [weak self] in self?.activeResolvers.removeValue(forKey: key) }
+                case .failed, .cancelled:
+                    Task { @MainActor [weak self, weak conn] in
+                        guard let self else { return }
+                        if let conn, self.activeResolvers[key] === conn { self.activeResolvers.removeValue(forKey: key) }
+                    }
                 default: break
                 }
             }
@@ -275,7 +382,7 @@ final class CloakCompanionTransport {
         if let idx = discoveredMacs.firstIndex(where: { $0.id == mac.id }) { discoveredMacs[idx] = mac } else { discoveredMacs.append(mac) }
         guard let paired = pairedMac, paired.confirmed, let fp = paired.fingerprint,
               fp.lowercased() == mac.txt.fingerprint.lowercased() else { return }
-        if paired.lanOrigin != mac.lanOrigin {
+        if paired.lanOrigin != mac.lanOrigin || activeRoute == .offline {
             Task { await verifyAndAdoptCandidateEndpoint(origin: mac.lanOrigin, isTailscale: false, serviceName: mac.serviceName, platform: mac.txt.platform, expectedFingerprint: fp) }
         }
         if allowedConnectionsProvider() != .localOnly, let ts = mac.txt.tailscaleOrigin, paired.tailscaleOrigin != ts {
@@ -293,6 +400,7 @@ final class CloakCompanionTransport {
         guard !activeProbeOrigins.contains(probeKey) else { return }
         activeProbeOrigins.insert(probeKey)
         defer { activeProbeOrigins.remove(probeKey) }
+        let epoch = pairingEpoch
         guard let paired = pairedMac, paired.confirmed,
               paired.fingerprint?.lowercased() == expectedFingerprint.lowercased() else { return }
         if isTailscale && allowedConnectionsProvider() == .localOnly { return }
@@ -321,12 +429,17 @@ final class CloakCompanionTransport {
             guard let decoded = try? RegentsJSON.decode(ProbeResponse.self, from: data),
                   decoded.nonce == nonce,
                   decoded.fingerprint == nil || decoded.fingerprint?.lowercased() == expectedFingerprint.lowercased() else { return }
-            guard var current = pairedMac, current.id == paired.id,
+            guard pairingEpoch == epoch, var current = pairedMac, current.id == paired.id,
                   current.fingerprint?.lowercased() == expectedFingerprint.lowercased() else { return }
+            if isTailscale && allowedConnectionsProvider() == .localOnly { return }
             if isTailscale { current.tailscaleOrigin = origin } else { current.lanOrigin = origin }
             current.bonjourServiceName = serviceName
             if let platform { current.platform = platform }
+            let route: CloakTransportRoute = isTailscale ? .tailscale : .lan
+            current.lastResolvedRoute = route
+            current.lastSeenAt = Date()
             pairedMac = current
+            activeRoute = route
             CloakCompanionKeychain.savePairedEndpointAsync(current)
         } catch {
             Self.logger.debug("Bonjour endpoint probe failed for \(probeKey, privacy: .public)")
@@ -359,27 +472,55 @@ final class CloakCompanionTransport {
     // MARK: - Pairing & Lifecycle
 
     func pair(with invite: CloakPairingInvite) async throws {
+        guard !isPairing else { return }
+        isPairing = true
+        defer { isPairing = false }
         let token = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        let endpoint = CloakPairedMacEndpoint(
+        var endpoint = CloakPairedMacEndpoint(
             deviceName: invite.deviceName, fingerprint: invite.fingerprint, bonjourServiceName: invite.bonjourServiceName,
             lanOrigin: invite.lanOrigin, tailscaleOrigin: invite.tailscaleOrigin, token: token, invitation: invite.invite, platform: invite.platform
         )
-        pairedMac = endpoint; CloakCompanionKeychain.savePairedEndpointAsync(endpoint)
-        try await confirmDeviceStatus()
+        let body = try RegentsJSON.encode(["name": UIDevice.current.name, "token": endpoint.token])
+        let (reg, _, _, _) = try await performRequest(mac: endpoint, method: "POST", path: "pair", body: body, authorizationOverride: invite.invite)
+        guard reg == 200 || reg == 202 else { throw CloakCompanionTransportError.unauthorized }
+        let (status, data, _, route) = try await performRequest(mac: endpoint, method: "GET", path: "device")
+        guard status == 200 || status == 202 else {
+            if status == 401 { throw CloakCompanionTransportError.unauthorized }
+            throw CloakCompanionTransportError.serverError(status, nil)
+        }
+        struct DevicePayload: Decodable { let name: String; let platform: String? }
+        if let decoded = try? RegentsJSON.decode(DevicePayload.self, from: data) {
+            endpoint.deviceName = decoded.name
+            if let p = CloakDesktopPlatform.parse(decoded.platform) { endpoint.platform = p }
+        }
+        endpoint.confirmed = (status == 200)
+        if endpoint.confirmed { endpoint.invitation = nil }
+        endpoint.lastResolvedRoute = route
+        endpoint.lastSeenAt = Date()
+
+        // Only after handshake succeeds: clear any prior desktop state and commit the new pairing.
+        disconnectLocally()
+        pairedMac = endpoint
+        activeRoute = route
+        CloakCompanionKeychain.savePairedEndpointAsync(endpoint)
     }
 
     func confirmDeviceStatus() async throws {
+        let epoch = pairingEpoch
         guard var mac = pairedMac else { throw CloakCompanionTransportError.notPaired }
         var (status, data, _, route) = try await performRequest(mac: mac, method: "GET", path: "device")
+        guard pairingEpoch == epoch, pairedMac?.id == mac.id else { throw CancellationError() }
         if status == 401, let invite = mac.invitation {
             let body = try RegentsJSON.encode(["name": UIDevice.current.name, "token": mac.token])
             let (reg, _, _, _) = try await performRequest(mac: mac, method: "POST", path: "pair", body: body, authorizationOverride: invite)
+            guard pairingEpoch == epoch, pairedMac?.id == mac.id else { throw CancellationError() }
             guard reg == 200 || reg == 202 else { throw CloakCompanionTransportError.unauthorized }
             (status, data, _, route) = try await performRequest(mac: mac, method: "GET", path: "device")
+            guard pairingEpoch == epoch, pairedMac?.id == mac.id else { throw CancellationError() }
         }
         guard status == 200 || status == 202 else {
-            if status == 401 { disconnectLocally(); throw CloakCompanionTransportError.unauthorized }
+            if status == 401 { disconnectLocally(ifEpoch: epoch); throw CloakCompanionTransportError.unauthorized }
             throw CloakCompanionTransportError.serverError(status, nil)
         }
         struct DevicePayload: Decodable { let name: String; let platform: String? }
@@ -389,21 +530,39 @@ final class CloakCompanionTransport {
         }
         mac.confirmed = (status == 200); if mac.confirmed { mac.invitation = nil }
         mac.lastResolvedRoute = route; mac.lastSeenAt = Date()
+        guard pairingEpoch == epoch, pairedMac?.id == mac.id else { return }
         pairedMac = mac; activeRoute = route; CloakCompanionKeychain.savePairedEndpointAsync(mac)
     }
 
     func disconnect() async throws {
+        let epoch = pairingEpoch
         guard let mac = pairedMac else { return }
-        let (status, _, _, _) = try await performRequest(mac: mac, method: "DELETE", path: "device")
+        let (status, _, _, _) = try await performRequest(mac: mac, method: "DELETE", path: "device", timeoutOverride: 4.0)
+        guard pairingEpoch == epoch, pairedMac?.id == mac.id else { return }
         guard status == 204 || status == 200 || status == 401 else { throw CloakCompanionTransportError.serverError(status, "Reconnect to revoke this pairing in Cloak.") }
+        disconnectLocally(ifEpoch: epoch)
+    }
+
+    func forceDisconnectLocally() {
         disconnectLocally()
     }
 
-    func disconnectLocally() {
+    func disconnectLocally(ifEpoch expectedEpoch: UInt64? = nil) {
+        if let expectedEpoch, pairingEpoch != expectedEpoch { return }
+        pairingEpoch &+= 1
+        controlGeneration &+= 1
+        approvalsGeneration &+= 1
+        walletsGeneration &+= 1
+        modelsGeneration &+= 1
+        let tailscaleTasks = activeTailscaleStreamTasks.values
+        activeTailscaleStreamTasks.removeAll()
+        for task in tailscaleTasks { task.cancel() }
         let store = snapshotStore
         Task.detached(priority: .utility) { store.clear() }
         lastCompanionRefreshAt = .distantPast
-        CloakCompanionKeychain.deletePairedEndpointAsync(); pairedMac = nil; walletsSummary = nil; controlStatus = nil; pendingApprovals = []; remoteModels = []; activeRoute = .offline
+        CloakCompanionKeychain.deletePairedEndpointAsync()
+        pairedMac = nil; walletsSummary = nil; controlStatus = nil; pendingApprovals = []; remoteModels = []; activeRoute = .offline; lastError = nil
+        onDisconnected?()
     }
 
     // MARK: - Companion & Screenshot Endpoints
@@ -416,21 +575,21 @@ final class CloakCompanionTransport {
         }
         let now = Date()
         guard force || now.timeIntervalSince(lastCompanionRefreshAt) >= 5.0 else { return }
+        let epoch = pairingEpoch
         lastCompanionRefreshAt = now
         isRefreshing = true; defer { isRefreshing = false }; lastError = nil
         async let s: CloakLocalWalletsSummary? = try? await fetchWalletsSummary()
         async let a: [CloakRemoteApprovalRequest]? = try? await fetchPendingApprovals()
         async let c: CloakRemoteControlStatus? = try? await fetchControlStatus()
         async let m: [CloakMeshModel]? = try? await fetchRemoteModels()
-        var changed = false
-        if let summary = await s { walletsSummary = summary; changed = true }
-        if let approvals = await a { pendingApprovals = approvals.filter { $0.status == .pending && !$0.isExpired() } }
-        if let control = await c { controlStatus = control; changed = true }
-        if let models = await m { remoteModels = models; changed = true }
-        if changed { persistCompanionSnapshot() }
+        let (summary, _, control, models) = await (s, a, c, m)
+        guard pairingEpoch == epoch, isPairedAndConfirmed else { return }
+        if summary != nil || control != nil || models != nil { persistCompanionSnapshot() }
     }
 
     func fetchRemoteModels() async throws -> [CloakMeshModel] {
+        let epoch = pairingEpoch
+        let gen = modelsGeneration
         isLoadingRemoteModels = true; defer { isLoadingRemoteModels = false }
         let res: CloakMeshModelsResponse = try await requestJSON(
             method: "GET",
@@ -440,26 +599,45 @@ final class CloakCompanionTransport {
         )
         try res.validateRedaction()
         let sorted = CloakMeshModel.sortedCatalog(res.models)
-        remoteModels = sorted
+        if pairingEpoch == epoch && modelsGeneration == gen {
+            remoteModels = sorted
+        }
         return sorted
     }
 
     func fetchControlStatus() async throws -> CloakRemoteControlStatus {
+        let epoch = pairingEpoch
+        let gen = controlGeneration
         let st: CloakRemoteControlStatus = try await requestJSON(method: "GET", path: "control/status", verifySignature: true)
-        try st.validateRedaction(); applyControlStatus(st); return st
+        try st.validateRedaction()
+        applyControlStatus(st, epoch: epoch, generation: gen)
+        return st
     }
 
     func setAppsPaused(_ paused: Bool) async throws -> CloakRemoteControlStatus {
+        let epoch = pairingEpoch
+        controlGeneration &+= 1
+        let gen = controlGeneration
         let st: CloakRemoteControlStatus = try await requestJSON(method: "POST", path: "control/apps", body: CloakControlAppsRequest(paused: paused), verifySignature: true)
-        try st.validateRedaction(); applyControlStatus(st); return st
+        try st.validateRedaction()
+        applyControlStatus(st, epoch: epoch, generation: gen)
+        return st
     }
 
     func setEarnServing(provider: String, start: Bool) async throws -> CloakRemoteControlStatus {
+        let epoch = pairingEpoch
+        controlGeneration &+= 1
+        let gen = controlGeneration
         let st: CloakRemoteControlStatus = try await requestJSON(method: "POST", path: "control/earn", body: CloakControlEarnRequest(provider: provider, action: start ? "start" : "stop"), verifySignature: true)
-        try st.validateRedaction(); applyControlStatus(st); return st
+        try st.validateRedaction()
+        applyControlStatus(st, epoch: epoch, generation: gen)
+        return st
     }
 
     func setTaskmarketWorker(action: String? = nil, autoAccept: Bool? = nil) async throws -> CloakRemoteControlStatus {
+        let epoch = pairingEpoch
+        controlGeneration &+= 1
+        let gen = controlGeneration
         let st: CloakRemoteControlStatus = try await requestJSON(
             method: "POST",
             path: "control/taskmarket",
@@ -467,7 +645,9 @@ final class CloakCompanionTransport {
             verifySignature: true,
             notFoundMessage: "Update Cloak Desktop to control Taskmarket remotely."
         )
-        try st.validateRedaction(); applyControlStatus(st); return st
+        try st.validateRedaction()
+        applyControlStatus(st, epoch: epoch, generation: gen)
+        return st
     }
 
     func performTaskmarketTaskAction(taskID: String, action: String) async throws -> CloakRemoteControlStatus {
@@ -481,6 +661,9 @@ final class CloakCompanionTransport {
         else {
             throw CloakCompanionTransportError.notFound("Invalid Taskmarket job identifier.")
         }
+        let epoch = pairingEpoch
+        controlGeneration &+= 1
+        let gen = controlGeneration
         let st: CloakRemoteControlStatus = try await requestJSON(
             method: "POST",
             path: "control/taskmarket/tasks/\(trimmedID)/action",
@@ -488,7 +671,9 @@ final class CloakCompanionTransport {
             verifySignature: true,
             notFoundMessage: "This Taskmarket job is no longer available on Cloak Desktop."
         )
-        try st.validateRedaction(); applyControlStatus(st); return st
+        try st.validateRedaction()
+        applyControlStatus(st, epoch: epoch, generation: gen)
+        return st
     }
 
     func fetchTaskmarketTasks(limit: Int = 25, cursor: String? = nil) async throws -> CloakTaskmarketTasksPage {
@@ -508,11 +693,17 @@ final class CloakCompanionTransport {
     }
 
     func lockDesktopToLocalOnly() async throws -> CloakRemoteControlStatus {
+        let epoch = pairingEpoch
+        controlGeneration &+= 1
+        let gen = controlGeneration
         let st: CloakRemoteControlStatus = try await requestJSON(method: "POST", path: "control/security-profile", body: CloakControlSecurityProfileRequest(securityProfile: CloakSecurityProfile.localOnly.rawValue), verifySignature: true)
-        try st.validateRedaction(); applyControlStatus(st); return st
+        try st.validateRedaction()
+        applyControlStatus(st, epoch: epoch, generation: gen)
+        return st
     }
 
-    private func applyControlStatus(_ status: CloakRemoteControlStatus) {
+    private func applyControlStatus(_ status: CloakRemoteControlStatus, epoch: UInt64, generation: UInt64) {
+        guard pairingEpoch == epoch, generation >= controlGeneration else { return }
         controlStatus = status
         if var mac = pairedMac, mac.platform != status.platform {
             mac.platform = status.platform; pairedMac = mac; CloakCompanionKeychain.savePairedEndpointAsync(mac)
@@ -520,18 +711,35 @@ final class CloakCompanionTransport {
     }
 
     func fetchWalletsSummary() async throws -> CloakLocalWalletsSummary {
+        let epoch = pairingEpoch
+        let gen = walletsGeneration
         let s: CloakLocalWalletsSummary = try await requestJSON(method: "GET", path: "wallets/summary", verifySignature: true)
-        try s.validateRedaction(); walletsSummary = s; return s
+        try s.validateRedaction()
+        if pairingEpoch == epoch && walletsGeneration == gen {
+            walletsSummary = s
+        }
+        return s
     }
 
     func fetchPendingApprovals() async throws -> [CloakRemoteApprovalRequest] {
+        let epoch = pairingEpoch
+        let gen = approvalsGeneration
         let res: CloakPendingApprovalsResponse = try await requestJSON(method: "GET", path: "approvals/pending")
-        let active = res.approvals.filter { $0.status == .pending && !$0.isExpired() }; pendingApprovals = active; return active
+        let active = res.approvals.filter { $0.status == .pending && !$0.isExpired() }
+        if pairingEpoch == epoch && approvalsGeneration == gen {
+            pendingApprovals = active
+        }
+        return active
     }
 
     func submitApprovalDecision(id: UUID, decision: CloakRemoteApprovalDecisionRequest) async throws -> CloakRemoteApprovalDecisionResponse {
+        let epoch = pairingEpoch
+        approvalsGeneration &+= 1
         let res: CloakRemoteApprovalDecisionResponse = try await requestJSON(method: "POST", path: "approvals/\(id.uuidString)/decision", body: decision)
-        pendingApprovals.removeAll { $0.id == id }; return res
+        if pairingEpoch == epoch {
+            pendingApprovals.removeAll { $0.id == id }
+        }
+        return res
     }
 
     func fetchGuardianBundle() async throws -> CloakVaultGuardianBundle {
@@ -581,31 +789,42 @@ final class CloakCompanionTransport {
 
     func streamChatTurn(_ request: CloakChatTurnRequest) -> AsyncThrowingStream<CloakStreamEvent, any Error> {
         AsyncThrowingStream { continuation in
+            let streamID = UUID()
             let task = Task { @MainActor [weak self] in
                 guard let self else { continuation.finish(throwing: CloakCompanionTransportError.notPaired); return }
+                let epoch = self.pairingEpoch
                 guard let mac = self.pairedMac, mac.confirmed else {
                     continuation.finish(throwing: CloakCompanionTransportError.notPaired); return
                 }
-                let posture = self.networkPostureProvider()
-                let allowLAN = posture.isWiFi || posture.isOnline
-                let allowTailscale = posture.isOnline && self.allowedConnectionsProvider() != .localOnly
-                let candidates = mac.resolvedCandidates(discoveredMacs: [], preferLAN: true, allowTailscale: allowTailscale)
+                let initialPosture = self.networkPostureProvider()
+                let initialAllowLAN = initialPosture.isWiFi || initialPosture.isOnline
+                let initialAllowTailscale = initialPosture.isOnline && self.allowedConnectionsProvider() != .localOnly
+                let candidates = mac.resolvedCandidates(discoveredMacs: [], preferLAN: true, allowTailscale: initialAllowTailscale)
                     .filter { candidate in
                         switch candidate.route {
-                        case .lan: allowLAN
-                        case .tailscale: allowTailscale
+                        case .lan: initialAllowLAN
+                        case .tailscale: initialAllowTailscale
                         case .offline: false
                         }
                     }
                 guard !candidates.isEmpty else {
-                    self.activeRoute = .offline
+                    if self.pairingEpoch == epoch { self.activeRoute = .offline }
                     continuation.finish(throwing: CloakCompanionTransportError.unreachable(mac.deviceName))
                     return
                 }
                 let session = self.session
                 for candidate in candidates {
+                    // Re-check live network posture & Allowed Connections before every candidate attempt.
+                    let currentPosture = self.networkPostureProvider()
+                    let currentPolicy = self.allowedConnectionsProvider()
+                    if candidate.route == .tailscale && (!currentPosture.isOnline || currentPolicy == .localOnly) { continue }
+                    if candidate.route == .lan && !(currentPosture.isWiFi || currentPosture.isOnline) { continue }
+                    guard self.pairingEpoch == epoch else {
+                        continuation.finish(throwing: CloakCompanionTransportError.notPaired)
+                        return
+                    }
                     let receivedFlag = OSAllocatedUnfairLock(initialState: false)
-                    do {
+                    let candidateTask = Task {
                         try await Self.runMeshStreamCandidate(
                             origin: candidate.origin,
                             bearerToken: mac.token,
@@ -615,7 +834,20 @@ final class CloakCompanionTransport {
                             receivedFlag.withLock { $0 = true }
                             continuation.yield(event)
                         }
-                        self.recordActiveRoute(candidate.route)
+                    }
+                    if candidate.route == .tailscale {
+                        self.activeTailscaleStreamTasks[streamID] = Task { _ = try? await candidateTask.value }
+                    }
+                    defer {
+                        self.activeTailscaleStreamTasks.removeValue(forKey: streamID)
+                    }
+                    do {
+                        try await withTaskCancellationHandler {
+                            try await candidateTask.value
+                        } onCancel: {
+                            candidateTask.cancel()
+                        }
+                        if self.pairingEpoch == epoch { self.recordActiveRoute(candidate.route) }
                         continuation.finish()
                         return
                     } catch is CancellationError {
@@ -627,7 +859,7 @@ final class CloakCompanionTransport {
                     } catch let streamErr as CloakMeshStreamError {
                         switch streamErr {
                         case .unauthorized:
-                            self.disconnectLocally()
+                            self.disconnectLocally(ifEpoch: epoch)
                             continuation.finish(throwing: CloakCompanionTransportError.unauthorized)
                         case .forbidden(let msg):
                             continuation.finish(throwing: CloakCompanionTransportError.forbidden(msg))
@@ -646,7 +878,7 @@ final class CloakCompanionTransport {
                         Self.logger.info("Cloak SSE candidate \(candidate.route.rawValue, privacy: .public) failed for /chat/stream")
                     }
                 }
-                self.activeRoute = .offline
+                if self.pairingEpoch == epoch { self.activeRoute = .offline }
                 continuation.finish(throwing: CloakCompanionTransportError.unreachable(mac.deviceName))
             }
             continuation.onTermination = { _ in task.cancel() }
@@ -690,37 +922,44 @@ final class CloakCompanionTransport {
         responseLimit: Int? = nil, timeoutOverride: TimeInterval? = nil
     ) async throws -> Data {
         try Task.checkCancellation()
+        let epoch = pairingEpoch
         guard let mac = pairedMac, mac.confirmed, deviceID == nil || mac.id == deviceID else { throw CloakCompanionTransportError.notPaired }
         let (status, data, response, route) = try await performRequest(mac: mac, method: method, path: path, queryItems: queryItems, body: body, responseLimit: responseLimit, timeoutOverride: timeoutOverride)
         try Task.checkCancellation()
-        if allow404 && status == 404 { recordActiveRoute(route); return data }
-        try validateHTTPStatus(status, data: data, expectedStatuses: expectedStatuses, notFoundMessage: notFoundMessage)
+        if allow404 && status == 404 { if pairingEpoch == epoch { recordActiveRoute(route) }; return data }
+        try validateHTTPStatus(status, data: data, expectedStatuses: expectedStatuses, notFoundMessage: notFoundMessage, epoch: epoch)
         if verifySignature, !CloakCompanionSignatureVerifier.verify(headerValue: response.value(forHTTPHeaderField: CloakCompanionProtocol.signatureHeaderName),
                                                                     body: data, bearerToken: mac.token) {
             throw CloakCompanionTransportError.invalidSignature
         }
-        recordActiveRoute(route); return data
+        if pairingEpoch == epoch { recordActiveRoute(route) }
+        return data
     }
 
     private func performRequest(mac: CloakPairedMacEndpoint, method: String, path: String, queryItems: [URLQueryItem] = [], body: Data? = nil,
                                 authorizationOverride: String? = nil, responseLimit: Int? = nil,
                                 timeoutOverride: TimeInterval? = nil) async throws -> (Int, Data, HTTPURLResponse, CloakTransportRoute) {
-        let posture = networkPostureProvider()
-        let allowLAN = posture.isWiFi || posture.isOnline
-        let allowTailscale = posture.isOnline && allowedConnectionsProvider() != .localOnly
-        let candidates = mac.resolvedCandidates(discoveredMacs: [], preferLAN: true, allowTailscale: allowTailscale)
+        let initialPosture = networkPostureProvider()
+        let initialAllowLAN = initialPosture.isWiFi || initialPosture.isOnline
+        let initialAllowTailscale = initialPosture.isOnline && allowedConnectionsProvider() != .localOnly
+        let candidates = mac.resolvedCandidates(discoveredMacs: [], preferLAN: true, allowTailscale: initialAllowTailscale)
             .filter { candidate in
                 switch candidate.route {
-                case .lan: allowLAN
-                case .tailscale: allowTailscale
+                case .lan: initialAllowLAN
+                case .tailscale: initialAllowTailscale
                 case .offline: false
                 }
             }
         guard !candidates.isEmpty else {
-            activeRoute = .offline
+            if pairedMac?.id == mac.id { activeRoute = .offline }
             throw CloakCompanionTransportError.unreachable(mac.deviceName)
         }
         for candidate in candidates {
+            // Re-check live network posture & Allowed Connections before every candidate attempt.
+            let posture = networkPostureProvider()
+            let policy = allowedConnectionsProvider()
+            if candidate.route == .tailscale && (!posture.isOnline || policy == .localOnly) { continue }
+            if candidate.route == .lan && !(posture.isWiFi || posture.isOnline) { continue }
             var requestURL = candidate.origin.appendingPathComponent("v1").appendingPathComponent(path)
             if !queryItems.isEmpty, var components = URLComponents(url: requestURL, resolvingAgainstBaseURL: true) {
                 components.queryItems = queryItems
@@ -741,7 +980,8 @@ final class CloakCompanionTransport {
             catch let error as CloakCompanionTransportError { throw error }
             catch { Self.logger.info("Cloak candidate \(candidate.route.rawValue, privacy: .public) failed for /\(path, privacy: .public)") }
         }
-        activeRoute = .offline; throw CloakCompanionTransportError.unreachable(mac.deviceName)
+        if pairedMac?.id == mac.id { activeRoute = .offline }
+        throw CloakCompanionTransportError.unreachable(mac.deviceName)
     }
 
     @concurrent
@@ -761,7 +1001,7 @@ final class CloakCompanionTransport {
         }
     }
 
-    private func validateHTTPStatus(_ status: Int, data: Data, expectedStatuses: ClosedRange<Int>, notFoundMessage: String?) throws {
+    private func validateHTTPStatus(_ status: Int, data: Data, expectedStatuses: ClosedRange<Int>, notFoundMessage: String?, epoch: UInt64) throws {
         guard !expectedStatuses.contains(status) else { return }
         struct ErrorPayload: Decodable { let error, message, detail: String? }
         let payload = try? RegentsJSON.decode(ErrorPayload.self, from: data)
@@ -769,7 +1009,7 @@ final class CloakCompanionTransport {
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty }
         switch status {
-        case 401: disconnectLocally(); throw CloakCompanionTransportError.unauthorized
+        case 401: disconnectLocally(ifEpoch: epoch); throw CloakCompanionTransportError.unauthorized
         case 403: throw CloakCompanionTransportError.forbidden(detail ?? "Cloak rejected this request due to security checks.")
         case 404: throw CloakCompanionTransportError.notFound(notFoundMessage ?? detail ?? "Resource not available on paired Cloak Desktop.")
         case 409: throw CloakCompanionTransportError.conflict(detail ?? "This request was already decided.")

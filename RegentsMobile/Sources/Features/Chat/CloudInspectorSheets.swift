@@ -3,13 +3,19 @@ import SwiftUI
 
 struct CloudRequestReviewSheet: View {
     let prepared: PreparedCloudRequest
-    let onSend: () -> Void, onCancel: () -> Void
+    var isToolRound: Bool = false
+    let onSend: (Bool) -> Void
+    let onCancel: () -> Void
+
+    @State private var autoApproveToolRounds = false
 
     var body: some View {
         NavigationStack {
             List {
                 RegentSection("Destination") { CloudDestinationRows(provider: prepared.providerName, model: prepared.modelName, transport: prepared.transport) }
-                RegentSection("Exact Outgoing Message") { Text(prepared.outgoingText).font(.regentBody(14)).foregroundStyle(Color.regentProse).textSelection(.enabled) }
+                RegentSection(isToolRound ? "Exact Outgoing Tool Output" : "Exact Outgoing Message") {
+                    Text(prepared.outgoingText).font(.regentBody(14)).foregroundStyle(Color.regentProse).textSelection(.enabled)
+                }
                 RegentSection("Privacy Shield") {
                     HStack {
                         Image(systemName: prepared.replacementCount > 0 ? "checkmark.shield.fill" : "shield")
@@ -22,14 +28,22 @@ struct CloudRequestReviewSheet: View {
                 RegentSection("Included Context") {
                     Text(prepared.priorTurnCount == 0 ? "No earlier messages included." : "Includes \(prepared.priorTurnCount) earlier messages.")
                     if prepared.wireMessages.contains(where: { $0.role == "system" }) { Text("Thread instructions are included.").font(.regentBody(13)) }
+                    if prepared.wireMessages.contains(where: { $0.role == "tool" }) { Text("Local tool results are included and Privacy-Shielded.").font(.regentBody(13)) }
                     if prepared.wireMessages.count > 1 { WireMessagesDisclosure(title: "Inspect all \(prepared.wireMessages.count) wire messages", messages: prepared.wireMessages, selectable: false) }
                 }
                 RegentSection {
-                    Button("Send to \(prepared.providerName)", action: onSend).buttonStyle(RegentPrimaryButtonStyle())
+                    if isToolRound {
+                        Toggle("Auto-approve tool replies for this turn", isOn: $autoApproveToolRounds)
+                            .regentAccentTint()
+                            .font(.regentBody(14))
+                    }
+                    Button(isToolRound ? "Send Tool Output to \(prepared.providerName)" : "Send to \(prepared.providerName)") {
+                        onSend(autoApproveToolRounds)
+                    }.buttonStyle(RegentPrimaryButtonStyle())
                         .listRowInsets(RegentListInsets.buttonRow).listRowBackground(Color.clear)
                 }
             }
-            .regentGroupedList(.plain).navigationTitle("Review Cloud Request").navigationBarTitleDisplayMode(.inline)
+            .regentGroupedList(.plain).navigationTitle(isToolRound ? "Review Tool Output" : "Review Cloud Request").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button("Cancel", action: onCancel)
@@ -102,9 +116,19 @@ private struct WireMessagesDisclosure: View {
         DisclosureGroup(title, isExpanded: $isExpanded) {
             ForEach(messages) { msg in
                 VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
-                    Text(msg.role.uppercased()).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
-                    if selectable { Text(msg.content).font(.regentBody(12)).foregroundStyle(Color.regentProse).textSelection(.enabled) }
-                    else { Text(msg.content).font(.regentBody(12)).foregroundStyle(Color.regentProse) }
+                    let header = msg.toolName.map { "\(msg.role.uppercased()) · \($0)" } ?? msg.role.uppercased()
+                    Text(header).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                    if !msg.content.isEmpty {
+                        if selectable { Text(msg.content).font(.regentBody(12)).foregroundStyle(Color.regentProse).textSelection(.enabled) }
+                        else { Text(msg.content).font(.regentBody(12)).foregroundStyle(Color.regentProse) }
+                    }
+                    if !msg.toolCalls.isEmpty {
+                        ForEach(msg.toolCalls) { call in
+                            Text("→ \(call.name)(\(call.argumentsJSON))")
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(Color.regentTextMuted)
+                        }
+                    }
                 }.padding(.vertical, RegentSpacing.xxxs)
             }
         }

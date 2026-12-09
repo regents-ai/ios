@@ -40,6 +40,13 @@ struct WorkTabView: View {
         }
     }
 
+    private struct WorkPollKey: Equatable {
+        let scenePhase: ScenePhase
+        let pairedID: UUID?
+        let isPairedAndConfirmed: Bool
+        let allowsLiveActions: Bool
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(NavigationRouter.self) private var router
     @Environment(CloakCompanionStore.self) private var cloak
@@ -70,8 +77,12 @@ struct WorkTabView: View {
                         unpairedState
                     } else {
                         pairedHeroCard
-                        if let firstApproval = cloak.pendingApprovals.first {
-                            pendingApprovalBanner(firstApproval)
+                        if !cloak.pendingApprovals.isEmpty {
+                            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                                if let firstApproval = cloak.pendingApprovals.first(where: { !$0.isExpired(at: ctx.date) }) {
+                                    pendingApprovalBanner(firstApproval)
+                                }
+                            }
                         }
                         if let control {
                             inferenceServingSection(control)
@@ -154,7 +165,21 @@ struct WorkTabView: View {
                 Text(action.message)
             }
             .sensoryFeedback(.impact(weight: .light), trigger: commandCount)
-            .task(id: scenePhase) {
+            .onChange(of: cloak.isPairedAndConfirmed) { _, paired in
+                if !paired { pendingConfirm = nil }
+            }
+            .onChange(of: cloak.controlStatus?.taskmarket?.activeTasks) { _, tasks in
+                if case .cancelTask(let target) = pendingConfirm {
+                    let stillCancellable = tasks?.contains(where: { $0.id == target.id && $0.canCancel }) ?? false
+                    if !stillCancellable { pendingConfirm = nil }
+                }
+            }
+            .task(id: WorkPollKey(
+                scenePhase: scenePhase,
+                pairedID: cloak.pairedEndpoint?.id,
+                isPairedAndConfirmed: cloak.isPairedAndConfirmed,
+                allowsLiveActions: router.allowsLiveActions
+            )) {
                 guard scenePhase == .active, router.allowsLiveActions, cloak.isPairedAndConfirmed else { return }
                 while !Task.isCancelled {
                     if !isBusy {
@@ -331,17 +356,19 @@ struct WorkTabView: View {
     }
 
     private func pendingApprovalBanner(_ approval: CloakRemoteApprovalRequest) -> some View {
-        Button {
+        let profileBlocked = approval.kind == .taskmarketAction && isTaskmarketProfileBlocked
+        let bannerDisabled = isBusy || !router.allowsLiveActions || profileBlocked
+        return Button {
             router.present(.cloakRemoteApproval(approval))
         } label: {
             HStack(spacing: RegentSpacing.sm) {
                 Image(systemName: approval.kind.systemSymbol)
                     .font(.regentIconMedium)
-                    .foregroundStyle(Color.yukonSpark)
+                    .foregroundStyle(profileBlocked ? Color.regentTextMuted : Color.yukonSpark)
                 VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                    Text("Desktop approval waiting")
+                    Text(profileBlocked ? "Desktop locked · Private Cloud required" : "Desktop approval waiting")
                         .font(.regentMono(11, relativeTo: .caption2))
-                        .foregroundStyle(Color.regentWarning)
+                        .foregroundStyle(profileBlocked ? Color.regentTextMuted : Color.regentWarning)
                     Text("\(approval.title) · \(approval.formattedAmount)")
                         .font(.regentSemiBold(14, relativeTo: .callout))
                         .foregroundStyle(Color.regentChrome)
@@ -351,27 +378,39 @@ struct WorkTabView: View {
                 Spacer(minLength: RegentSpacing.xs)
                 Image(systemName: "chevron.right")
                     .font(.regentIconSmallBold)
-                    .foregroundStyle(Color.regentWarning)
+                    .foregroundStyle(profileBlocked ? Color.regentTextMuted : Color.regentWarning)
                     .flipsForRightToLeftLayoutDirection(true)
             }
             .regentCard(padding: RegentSpacing.content)
         }
         .buttonStyle(RegentPressScaleButtonStyle())
+        .disabled(bannerDisabled)
+        .opacity(bannerDisabled ? 0.55 : 1)
     }
 
     private var connectingDesktopCard: some View {
         HStack(spacing: RegentSpacing.sm) {
-            ProgressView().controlSize(.small)
-            Text("Waiting for control telemetry from \(cloak.pairedDeviceName)…")
-                .font(.regentBody(13, relativeTo: .footnote))
-                .foregroundStyle(Color.regentTextMuted)
-                .fixedSize(horizontal: false, vertical: true)
+            if cloak.isRefreshing {
+                ProgressView().controlSize(.small)
+                Text("Waiting for control telemetry from \(cloak.pairedDeviceName)…")
+                    .font(.regentBody(13, relativeTo: .footnote))
+                    .foregroundStyle(Color.regentTextMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Image(systemName: "wifi.slash")
+                    .font(.regentIconMedium)
+                    .foregroundStyle(Color.regentWarning)
+                Text("\(cloak.pairedDeviceName) is unreachable right now. Open Cloak Desktop on Wi-Fi or Tailscale and tap Retry.")
+                    .font(.regentBody(13, relativeTo: .footnote))
+                    .foregroundStyle(Color.regentTextMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Spacer(minLength: 0)
             Button("Retry") { Task { await cloak.refreshCompanionState(force: true) } }
                 .font(.regentSemiBold(13, relativeTo: .footnote))
                 .foregroundStyle(.regentAccent)
                 .buttonStyle(.plain)
-                .disabled(!router.allowsLiveActions)
+                .disabled(!router.allowsLiveActions || cloak.isRefreshing)
         }
         .regentCard(padding: RegentSpacing.md)
     }
@@ -467,18 +506,20 @@ struct WorkTabView: View {
                 } trailing: {
                     if provider.canControl || provider.isServing {
                         let start = !provider.isServing
-                        let disabled = isBusy || !router.allowsLiveActions || (start && isLocalOnlyLocked)
+                        let isTransitioning = provider.status == "starting" || provider.status == "stopping"
+                        let disabled = isBusy || isTransitioning || !router.allowsLiveActions || (start && isLocalOnlyLocked)
                         Button {
                             commandCount += 1
                             runRemote { _ = try await cloak.setEarnServing(provider: provider.id, start: start) }
                         } label: {
-                            Label(provider.isServing ? "Stop" : "Start", systemImage: provider.isServing ? "stop.fill" : "play.fill")
+                            Label(isTransitioning ? provider.statusLabel : (provider.isServing ? "Stop" : "Start"),
+                                  systemImage: isTransitioning ? "hourglass" : (provider.isServing ? "stop.fill" : "play.fill"))
                                 .font(.regentSemiBold(13, relativeTo: .footnote))
-                                .foregroundStyle(provider.isServing ? Color.regentError : Color.regentOnChrome)
+                                .foregroundStyle(isTransitioning ? Color.regentTextMuted : (provider.isServing ? Color.regentError : Color.regentOnChrome))
                                 .padding(.horizontal, RegentSpacing.md)
                                 .frame(minHeight: 38)
                                 .background(
-                                    provider.isServing ? Color.regentTintFill(Color.regentError) : Color.regentChrome,
+                                    isTransitioning ? Color.regentTrack : (provider.isServing ? Color.regentTintFill(Color.regentError) : Color.regentChrome),
                                     in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous)
                                 )
                         }
@@ -530,8 +571,9 @@ struct WorkTabView: View {
         default: .regentTextMuted
         }
         let start = !tm.isRunning
-        let controlDisabled = isBusy || !router.allowsLiveActions || (!tm.canControl && !tm.isRunning) || (start && isTaskmarketProfileBlocked)
-        let autoClaimToggleDisabled = isBusy || !router.allowsLiveActions || (!tm.autoAccept && (!tm.canControl || isTaskmarketProfileBlocked))
+        let isTransitioning = tm.status == "starting" || tm.status == "stopping"
+        let controlDisabled = isBusy || isTransitioning || !router.allowsLiveActions || (!tm.canControl && !tm.isRunning) || (start && isTaskmarketProfileBlocked)
+        let autoClaimToggleDisabled = isBusy || isTransitioning || !router.allowsLiveActions || (!tm.autoAccept && (!tm.canControl || isTaskmarketProfileBlocked))
 
         return VStack(alignment: .leading, spacing: RegentSpacing.sm) {
             RegentAdaptiveRow(alignment: .top, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
@@ -609,13 +651,14 @@ struct WorkTabView: View {
                         commandCount += 1
                         runRemote { _ = try await cloak.setTaskmarketWorker(action: start ? "start" : "stop") }
                     } label: {
-                        Label(tm.isRunning ? "Stop" : "Start", systemImage: tm.isRunning ? "stop.fill" : "play.fill")
+                        Label(isTransitioning ? tm.statusLabel : (tm.isRunning ? "Stop" : "Start"),
+                              systemImage: isTransitioning ? "hourglass" : (tm.isRunning ? "stop.fill" : "play.fill"))
                             .font(.regentSemiBold(13, relativeTo: .footnote))
-                            .foregroundStyle(tm.isRunning ? Color.regentError : Color.regentOnChrome)
+                            .foregroundStyle(isTransitioning ? Color.regentTextMuted : (tm.isRunning ? Color.regentError : Color.regentOnChrome))
                             .padding(.horizontal, RegentSpacing.md)
                             .frame(minHeight: 38)
                             .background(
-                                tm.isRunning ? Color.regentTintFill(Color.regentError) : Color.regentChrome,
+                                isTransitioning ? Color.regentTrack : (tm.isRunning ? Color.regentTintFill(Color.regentError) : Color.regentChrome),
                                 in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous)
                             )
                     }

@@ -4,11 +4,45 @@ import RegentsCore
 import RegentsInkling
 import WidgetKit
 
+private actor WidgetSnapshotWriter {
+    static let shared = WidgetSnapshotWriter()
+    private var latestSeq: UInt64 = 0
+
+    func write(_ snapshot: RegentsWidgetSnapshot, seq: UInt64) {
+        guard seq >= latestSeq else { return }
+        latestSeq = seq
+        RegentsWidgetSnapshot.save(snapshot)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+}
+
+private actor LiveActivityOpQueue {
+    static let shared = LiveActivityOpQueue()
+
+    func update(id: String, content: ActivityContent<RegentsLiveActivityAttributes.ContentState>) async {
+        guard let current = Activity<RegentsLiveActivityAttributes>.activities.first(where: { $0.id == id && $0.activityState == .active }) else { return }
+        await current.update(content)
+    }
+
+    func end(id: String, content: ActivityContent<RegentsLiveActivityAttributes.ContentState>, policy: ActivityUIDismissalPolicy) async {
+        guard let current = Activity<RegentsLiveActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
+        await current.end(content, dismissalPolicy: policy)
+    }
+
+    func endAll(kind: RegentsLiveActivityAttributes.Kind) async {
+        for current in Activity<RegentsLiveActivityAttributes>.activities where current.attributes.kind == kind {
+            await current.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+}
+
 @MainActor
 final class RegentsLiveActivityCoordinator {
     private var lastDownloadUpdateAt: Date = .distantPast
     private var lastDownloadPercent = -1
     private var lastSnapshot: RegentsWidgetSnapshot?
+    private var widgetWriteSeq: UInt64 = 0
+    private var activeRampID: UUID?
 
     func syncWidgetSnapshot(from model: AppModel) {
         syncWidgetSnapshot(wallet: model.wallet, chat: model.chat, agents: model.agentsStore, preferences: model.preferences,
@@ -27,6 +61,7 @@ final class RegentsLiveActivityCoordinator {
         let inklingLabel: String = switch chat.modelInstallState {
         case .installed: "On-Device Ready"; case .downloading(let p): "Downloading \(Int((p.fractionCompleted * 100).rounded()))%"
         case .verifying(_, let done, let total): "Verifying \(done)/\(total)"; case .paused: "Download Paused"
+        case .waitingForWiFi: "Waiting for Wi-Fi"
         case .checkingManifest: "Checking Weights"; case .failed: "Download Attention"; case .notInstalled: "Weights Required"
         }
         let snapshot = RegentsWidgetSnapshot(
@@ -37,7 +72,9 @@ final class RegentsLiveActivityCoordinator {
         var comparable = snapshot
         if let prev = lastSnapshot { comparable.updatedAt = prev.updatedAt; if comparable == prev { return } }
         lastSnapshot = snapshot
-        Task.detached(priority: .utility) { RegentsWidgetSnapshot.save(snapshot); WidgetCenter.shared.reloadAllTimelines() }
+        widgetWriteSeq &+= 1
+        let seq = widgetWriteSeq
+        Task(priority: .utility) { await WidgetSnapshotWriter.shared.write(snapshot, seq: seq) }
     }
 
     func syncModelDownloadActivity(state: InklingModelInstallState) {
@@ -67,13 +104,26 @@ final class RegentsLiveActivityCoordinator {
             let frac = total > 0 ? Double(bytes) / Double(total) : 0
             endActivity(id: id, state: .init(subtitle: "Download paused", progress: min(max(frac, 0), 1),
                                              metricText: "\(ByteFormatters.formatBytes(bytes)) saved", badgeText: "Paused", isComplete: false, isFailed: false), dismissAfterSeconds: 12)
+        case .waitingForWiFi:
+            guard let id = activeActivity(for: .modelDownload)?.id else { return }
+            lastDownloadPercent = -1
+            endActivity(id: id, state: .init(subtitle: "Waiting for Wi-Fi", progress: 0,
+                                             metricText: "Paused on cellular", badgeText: "Wi-Fi", isComplete: false, isFailed: false), dismissAfterSeconds: 12)
         case .failed:
             guard let id = activeActivity(for: .modelDownload)?.id else { return }
             lastDownloadPercent = -1
             endActivity(id: id, state: .init(subtitle: "Download interrupted", progress: 0,
                                              metricText: "Open Control Deck to retry", badgeText: "Retry", isComplete: false, isFailed: true), dismissAfterSeconds: 15)
-        case .checkingManifest, .notInstalled: break
+        case .notInstalled:
+            lastDownloadPercent = -1
+            Task(priority: .utility) { await LiveActivityOpQueue.shared.endAll(kind: .modelDownload) }
+        case .checkingManifest: break
         }
+    }
+
+    func endAllRampActivitiesImmediately() {
+        activeRampID = nil
+        Task(priority: .utility) { await LiveActivityOpQueue.shared.endAll(kind: .rampSettlement) }
     }
 
     func syncRampSettlementActivity(transactions: [RampTransaction], hideBalances: Bool = false) {
@@ -84,30 +134,50 @@ final class RegentsLiveActivityCoordinator {
             }
             let subtitle = active.direction == .buy ? "Coinbase purchase in progress" : (active.status == .transferRequired ? "Transfer USDC to finish payout" : "Coinbase cash-out settling")
             let metric = hideBalances ? "••••" : "\(active.amount) \(active.amountSide == .crypto ? "USDC" : active.currency)"
-            upsert(kind: .rampSettlement, title: active.direction == .buy ? "Add Money · Base" : "Cash Out · Base",
-                   deepLinkURL: "regentsmobile://wallet?rampId=\(active.id.uuidString)",
-                   state: .init(subtitle: subtitle, progress: progress, metricText: metric,
-                                badgeText: badge, isComplete: false, isFailed: false))
+            let contentState = RegentsLiveActivityAttributes.ContentState(
+                subtitle: subtitle, progress: progress, metricText: metric,
+                badgeText: badge, isComplete: false, isFailed: false
+            )
+            let title = active.direction == .buy ? "Add Money · Base" : "Cash Out · Base"
+            let deepLink = "regentsmobile://wallet?rampId=\(active.id.uuidString)"
+            // If a different ramp became active, end the old activity so title/deepLink attributes stay accurate.
+            if let prevRamp = activeRampID, prevRamp != active.id, let oldID = activeActivity(for: .rampSettlement)?.id {
+                Task(priority: .utility) {
+                    await LiveActivityOpQueue.shared.end(id: oldID, content: ActivityContent(state: contentState, staleDate: nil), policy: .immediate)
+                }
+                activeRampID = active.id
+                let content = ActivityContent(state: contentState, staleDate: Date().addingTimeInterval(600))
+                _ = try? Activity.request(attributes: RegentsLiveActivityAttributes(kind: .rampSettlement, title: title, deepLinkURL: deepLink), content: content, pushType: nil)
+                return
+            }
+            activeRampID = active.id
+            upsert(kind: .rampSettlement, title: title, deepLinkURL: deepLink, state: contentState)
             return
         }
-        guard let existingID = activeActivity(for: .rampSettlement)?.id else { return }
-        let newest = transactions.first, isFailed = newest?.status == .failed || newest?.status == .expired
-        let amountText = hideBalances ? "••••" : (newest.map { "\($0.amount) \($0.amountSide == .crypto ? "USDC" : $0.currency)" } ?? "Base USDC")
+        guard let existingID = activeActivity(for: .rampSettlement)?.id else { activeRampID = nil; return }
+        let matched = activeRampID.flatMap { id in transactions.first(where: { $0.id == id }) }
+        activeRampID = nil
+        guard let finished = matched ?? transactions.first else {
+            Task(priority: .utility) { await LiveActivityOpQueue.shared.endAll(kind: .rampSettlement) }
+            return
+        }
+        let isFailed = finished.status == .failed || finished.status == .expired
+        let amountText = hideBalances ? "••••" : "\(finished.amount) \(finished.amountSide == .crypto ? "USDC" : finished.currency)"
         endActivity(id: existingID, state: .init(subtitle: isFailed ? "Transfer did not finish" : "Settled on Base Mainnet", progress: isFailed ? 0 : 1.0,
                                                  metricText: amountText, badgeText: isFailed ? "Ended" : "Done", isComplete: !isFailed, isFailed: isFailed), dismissAfterSeconds: 25)
     }
 
     private func activeActivity(for kind: RegentsLiveActivityAttributes.Kind) -> Activity<RegentsLiveActivityAttributes>? {
-        Activity<RegentsLiveActivityAttributes>.activities.first { $0.attributes.kind == kind }
+        Activity<RegentsLiveActivityAttributes>.activities.first { $0.attributes.kind == kind && $0.activityState == .active }
     }
     private func endActivity(id: String, state: RegentsLiveActivityAttributes.ContentState, dismissAfterSeconds: TimeInterval) {
         let content = ActivityContent(state: state, staleDate: nil), policy = ActivityUIDismissalPolicy.after(Date().addingTimeInterval(dismissAfterSeconds))
-        Task.detached(priority: .utility) { if let current = Activity<RegentsLiveActivityAttributes>.activities.first(where: { $0.id == id }) { await current.end(content, dismissalPolicy: policy) } }
+        Task(priority: .utility) { await LiveActivityOpQueue.shared.end(id: id, content: content, policy: policy) }
     }
     private func upsert(kind: RegentsLiveActivityAttributes.Kind, title: String, deepLinkURL: String, state: RegentsLiveActivityAttributes.ContentState) {
         let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(600))
         if let existingID = activeActivity(for: kind)?.id {
-            Task.detached(priority: .utility) { if let current = Activity<RegentsLiveActivityAttributes>.activities.first(where: { $0.id == existingID }) { await current.update(content) } }
+            Task(priority: .utility) { await LiveActivityOpQueue.shared.update(id: existingID, content: content) }
         } else {
             _ = try? Activity.request(attributes: RegentsLiveActivityAttributes(kind: kind, title: title, deepLinkURL: deepLinkURL), content: content, pushType: nil)
         }

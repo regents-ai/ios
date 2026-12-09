@@ -14,6 +14,7 @@ struct RegentUniversalQRScannerSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.regentChapter) private var chapter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -25,6 +26,7 @@ struct RegentUniversalQRScannerSheet: View {
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var isDecodingPhoto = false
     @State private var detectedQR: RegentUniversalQR?
+    @State private var hasConfirmed = false
     @State private var scanError: String?
     @State private var scanTicks = 0
 
@@ -99,6 +101,13 @@ struct RegentUniversalQRScannerSheet: View {
                 }
             }
             .task { await requestCameraAccessIfNeeded() }
+            .onChange(of: scenePhase) { _, next in
+                if next == .active {
+                    cameraAuthorization = AVCaptureDevice.authorizationStatus(for: .video)
+                } else {
+                    setTorch(false)
+                }
+            }
             .onDisappear { setTorch(false) }
             .onChange(of: selectedPhoto) { _, item in guard let item else { return }; Task { await decodePhotoItem(item) } }
             .regentFastSheet(isPresented: $showingManualEntry, heightFraction: 0.65) { manualEntrySheet }
@@ -107,8 +116,9 @@ struct RegentUniversalQRScannerSheet: View {
     }
 
     private var liveCameraSurface: some View {
-        ZStack {
-            VisionKitQRScannerView(isPaused: detectedQR != nil) { handleRawPayload($0) }.ignoresSafeArea()
+        let shouldPauseCamera = detectedQR != nil || showingManualEntry || isDecodingPhoto || hasConfirmed
+        return ZStack {
+            VisionKitQRScannerView(isPaused: shouldPauseCamera) { handleRawPayload($0, fromLiveCamera: true) }.ignoresSafeArea()
             if detectedQR == nil {
                 QRViewfinderReticle(accent: chapter.key, reduceMotion: reduceMotion).allowsHitTesting(false).accessibilityHidden(true)
             }
@@ -298,7 +308,9 @@ struct RegentUniversalQRScannerSheet: View {
         return nil
     }
 
-    private func handleRawPayload(_ raw: String) {
+    private func handleRawPayload(_ raw: String, fromLiveCamera: Bool = false) {
+        guard !hasConfirmed else { return }
+        if fromLiveCamera && (detectedQR != nil || showingManualEntry || isDecodingPhoto) { return }
         guard detectedQR == nil else { return }
         do {
             let parsed = try RegentUniversalQR.parse(raw); scanTicks += 1; RegentHapticEngine.shared.playSignatureLock()
@@ -308,7 +320,14 @@ struct RegentUniversalQRScannerSheet: View {
         } catch { withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { scanError = error.localizedDescription } }
     }
 
-    private func confirmAndDismiss(_ qr: RegentUniversalQR) { setTorch(false); onScan(qr); dismiss() }
+    private func confirmAndDismiss(_ qr: RegentUniversalQR) {
+        guard !hasConfirmed else { return }
+        hasConfirmed = true
+        detectedQR = qr
+        setTorch(false)
+        onScan(qr)
+        dismiss()
+    }
 
     private func setTorch(_ on: Bool) {
         #if !targetEnvironment(simulator)

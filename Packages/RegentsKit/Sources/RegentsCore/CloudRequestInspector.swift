@@ -5,9 +5,21 @@ public struct CloudWireMessage: Codable, Identifiable, Sendable, Equatable {
     public let id: String
     public let role: String
     public let content: String
+    public let toolName: String?
+    public let toolCalls: [ChatToolCall]
 
-    public init(index: Int, role: String, content: String) {
+    public init(index: Int, role: String, content: String, toolName: String? = nil, toolCalls: [ChatToolCall] = []) {
         self.id = "\(index)-\(role)"; self.role = role; self.content = content
+        self.toolName = toolName; self.toolCalls = toolCalls
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        role = try c.decode(String.self, forKey: .role)
+        content = try c.decode(String.self, forKey: .content)
+        toolName = try c.decodeIfPresent(String.self, forKey: .toolName)
+        toolCalls = try c.decodeIfPresent([ChatToolCall].self, forKey: .toolCalls) ?? []
     }
 }
 
@@ -67,6 +79,10 @@ public struct PreparedCloudRequest: Identifiable, Sendable, Equatable {
         hasher.update(data: Data(route.displayTitle.utf8))
         for msg in wireMessages {
             hasher.update(data: Data(msg.role.utf8)); hasher.update(data: Data(msg.content.utf8))
+            if let toolName = msg.toolName { hasher.update(data: Data(toolName.utf8)) }
+            for call in msg.toolCalls {
+                hasher.update(data: Data(call.id.utf8)); hasher.update(data: Data(call.name.utf8)); hasher.update(data: Data(call.argumentsJSON.utf8))
+            }
         }
         self.fingerprint = Data(hasher.finalize()).hexString
     }

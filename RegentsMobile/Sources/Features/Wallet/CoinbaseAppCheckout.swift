@@ -30,12 +30,16 @@ enum CoinbaseAppCheckout {
         }
     }
 
+    private static var registrationTasks: [String: Task<String, any Error>] = [:]
+
     static func purchaseURL(receipt: UUID, project: String, api: RegentsAPIClient) async throws -> URL {
         var canRenewKey = true
         var canRenewChallenge = true
         while true {
+            var attemptedKey: String?
             do {
                 let key = try await registeredKey(receipt: receipt, project: project, api: api)
+                attemptedKey = key
                 let challenge = try await api.coinbaseAppPurchaseChallenge(for: receipt, keyID: key)
                 let hash = try challengeHash(challenge)
                 let assertion = try await DCAppAttestService.shared.generateAssertion(key, clientDataHash: hash)
@@ -43,7 +47,7 @@ enum CoinbaseAppCheckout {
             } catch {
                 if canRenewKey && isInvalidKey(error) {
                     canRenewKey = false
-                    PrivateCloudKeychain.delete(.coinbaseAppRegistration)
+                    deleteCachedRegistrationIfMatching(keyID: attemptedKey, project: project)
                     continue
                 }
                 if case RegentsAPIError.http(_, "AppAttestChallengeExpired", _) = error, canRenewChallenge {
@@ -55,21 +59,38 @@ enum CoinbaseAppCheckout {
         }
     }
 
+    private static func deleteCachedRegistrationIfMatching(keyID: String?, project: String) {
+        guard let data = PrivateCloudKeychain.loadData(for: .coinbaseAppRegistration),
+              let cached = try? RegentsJSON.decode(Registration.self, from: data),
+              cached.project == project else { return }
+        if keyID == nil || cached.keyID == keyID {
+            PrivateCloudKeychain.delete(.coinbaseAppRegistration)
+        }
+    }
+
     private static func registeredKey(receipt: UUID, project: String, api: RegentsAPIClient) async throws -> String {
         if let data = PrivateCloudKeychain.loadData(for: .coinbaseAppRegistration),
            let cached = try? RegentsJSON.decode(Registration.self, from: data), cached.project == project {
             return cached.keyID
         }
-        let challenge = try await api.coinbaseAppAttestationChallenge(for: receipt)
-        let hash = try challengeHash(challenge)
-        let service = DCAppAttestService.shared
-        let key = try await service.generateKey()
-        let attestation = try await service.attestKey(key, clientDataHash: hash)
-        let registered = try await api.registerCoinbaseAppKey(for: receipt, challenge: challenge, keyID: key, attestation: attestation)
-        guard registered == key else { throw RegentsAPIError.decoding("Coinbase could not confirm this device") }
-        let data = try RegentsJSON.encode(Registration(project: project, keyID: registered))
-        PrivateCloudKeychain.saveData(data, for: .coinbaseAppRegistration)
-        return key
+        if let existingTask = registrationTasks[project] {
+            return try await existingTask.value
+        }
+        let task = Task<String, any Error> {
+            let challenge = try await api.coinbaseAppAttestationChallenge(for: receipt)
+            let hash = try challengeHash(challenge)
+            let service = DCAppAttestService.shared
+            let key = try await service.generateKey()
+            let attestation = try await service.attestKey(key, clientDataHash: hash)
+            let registered = try await api.registerCoinbaseAppKey(for: receipt, challenge: challenge, keyID: key, attestation: attestation)
+            guard registered == key else { throw RegentsAPIError.decoding("Coinbase could not confirm this device") }
+            let data = try RegentsJSON.encode(Registration(project: project, keyID: registered))
+            PrivateCloudKeychain.saveData(data, for: .coinbaseAppRegistration)
+            return key
+        }
+        registrationTasks[project] = task
+        defer { registrationTasks.removeValue(forKey: project) }
+        return try await task.value
     }
 
     private static func challengeHash(_ challenge: String) throws -> Data {

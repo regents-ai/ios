@@ -30,8 +30,11 @@ struct AgentSpendPolicySheet: View {
         draft.dailyAutoApproveLimitUSDC != initialPolicy.dailyAutoApproveLimitUSDC || draft.faceIDThresholdUSDC != initialPolicy.faceIDThresholdUSDC || draft.isPaused != initialPolicy.isPaused
     }
     private var inputValidationError: String? {
-        guard BaseUSDC.parse(dailyCapText, allowZero: true) != nil else { return "Enter a valid non-negative daily USDC cap." }
-        guard BaseUSDC.parse(faceIDThresholdText, allowZero: true) != nil else { return "Enter a valid non-negative Face ID threshold." }
+        guard let dailyCap = BaseUSDC.parse(dailyCapText, allowZero: true) else { return "Enter a valid non-negative daily USDC cap." }
+        guard let faceIDThreshold = BaseUSDC.parse(faceIDThresholdText, allowZero: true) else { return "Enter a valid non-negative Face ID threshold." }
+        if faceIDThreshold > dailyCap {
+            return "\(RegentBiometricGate.hardwareLabel) threshold cannot exceed the daily auto-approve cap."
+        }
         return nil
     }
 
@@ -39,7 +42,12 @@ struct AgentSpendPolicySheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: RegentSpacing.section) {
-                    subjectAndRuleCard; dailyMeterCard; presetSelectorSection; customThresholdsCard; pauseControlCard; failClosedPreviewCard
+                    subjectAndRuleCard
+                    dailyMeterCard
+                    presetSelectorSection.disabled(isSaving)
+                    customThresholdsCard.disabled(isSaving)
+                    pauseControlCard.disabled(isSaving)
+                    failClosedPreviewCard
                     if let error = inputValidationError ?? errorMessage {
                         Text(error).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentError).fixedSize(horizontal: false, vertical: true)
                     }
@@ -55,9 +63,13 @@ struct AgentSpendPolicySheet: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }.disabled(isSaving)
-                    RegentHelpButton(topic: .spendPolicy)
+                    RegentHelpButton(topic: .spendPolicy).disabled(isSaving)
                 }
             }
+            .interactiveDismissDisabled(isSaving)
+            .onChange(of: dailyCapText) { _, _ in errorMessage = nil }
+            .onChange(of: faceIDThresholdText) { _, _ in errorMessage = nil }
+            .onChange(of: draft.isPaused) { _, _ in errorMessage = nil }
             .sensoryFeedback(.selection, trigger: presetTick)
         }.regentSheet(detents: [.large])
     }
@@ -187,8 +199,13 @@ struct AgentSpendPolicySheet: View {
     }
 
     private func savePolicy() async {
+        guard !isSaving, inputValidationError == nil else { return }
+        var normalized = draft
+        if normalized.faceIDThresholdUSDC > normalized.dailyAutoApproveLimitUSDC {
+            normalized.faceIDThresholdUSDC = normalized.dailyAutoApproveLimitUSDC
+        }
         errorMessage = nil; isSaving = true; defer { isSaving = false }
-        do { draft = try await onSave(draft); RegentHapticEngine.shared.playTransactionConfirmed(); dismiss() }
+        do { draft = try await onSave(normalized); RegentHapticEngine.shared.playTransactionConfirmed(); dismiss() }
         catch { errorMessage = error.localizedDescription; RegentHapticEngine.shared.playCancelSnapBack() }
     }
 }

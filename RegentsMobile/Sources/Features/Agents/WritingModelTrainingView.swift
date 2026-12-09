@@ -17,15 +17,27 @@ struct WritingModelTrainingView: View {
     @State private var reviewError: String?
     @State private var loadError: (any Error)?
 
+    private var quoteExpirySchedule: [Date] {
+        var dates: [Date] = [.distantPast]
+        for order in orders where order.stage == .awaitingPayment {
+            if let exp = order.quote?.expiresAt {
+                dates.append(exp.addingTimeInterval(0.05))
+            }
+        }
+        return dates.sorted()
+    }
+
     var body: some View {
         Form {
             if isSignedIn {
-                if canOpenCheckout, !hasCurrentOrder(at: .now) {
-                    RegentSection {
-                        Button(review == nil ? "Review price" : "Reviewing…", action: beginReview)
-                            .disabled(review != nil || isRefreshing || loadError != nil).accessibilityIdentifier("training-review")
-                        if let reviewError { Text(reviewError).foregroundStyle(Color.regentError) }
-                    } footer: { Text("Draft X posts with a model you can download from your Regents account.") }
+                TimelineView(.explicit(quoteExpirySchedule)) { ctx in
+                    if canOpenCheckout, hasLoadedOrders, !hasCurrentOrder(at: ctx.date) {
+                        RegentSection {
+                            Button(review == nil ? "Review price" : "Reviewing…", action: beginReview)
+                                .disabled(review != nil || isRefreshing || loadError != nil).accessibilityIdentifier("training-review")
+                            if let reviewError { Text(reviewError).foregroundStyle(Color.regentError) }
+                        } footer: { Text("Draft X posts with a model you can download from your Regents account.") }
+                    }
                 }
                 orderHistory
             } else {
@@ -37,7 +49,8 @@ struct WritingModelTrainingView: View {
             if isSignedIn { await refresh() }
             else { orders = []; requestID = nil; review = nil; reviewError = nil; loadError = nil; hasLoadedOrders = false }
         }
-        .task(id: review) { if let review, isSignedIn { await create(review) } }
+        .task(id: review) { if let review, isSignedIn, canOpenCheckout { await create(review) } }
+        .onChange(of: canOpenCheckout) { _, allowed in if !allowed { review = nil } }
         .onChange(of: scenePhase) { _, phase in if phase == .active, isSignedIn { Task { await refresh() } } }
         .refreshable { if isSignedIn { await refresh() } }
     }
@@ -70,14 +83,15 @@ struct WritingModelTrainingView: View {
             checkoutLink(for: order)
         } else if order.stage == .awaitingPayment {
             if let quote = order.quote, quote.currency == "USD", quote.totalMinor > 0 {
-                TimelineView(.explicit([.distantPast, quote.expiresAt])) { _ in checkout(for: order, quote: quote, now: .now) }
+                TimelineView(.explicit([.distantPast, quote.expiresAt.addingTimeInterval(0.05)])) { ctx in checkout(for: order, quote: quote, now: ctx.date) }
             } else { Text("Pricing is unavailable. Pull to refresh.").foregroundStyle(Color.regentTextMuted) }
         } else if order.stage == .needsExamples, canOpenCheckout, service.verifiedWebsiteURL(for: order) != nil {
-            Button("Add writing examples") { openOrder(order) }.accessibilityIdentifier("training-continue")
+            Button("Add writing examples") { openOrder(order) }.disabled(loadError != nil).accessibilityIdentifier("training-continue")
         } else if order.stage == .ready, service.verifiedWebsiteURL(for: order) != nil {
             let shared = order.product == WritingModelOrder.tweetWriterProduct
             if shared { Text("Open this order on your computer to download the model for Cloak.").foregroundStyle(Color.regentTextMuted) }
             Button(shared ? "View order" : "View results") { openOrder(order) }
+                .disabled(loadError != nil)
                 .accessibilityHint("Opens your private Techtree order in your browser.").accessibilityIdentifier("training-continue")
         }
     }
@@ -89,7 +103,7 @@ struct WritingModelTrainingView: View {
 
     @ViewBuilder private func checkoutLink(for order: WritingModelOrder) -> some View {
         if canOpenCheckout, service.verifiedWebsiteURL(for: order) != nil {
-            Button("Continue to checkout") { openOrder(order) }.accessibilityHint("Opens Techtree checkout in your browser.").accessibilityIdentifier("training-continue")
+            Button("Continue to checkout") { openOrder(order) }.disabled(loadError != nil).accessibilityHint("Opens Techtree checkout in your browser.").accessibilityIdentifier("training-continue")
         } else {
             Text(canOpenCheckout ? "Checkout is unavailable. Pull to refresh." : "Checkout is unavailable in your App Store region.").foregroundStyle(Color.regentTextMuted)
         }
@@ -99,7 +113,9 @@ struct WritingModelTrainingView: View {
         orders.contains { order in
             guard order.product == WritingModelOrder.tweetWriterProduct else { return false }
             switch order.stage {
-            case .awaitingPayment: return (order.quote?.expiresAt ?? .distantFuture) > time
+            case .awaitingPayment:
+                guard let quote = order.quote, quote.currency == "USD", quote.totalMinor > 0 else { return false }
+                return quote.expiresAt > time
             case .expired, .failed, .refunded, .unavailable: return false
             default: return true
             }

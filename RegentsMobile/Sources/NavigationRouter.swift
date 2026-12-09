@@ -70,14 +70,62 @@ final class NavigationRouter {
     var pendingAgentPairingCodeFromQR: String?
     var errorMessage: String?
     var statusMessage: String?
+    var statusToastID = UUID()
+    @ObservationIgnored private var queuedModalAfterDismiss: RootModal?
+    @ObservationIgnored private var queuedActionAfterDismiss: (@MainActor () -> Void)?
+    @ObservationIgnored private var qrLookupTask: Task<Void, Never>?
 
     var toast: StatusToast? { errorMessage.map { StatusToast(message: $0, isError: true) } ?? statusMessage.map { StatusToast(message: $0, isError: false) } }
     func present(_ modal: RootModal) { activeModal = modal }
     func dismissModal() { activeModal = nil }
-    func showToast(_ message: String, isError: Bool = false) { if isError { errorMessage = message } else { statusMessage = message } }
+
+    /// Safely replaces the active modal after its dismissal animation completes, avoiding
+    /// synchronous `dismiss() + present(...)` UIKit presenter races.
+    func presentAfterDismiss(_ modal: RootModal) {
+        if activeModal == nil {
+            activeModal = modal
+        } else {
+            queuedModalAfterDismiss = modal
+            activeModal = nil
+        }
+    }
+
+    /// Runs a UI action (such as presenting a parent alert) after the current modal finishes dismissing.
+    func runAfterDismiss(_ action: @escaping @MainActor () -> Void) {
+        if activeModal == nil {
+            action()
+        } else {
+            queuedActionAfterDismiss = action
+            activeModal = nil
+        }
+    }
+
+    func handleModalDismissed() {
+        guard activeModal == nil else { return }
+        if let nextModal = queuedModalAfterDismiss {
+            queuedModalAfterDismiss = nil
+            activeModal = nextModal
+            return
+        }
+        if let action = queuedActionAfterDismiss {
+            queuedActionAfterDismiss = nil
+            action()
+        }
+    }
+
+    func showToast(_ message: String, isError: Bool = false) {
+        if isError {
+            errorMessage = message
+        } else {
+            statusToastID = UUID()
+            statusMessage = message
+        }
+    }
     func openRampReceipt(id: UUID) { selectedTab = .wallet; walletPath = [id] }
     func clearPendingRoutingState() {
+        qrLookupTask?.cancel(); qrLookupTask = nil
         pendingScannedQR = nil; pendingScannedPaymentQR = nil; pendingAgentPairingCodeFromQR = nil
+        deepLinkedPaymentRequestID = nil
         if case .qrSignInApproval = activeModal { activeModal = nil }
     }
 
@@ -110,19 +158,31 @@ final class NavigationRouter {
         pendingScannedQR = qr
         switch qr {
         case .regentsAuth(let auth):
-            guard wallet.isSignedIn else { present(.signIn); showToast("Sign in on iPhone first to approve \(auth.originHost)."); return }
-            Task { present(.qrSignInApproval(await wallet.loadQRAuthChallenge(auth, allowsLiveActions: allowsLiveActions))) }
+            pendingScannedQR = nil
+            guard wallet.isSignedIn else { presentAfterDismiss(.signIn); showToast("Sign in on iPhone first to approve \(auth.originHost)."); return }
+            qrLookupTask?.cancel()
+            showToast("Loading sign-in request…")
+            qrLookupTask = Task { [weak self] in
+                let challenge = await wallet.loadQRAuthChallenge(auth, allowsLiveActions: self?.allowsLiveActions ?? false)
+                guard !Task.isCancelled, let self else { return }
+                self.presentAfterDismiss(.qrSignInApproval(challenge))
+            }
         case .cloakPairing(let c):
-            selectedTab = .chat
+            pendingScannedQR = nil
+            selectedTab = .work
             if let invite = try? CloakPairingInvite(version: c.version, invite: c.invite, lanOrigin: c.lanURL, tailscaleOrigin: c.tailscaleURL,
                 bonjourServiceName: c.bonjourServiceName, deviceName: c.deviceName ?? c.preferredURL?.host ?? "Cloak Desktop", fingerprint: c.fingerprint) {
                 Task { await cloak.pair(invite: invite, router: self) }
             } else {
                 if let legacy = c.legacyCloakPairURL { do { try cloak.reviewPairingURL(legacy) } catch { cloak.notice = error.localizedDescription } }
-                present(.controlDeck)
+                presentAfterDismiss(.controlDeck)
             }
-        case .agentPairing(let a): selectedTab = .agents; selectedAgentsSection = .agents; pendingAgentPairingCodeFromQR = a.code; showToast("Agent pairing code ready: \(a.code)")
-        case .basePayment(let p): pendingScannedPaymentQR = p; selectedTab = .wallet; present(wallet.isSignedIn ? .sendUSDC(initialRecipient: nil, initialPaymentQR: p) : .signIn)
+        case .agentPairing(let a):
+            pendingScannedQR = nil
+            selectedTab = .agents; selectedAgentsSection = .agents; pendingAgentPairingCodeFromQR = a.code; showToast("Agent pairing code ready: \(a.code)")
+        case .basePayment(let p):
+            pendingScannedQR = nil
+            pendingScannedPaymentQR = p; selectedTab = .wallet; presentAfterDismiss(wallet.isSignedIn ? .sendUSDC(initialRecipient: nil, initialPaymentQR: p) : .signIn)
         }
     }
 

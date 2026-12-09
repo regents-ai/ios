@@ -16,13 +16,14 @@ struct SettingsView: View {
     @State private var confirmCellularDownload = false
     @State private var showingFolderImporter = false
     @State private var showingLocalMemoryEditor = false
+    @State private var isSigningOut = false
 
     var body: some View {
         @Bindable var prefs = preferences
         NavigationStack {
             Form {
                 RegentSection {
-                    RegentsAccountCard(summary: wallet.accountSummary, isLoading: wallet.isRefreshingAccount) { dismiss(); router.present(.qrScanner) }
+                    RegentsAccountCard(summary: wallet.accountSummary, isLoading: wallet.isRefreshingAccount) { router.presentAfterDismiss(.qrScanner) }
                         .listRowInsets(RegentListInsets.buttonRow).listRowBackground(Color.clear)
                 }
 
@@ -43,16 +44,19 @@ struct SettingsView: View {
                     Toggle(isOn: $prefs.requireBiometricForSigning) {
                         Label("Require \(RegentBiometricGate.hardwareLabel) to sign", systemImage: RegentBiometricGate.hardwareSymbol)
                     }.regentAccentTint().sensoryFeedback(.selection, trigger: preferences.requireBiometricForSigning)
+                    Toggle(isOn: $prefs.requireBiometricAppLock) {
+                        Label("Require \(RegentBiometricGate.hardwareLabel) App Lock", systemImage: "lock.app.dashed")
+                    }.regentAccentTint().sensoryFeedback(.selection, trigger: preferences.requireBiometricAppLock)
                 } header: { Label("Security & Privacy", systemImage: "faceid") } footer: {
-                    Text("Privacy Mode links Balance Shield, App Switcher Curtain, Widget masking, and Cloak Local-Only routing in one switch. Individual overrides stay preserved.")
+                    Text("Privacy Mode synchronizes Balance Shield, App Switcher Curtain, Widget masking, and Cloak Local-Only routing without altering your Biometric App Lock setting.")
                 }
 
                 RegentSection("Cloak Desktop") {
                     statusButton("Connect Phone, Desktop & Web", symbol: "laptopcomputer.and.iphone", badge: cloak.isPairedAndConfirmed ? cloak.pairedDeviceName : "Guide", active: cloak.isPairedAndConfirmed) {
-                        dismiss(); router.present(.trioSetup)
+                        router.presentAfterDismiss(.trioSetup)
                     }
                     statusButton("Vault Guardian (.cloakvault)", symbol: "lock.shield", badge: cloak.isPairedAndConfirmed ? "\(cloak.pairedPlatform.shortLabel) · \(cloak.activeRoute.shortLabel)" : "Not Paired", active: cloak.isPairedAndConfirmed) {
-                        dismiss(); router.present(.vaultGuardian)
+                        router.presentAfterDismiss(.vaultGuardian)
                     }
                 }
 
@@ -125,17 +129,29 @@ struct SettingsView: View {
                         if let email = session.linkedEmail { LabeledContent("Email", value: email) }
                         if let phone = session.linkedPhone { LabeledContent("Phone", value: phone) }
                         if let addr = session.smartAccountAddress { LabeledContent("Base Wallet", value: addr.shortDisplay) }
-                        Button("Sign Out", role: .destructive) { Task { await wallet.signOut(); dismiss() } }.disabled(!router.allowsLiveActions)
+                        Button(role: .destructive) {
+                            guard !isSigningOut else { return }
+                            isSigningOut = true
+                            Task {
+                                defer { isSigningOut = false }
+                                await wallet.signOut()
+                                dismiss()
+                            }
+                        } label: {
+                            if isSigningOut { HStack(spacing: RegentSpacing.xs) { ProgressView().controlSize(.small); Text("Signing Out…") } }
+                            else { Text("Sign Out") }
+                        }.disabled(!router.allowsLiveActions || isSigningOut)
                     } else {
-                        Button("Sign In with Privy") { dismiss(); router.present(.signIn) }
+                        Button("Sign In with Privy") { router.presentAfterDismiss(.signIn) }
                     }
                 }
             }
             .regentGroupedList(.glows).navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .settings) }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .settings).disabled(isSigningOut) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(isSigningOut) }
             }
+            .interactiveDismissDisabled(isSigningOut)
             .fileImporter(isPresented: $showingFolderImporter, allowedContentTypes: [.folder], allowsMultipleSelection: false) {
                 if case .success(let urls) = $0, let folder = urls.first { Task { await chat.importLocalCheckpointFolder(folder) } }
             }
@@ -184,6 +200,9 @@ struct SettingsView: View {
             LabeledContent("Partial Download", value: ByteFormatters.formatBytes(downloaded)).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
             Button("Resume Download") { requestInklingDownload() }
             Button("Delete Partial Files", role: .destructive) { confirmDeleteWeights = true }
+        case .waitingForWiFi:
+            Text("Waiting for Wi-Fi. Download paused until an unconstrained Wi-Fi network is available.").font(.regentBody(12)).foregroundStyle(Color.regentWarning)
+            Button("Download on Cellular Anyway") { confirmCellularDownload = true }
         case .failed(let message):
             Text(message).font(.regentBody(12)).foregroundStyle(Color.regentError); Button("Retry Download") { requestInklingDownload() }
         case .notInstalled:

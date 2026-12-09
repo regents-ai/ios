@@ -44,6 +44,7 @@ private struct PairedScreenshotSearch: View {
     @FocusState private var editingQuery: Bool
     @State private var folders: [CloakScreenshotFolder]?
     @State private var folderID = ""
+    @State private var lastSelectedFolderID = ""
     @State private var folderError: String?
     @State private var reload = UUID()
     @State private var query = ""
@@ -110,16 +111,24 @@ private struct PairedScreenshotSearch: View {
                 if !Task.isCancelled && phase.pending == search && folderID == search.folderID && terms == search.query { phase = .failed(error.localizedDescription) }
             }
         }
-        .onChange(of: query) { phase = .idle }.onChange(of: folderID) { phase = .idle }
+        .onChange(of: query) { phase = .idle }
+        .onChange(of: folderID) { _, next in
+            if !next.isEmpty { lastSelectedFolderID = next }
+            phase = .idle
+        }
     }
 
     private func startSearch() { guard canSearch else { return }; editingQuery = false; phase = .searching(CloakScreenshotSearch(id: UUID(), folderID: folderID, query: terms)) }
 
     private func loadFolders() async {
-        let previous = folderID; phase = .idle; folderID = ""; folders = nil; folderError = nil
+        let previous = folderID.isEmpty ? lastSelectedFolderID : folderID
+        phase = .idle; folderID = ""; folders = nil; folderError = nil
         do {
             let approved = try await transport.screenshotFolders(on: mac.id); try Task.checkCancellation()
-            folders = approved; folderID = approved.contains { $0.id == previous } ? previous : approved.first?.id ?? ""
+            folders = approved
+            let resolved = approved.contains { $0.id == previous } ? previous : approved.first?.id ?? ""
+            folderID = resolved
+            if !resolved.isEmpty { lastSelectedFolderID = resolved }
         } catch { if !Task.isCancelled { folderError = error.localizedDescription } }
     }
 }
@@ -141,7 +150,10 @@ private struct ScreenshotPreview: View {
                 let progress = min(max(Double(abs(dismissDragY)) / 240.0, 0), 1)
                 Image(uiImage: image).resizable().scaledToFit().scaleEffect(activeScale)
                     .offset(y: (committedScale <= 1.01 && !reduceMotion) ? dismissDragY : 0).opacity(1.0 - progress * RegentOpacity.disabledControl)
-                    .gesture(MagnifyGesture().onChanged { pinchScale = $0.magnification }.onEnded { v in
+                    .gesture(MagnifyGesture().onChanged {
+                        if dismissDragY != 0 { dismissDragY = 0 }
+                        pinchScale = $0.magnification
+                    }.onEnded { v in
                         withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { committedScale = min(max(committedScale * v.magnification, 1.0), 4.0); pinchScale = 1.0 }
                     })
                     .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { v in

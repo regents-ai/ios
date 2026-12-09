@@ -49,6 +49,8 @@ struct CloakChatContinuityBar: View {
             }
             .padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.compact)
             .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
+            .onChange(of: transport.pairedMac?.id) { _, _ in feedbackText = nil; feedbackIsError = false }
+            .onChange(of: chat.activeThread?.id) { _, _ in feedbackText = nil; feedbackIsError = false }
         }
     }
 
@@ -91,12 +93,8 @@ struct CloakChatContinuityBar: View {
 
     private func refreshOrPullFromMac() async {
         await runBusy {
-            if transport.isPairedAndConfirmed, let latest = (try? await transport.fetchIncomingTransfers())?.first {
-                chat.importCloakCompanionThread(latest.localThread()); try? await transport.acknowledgeTransfer(latest.id)
-                return "Pulled “\(latest.title)” from \(transport.pairedDeviceName)."
-            }
-            await cloak.syncCloak(chat: chat)
-            if let latest = cloak.incomingTransfers.first, let macID = cloak.pairedEndpoint?.id {
+            let incoming = try await cloak.pullIncomingTransfers()
+            if let latest = incoming.first, let macID = cloak.pairedEndpoint?.id {
                 try await chat.openCloak(latest, from: macID)
                 return "Pulled “\(latest.title)” from \(transport.pairedDeviceName)."
             }

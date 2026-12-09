@@ -64,9 +64,11 @@ struct RegentsMobileApp: App {
                         #endif
                         return
                     }
+                    // Attach appDelegate immediately BEFORE waiting for first frame so background
+                    // URLSession wakes and cold-launch notifications never see appModel == nil.
+                    appDelegate.attach(model: model); RegentsAppRouteRelay.shared.attach(model: model)
                     await FirstFrameCommitGate.waitForNextFrame()
                     CapabilityCache.shared.warmUp()
-                    appDelegate.attach(model: model); RegentsAppRouteRelay.shared.attach(model: model)
                     model.networkMonitor.startIfNeeded()
                     model.router.refreshHomeScreenQuickActions(waitingPaymentRequestCount: model.wallet.waitingPaymentRequestCount)
                     if model.isAppLocked { Task { await model.unlockAppWithBiometrics() } }
@@ -80,6 +82,7 @@ struct RegentsMobileApp: App {
                     guard model.allowsLiveActions else { return }
                     if newPhase == .background {
                         hasLeftForeground = true
+                        model.markBackgrounded()
                         Task { await model.handleBackgroundTransition() }
                         return
                     }
@@ -167,7 +170,12 @@ struct RootTabView: View {
             Tab("Work", systemImage: "briefcase", value: AppTab.work) { WorkTabView().environment(\.regentChapter, .lime) }
                 .badge(workBadgeText.map(Text.init))
         }
-        .regentFastSheet(item: $routerBindable.activeModal) { modalContent(for: $0).regentFastNavigation() }
+        .regentFastSheet(item: $routerBindable.activeModal, onDismiss: {
+            if chat.pendingCloudReview != nil {
+                chat.cancelPendingCloudReview()
+            }
+            router.handleModalDismissed()
+        }) { modalContent(for: $0).regentFastNavigation() }
         .alert("Notice", isPresented: Binding(get: { router.errorMessage != nil }, set: { if !$0 { router.errorMessage = nil } })) {
             Button("OK", role: .cancel) { router.errorMessage = nil }
         } message: { Text(router.errorMessage ?? "") }
@@ -182,12 +190,13 @@ struct RootTabView: View {
         .overlay(alignment: .top) {
             ZStack {
                 if let toast = router.statusMessage {
-                    StatusToastView(message: toast) { if router.statusMessage == toast { router.statusMessage = nil } }
-                        .id(toast).padding(.top, RegentSpacing.compact).padding(.horizontal, RegentSpacing.md)
+                    let toastID = router.statusToastID
+                    StatusToastView(message: toast) { if router.statusToastID == toastID { router.statusMessage = nil } }
+                        .id(toastID).padding(.top, RegentSpacing.compact).padding(.horizontal, RegentSpacing.md)
                         .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .move(edge: .top).combined(with: .opacity)))
                 }
             }
-            .animation(RegentMotion.animation(router.statusMessage != nil ? RegentMotion.standard : RegentMotion.exit, reduceMotion: reduceMotion), value: router.statusMessage)
+            .animation(RegentMotion.animation(router.statusMessage != nil ? RegentMotion.standard : RegentMotion.exit, reduceMotion: reduceMotion), value: router.statusToastID)
         }
     }
 
@@ -227,16 +236,26 @@ struct RootTabView: View {
         case .controlDeck: CloakControlDeckSheet().environment(\.regentChapter, .lilac)
         case .modelPicker:
             if let t = chat.activeThread { ModelPickerSheet(threadID: t.id, currentRoute: t.route).environment(\.regentChapter, .lilac) }
+            else { EmptyModalAutoDismissView { router.dismissModal() } }
         case .inferenceInspector:
             if let t = chat.activeThread { InferenceInspectorSheet(thread: t).environment(\.regentChapter, .lilac) }
+            else { EmptyModalAutoDismissView { router.dismissModal() } }
         case .cloudInspector:
             if let p = chat.pendingCloudReview {
-                CloudRequestReviewSheet(prepared: p, onSend: { chat.approvePendingCloudReview(); router.dismissModal() }, onCancel: { chat.cancelPendingCloudReview(); router.dismissModal() }).environment(\.regentChapter, .lilac)
-            }
+                CloudRequestReviewSheet(
+                    prepared: p,
+                    isToolRound: chat.isPendingCloudToolRound,
+                    onSend: { autoApproveToolRounds in
+                        chat.approvePendingCloudReview(autoApproveToolRounds: autoApproveToolRounds)
+                        router.dismissModal()
+                    },
+                    onCancel: { chat.cancelPendingCloudReview(); router.dismissModal() }
+                ).environment(\.regentChapter, .lilac)
+            } else { EmptyModalAutoDismissView { router.dismissModal() } }
         case .connectedVaults:
             NavigationStack {
                 ScrollView {
-                    ConnectedVaultsDrawer(onOpenVeniceTopUp: { router.present(.veniceTopUp) }, onOpenCloakHandoff: { router.selectedTab = .chat; router.present(.controlDeck) }).padding()
+                    ConnectedVaultsDrawer(onOpenVeniceTopUp: { router.presentAfterDismiss(.veniceTopUp) }, onOpenCloakHandoff: { router.selectedTab = .chat; router.presentAfterDismiss(.controlDeck) }).padding()
                 }.regentBackdrop(.plain).navigationTitle("Connected Vaults").navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .connectedVaults) }
@@ -245,13 +264,21 @@ struct RootTabView: View {
             }.environment(\.regentChapter, .lime).regentSheet()
         case .settings: SettingsView().environment(\.regentChapter, activeChapter)
         case .accountCard:
-            if let s = wallet.accountSummary { RegentsAccountDetailSheet(summary: s) { router.present(.qrScanner) }.environment(\.regentChapter, activeChapter) }
+            if let s = wallet.accountSummary { RegentsAccountDetailSheet(summary: s) { router.presentAfterDismiss(.qrScanner) }.environment(\.regentChapter, activeChapter) }
+            else { EmptyModalAutoDismissView { router.dismissModal() } }
         case .threadList: ThreadListSheet().environment(\.regentChapter, .lilac)
         case .trioSetup: RegentTrioConnectSheet().environment(\.regentChapter, activeChapter)
         #if DEBUG
         case .extensionsShowcase: ExtensionsShowcaseSheet().environment(\.regentChapter, .lilac)
         #endif
         }
+    }
+}
+
+private struct EmptyModalAutoDismissView: View {
+    let dismissAction: () -> Void
+    var body: some View {
+        Color.clear.task { dismissAction() }
     }
 }
 
@@ -301,7 +328,7 @@ enum FirstFrameCommitGate {
 final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     let memoryTerminations = MemoryTerminationHistory()
     private weak var appModel: AppModel?
-    private var pendingRampNotification: UUID?, pendingQuickActionType: String?, backgroundHandlers: [String: () -> Void] = [:]
+    private var pendingRampNotification: UUID?, pendingQuickActionType: String?, pendingPaymentNotification: (requestID: String, decline: Bool)?, backgroundHandlers: [String: () -> Void] = [:]
 
     func attach(model: AppModel) {
         self.appModel = model
@@ -312,6 +339,10 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         if let t = pendingQuickActionType {
             if let action = RegentQuickAction(rawValue: t) { model.handleIncomingURL(action.deepLinkURL) }
             pendingQuickActionType = nil
+        }
+        if let pendingPayment = pendingPaymentNotification {
+            pendingPaymentNotification = nil
+            Task { await model.handleNotificationRoute(requestID: pendingPayment.requestID, declineImmediately: pendingPayment.decline) }
         }
         let pay = UNNotificationAction(identifier: "PAY_REQUEST", title: "Review & Pay", options: [.foreground, .authenticationRequired])
         let dec = UNNotificationAction(identifier: "DECLINE_REQUEST", title: "Decline", options: [.destructive, .authenticationRequired])
@@ -361,8 +392,22 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         let decline = response.actionIdentifier == "DECLINE_REQUEST"
         Task { @MainActor in
             defer { completionHandler() }
-            if let rampID { if let m = self.appModel { m.router.openRampReceipt(id: rampID) } else { self.pendingRampNotification = rampID }; return }
-            guard let m = self.appModel, let requestID else { return }; Task { await m.handleNotificationRoute(requestID: requestID, declineImmediately: decline) }
+            if let rampID {
+                if let m = self.appModel {
+                    if let url = URL(string: "regentsmobile://wallet?rampId=\(rampID.uuidString)") {
+                        m.handleIncomingURL(url)
+                    }
+                } else {
+                    self.pendingRampNotification = rampID
+                }
+                return
+            }
+            guard let requestID else { return }
+            if let m = self.appModel {
+                await m.handleNotificationRoute(requestID: requestID, declineImmediately: decline)
+            } else {
+                self.pendingPaymentNotification = (requestID, decline)
+            }
         }
     }
 }

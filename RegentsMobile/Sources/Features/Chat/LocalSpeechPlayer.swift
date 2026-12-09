@@ -8,6 +8,7 @@ import Observation
 final class LocalSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate {
     private(set) var speakingMessageID: UUID?
     @ObservationIgnored private var synthesizer: AVSpeechSynthesizer?
+    @ObservationIgnored private var activeUtteranceID: ObjectIdentifier?
 
     private func ensureSynthesizer() -> AVSpeechSynthesizer {
         if let synthesizer { return synthesizer }
@@ -24,20 +25,36 @@ final class LocalSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate {
         guard !cleaned.isEmpty else { return }
         let utterance = AVSpeechUtterance(string: cleaned)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        activeUtteranceID = ObjectIdentifier(utterance)
         speakingMessageID = messageID
         ensureSynthesizer().speak(utterance)
     }
 
     func stop() {
-        if let synthesizer, synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+        activeUtteranceID = nil
+        if let synthesizer, synthesizer.isSpeaking || synthesizer.isPaused {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
         speakingMessageID = nil
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.speakingMessageID = nil }
+        let finishedID = ObjectIdentifier(utterance)
+        Task { @MainActor in
+            if self.activeUtteranceID == finishedID {
+                self.activeUtteranceID = nil
+                self.speakingMessageID = nil
+            }
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.speakingMessageID = nil }
+        let cancelledID = ObjectIdentifier(utterance)
+        Task { @MainActor in
+            if self.activeUtteranceID == cancelledID {
+                self.activeUtteranceID = nil
+                self.speakingMessageID = nil
+            }
+        }
     }
 }

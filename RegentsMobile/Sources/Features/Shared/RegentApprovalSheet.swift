@@ -29,12 +29,33 @@ struct RegentApprovalSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.regentChapter) private var chapter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var slidePhase: RegentSlideToSignControl.Phase = .ready
-    @State private var isDenying = false
-    @State private var denied = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    private enum ApprovalState: Equatable {
+        case ready
+        case signing
+        case denying
+        case approved
+        case denied
+    }
+
+    @State private var approvalState: ApprovalState = .ready
+    @State private var isDismissingAfterConfirm = false
     @State private var approvedDevice: RegentsPairedDevice?
     @State private var errorMessage: String?
     @State private var isExpired = false
+
+    private var slidePhase: RegentSlideToSignControl.Phase {
+        switch approvalState {
+        case .signing: .signing
+        case .approved: .confirmed
+        case .ready, .denying, .denied: .ready
+        }
+    }
+
+    private var isDenying: Bool { approvalState == .denying }
+    private var denied: Bool { approvalState == .denied }
+    private var isActionLocked: Bool { approvalState == .signing || approvalState == .denying || isDismissingAfterConfirm }
 
     private var cloakSafetyBlock: String? {
         if case .cloakRemote(let r) = target { return r.safetyBlockReason }
@@ -43,8 +64,8 @@ struct RegentApprovalSheet: View {
 
     private var canAct: Bool {
         switch target {
-        case .qrSignIn(let c): !isExpired && c.status == .pending && !denied && slidePhase != .confirmed
-        case .cloakRemote(let r): !isExpired && r.safetyBlockReason == nil && cloak.isPairedAndConfirmed && !denied && slidePhase != .confirmed
+        case .qrSignIn(let c): !isExpired && c.status == .pending && approvalState == .ready
+        case .cloakRemote(let r): !isExpired && r.safetyBlockReason == nil && cloak.isPairedAndConfirmed && approvalState == .ready
         }
     }
 
@@ -77,20 +98,27 @@ struct RegentApprovalSheet: View {
             .navigationTitle(target.isCloak ? "Approve on Desktop" : "Approve Sign-In").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("Close") { dismiss() }.disabled(slidePhase == .signing || isDenying)
-                    RegentHelpButton(topic: .approval)
+                    Button("Close") { dismiss() }.disabled(isActionLocked)
+                    RegentHelpButton(topic: .approval).disabled(isActionLocked)
                 }
             }
         }
         .task(id: target.id) {
-            isExpired = target.isExpired(at: .now)
-            guard !isExpired else { return }
-            let remaining = target.remainingSeconds(at: .now)
-            if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
-            if !Task.isCancelled { isExpired = target.isExpired(at: .now) }
+            while !Task.isCancelled {
+                if target.isExpired(at: .now) {
+                    isExpired = true
+                    return
+                }
+                isExpired = false
+                let remaining = max(1, target.remainingSeconds(at: .now))
+                try? await Task.sleep(for: .seconds(min(remaining, 15)))
+            }
         }
-        .interactiveDismissDisabled(slidePhase == .signing || isDenying)
-        .overlay { RegentSettlementBurstView(active: slidePhase == .confirmed) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { isExpired = target.isExpired(at: .now) }
+        }
+        .interactiveDismissDisabled(isActionLocked)
+        .overlay { RegentSettlementBurstView(active: approvalState == .approved) }
         .regentSheet(detents: target.isCloak ? [.large] : [.medium, .large])
     }
 
@@ -245,44 +273,73 @@ struct RegentApprovalSheet: View {
 
     private func actionControls(canAct: Bool, expired: Bool) -> some View {
         VStack(spacing: RegentSpacing.cardInset) {
-            if !target.isCloak && (slidePhase == .confirmed || denied || expired) {
-                Button("Done") { dismiss() }.buttonStyle(RegentPrimaryButtonStyle())
-            } else {
-                if target.isCloak && expired {
+            if approvalState == .approved || approvalState == .denied || expired {
+                if target.isCloak && expired && approvalState == .ready {
                     calloutRow("clock.badge.exclamationmark", color: .regentWarning,
                                text: "This approval request has expired. Re-initiate the action from Cloak Desktop if you still want to proceed.", card: true)
                 }
+                if !isDismissingAfterConfirm {
+                    Button("Done") { dismiss() }.buttonStyle(RegentPrimaryButtonStyle())
+                }
+            } else {
                 RegentSlideToSignControl(label: target.isCloak ? "Slide to approve" : "Slide to Sign In",
                                          biometricEnabled: target.isCloak || preferences.requireBiometricForSigning,
-                                         isDisabled: !canAct || isDenying, phase: slidePhase) { Task { await perform(approve: true) } }
+                                         isDisabled: !canAct || isActionLocked, phase: slidePhase) { Task { await perform(approve: true) } }
                 if target.isCloak {
                     RegentHoldToConfirmButton(title: "Hold to Reject on Desktop", holdingTitle: "Keep Holding to Reject…", symbol: "xmark.circle",
-                                              isWorking: isDenying, isDisabled: slidePhase != .ready || isDenying || expired) { Task { await perform(approve: false) } }
+                                              isWorking: isDenying, isDisabled: approvalState != .ready || expired || !cloak.isPairedAndConfirmed) { Task { await perform(approve: false) } }
                 } else {
                     Button { Task { await perform(approve: false) } } label: {
                         HStack(spacing: RegentSpacing.xs) { if isDenying { ProgressView().controlSize(.small).tint(Color.regentChrome) }; Text(isDenying ? "Denying…" : "Deny Sign-In") }
-                    }.buttonStyle(RegentSecondaryButtonStyle()).disabled(!canAct || slidePhase == .signing || isDenying)
+                    }.buttonStyle(RegentSecondaryButtonStyle()).disabled(!canAct || isActionLocked)
                 }
             }
         }
     }
 
     private func perform(approve: Bool) async {
-        errorMessage = nil; if approve { slidePhase = .signing } else { isDenying = true }
-        defer { if !approve { isDenying = false } }
+        guard approvalState == .ready else { return }
+        if target.isExpired(at: .now) {
+            isExpired = true
+            errorMessage = "This approval request has expired."
+            RegentHapticEngine.shared.playCancelSnapBack()
+            return
+        }
+        errorMessage = nil
+        approvalState = approve ? .signing : .denying
         do {
             switch (target, approve) {
             case (.qrSignIn(let c), true):
                 let verified = try await RegentBiometricGate.authorize(reason: "Approve Regents sign-in for \(c.origin)", required: preferences.requireBiometricForSigning)
+                if target.isExpired(at: .now) {
+                    isExpired = true
+                    approvalState = .ready
+                    errorMessage = "This QR sign-in expired while verifying. Refresh the QR code and scan again."
+                    RegentHapticEngine.shared.playCancelSnapBack()
+                    return
+                }
                 approvedDevice = try await wallet.approveQRSignIn(challenge: c, biometricVerified: verified)?.linkedDevice
-                withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) { slidePhase = .confirmed }
+                withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) { approvalState = .approved }
                 RegentHapticEngine.shared.playTransactionConfirmed(); onResolved?()
             case (.qrSignIn(let c), false):
                 try await wallet.denyQRSignIn(challenge: c)
-                withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) { denied = true }
+                withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) { approvalState = .denied }
                 RegentHapticEngine.shared.playPrivacyToggle(); onResolved?()
             case (.cloakRemote(let r), true):
+                guard cloak.isPairedAndConfirmed else {
+                    approvalState = .ready
+                    errorMessage = "Cloak Desktop is no longer paired."
+                    RegentHapticEngine.shared.playCancelSnapBack()
+                    return
+                }
                 let verified = try await RegentBiometricGate.authorize(reason: "Approve \(r.formattedAmount) (\(r.kind.label)) on \(r.deviceName)", required: true)
+                if target.isExpired(at: .now) {
+                    isExpired = true
+                    approvalState = .ready
+                    errorMessage = "This desktop approval expired while verifying. Re-initiate it from Cloak Desktop."
+                    RegentHapticEngine.shared.playCancelSnapBack()
+                    return
+                }
                 let signature = try CloakCompanionKeychain.signApprovalDecision(approvalID: r.id, challengeNonce: r.challengeNonce, decision: .approved)
                 _ = try await cloak.transport.submitApprovalDecision(
                     id: r.id,
@@ -291,7 +348,13 @@ struct RegentApprovalSheet: View {
                         decidedByDevice: UIDevice.current.name, signature: signature
                     )
                 )
-                slidePhase = .confirmed; onResolved?(); try? await Task.sleep(for: .milliseconds(650)); dismiss()
+                isDismissingAfterConfirm = true
+                approvalState = .approved
+                RegentHapticEngine.shared.playTransactionConfirmed()
+                onResolved?()
+                try? await Task.sleep(for: .milliseconds(650))
+                isDismissingAfterConfirm = false
+                dismiss()
             case (.cloakRemote(let r), false):
                 let signature = try? CloakCompanionKeychain.signApprovalDecision(approvalID: r.id, challengeNonce: r.challengeNonce, decision: .rejected)
                 _ = try await cloak.transport.submitApprovalDecision(
@@ -301,11 +364,21 @@ struct RegentApprovalSheet: View {
                         decidedByDevice: UIDevice.current.name, signature: signature, note: "Rejected from iPhone"
                     )
                 )
-                RegentHapticEngine.shared.playPrivacyToggle(); onResolved?(); dismiss()
+                approvalState = .denied
+                RegentHapticEngine.shared.playPrivacyToggle()
+                onResolved?()
+                dismiss()
             }
         } catch {
-            if approve { slidePhase = .ready; RegentHapticEngine.shared.playCancelSnapBack() }
-            errorMessage = error.localizedDescription
+            approvalState = .ready
+            isDismissingAfterConfirm = false
+            if approve { RegentHapticEngine.shared.playCancelSnapBack() }
+            if target.isExpired(at: .now) { isExpired = true }
+            let desc = error.localizedDescription
+            if desc.localizedCaseInsensitiveContains("already") || desc.localizedCaseInsensitiveContains("expired") || desc.localizedCaseInsensitiveContains("not found") || desc.contains("409") || desc.contains("410") {
+                onResolved?()
+            }
+            errorMessage = desc
         }
     }
 }

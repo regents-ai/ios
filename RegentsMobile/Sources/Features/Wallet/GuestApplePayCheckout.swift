@@ -10,12 +10,25 @@ struct GuestApplePayTerms: View {
     }
 }
 
+enum GuestCheckoutOutcome: Sendable, Equatable {
+    case completed
+    case cancelled
+    case failed
+}
+
 struct GuestApplePayCheckout: View {
     let url: URL
-    let onClose: () -> Void
+    let onClose: (GuestCheckoutOutcome) -> Void
 
     @State private var loading = true
     @State private var notice: String?
+    @State private var didClose = false
+
+    private func closeOnce(_ outcome: GuestCheckoutOutcome) {
+        guard !didClose else { return }
+        didClose = true
+        onClose(outcome)
+    }
 
     var body: some View {
         NavigationStack {
@@ -26,10 +39,10 @@ struct GuestApplePayCheckout: View {
                     } description: {
                         Text(notice)
                     } actions: {
-                        Button("Return to Wallet", action: onClose)
+                        Button("Return to Wallet") { closeOnce(.failed) }
                     }
                 } else if GuestCheckoutPage.isPaymentURL(url) {
-                    GuestCheckoutPage(url: url, loading: $loading, notice: $notice, onClose: onClose)
+                    GuestCheckoutPage(url: url, loading: $loading, notice: $notice, onClose: closeOnce)
                         .overlay(alignment: .top) {
                             if loading {
                                 ProgressView("Opening Coinbase…")
@@ -46,7 +59,7 @@ struct GuestApplePayCheckout: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("Close", action: onClose)
+                    Button("Close") { closeOnce(notice == nil ? .cancelled : .failed) }
                     RegentHelpButton(topic: .funding)
                 }
             }
@@ -59,7 +72,7 @@ private struct GuestCheckoutPage: UIViewRepresentable {
     let url: URL
     @Binding var loading: Bool
     @Binding var notice: String?
-    let onClose: () -> Void
+    let onClose: (GuestCheckoutOutcome) -> Void
 
     static func isPaymentURL(_ url: URL) -> Bool {
         url.scheme?.lowercased() == "https" && url.host?.lowercased() == "pay.coinbase.com"
@@ -105,10 +118,12 @@ private struct GuestCheckoutPage: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            page.loading = false
             page.notice = "Checkout was interrupted. Return to Wallet Activity to check this purchase."
         }
 
         private func showLoadingError(_ error: Error) {
+            page.loading = false
             if (error as NSError).code != NSURLErrorCancelled {
                 page.notice = "Coinbase couldn’t load checkout. Return to Wallet Activity to check this purchase."
             }
@@ -126,10 +141,13 @@ private struct GuestCheckoutPage: UIViewRepresentable {
             }
             switch event?["eventName"] as? String {
             case "onramp_api.load_success": page.loading = false
-            case "onramp_api.cancel", "onramp_api.polling_success": page.onClose()
+            case "onramp_api.cancel": page.onClose(.cancelled)
+            case "onramp_api.polling_success": page.onClose(.completed)
             case "onramp_api.commit_error", "onramp_api.polling_error":
+                page.loading = false
                 page.notice = "Coinbase couldn’t confirm the payment here. Check its status in Wallet Activity before trying again."
             case "onramp_api.load_error", "onramp_api.session_error":
+                page.loading = false
                 page.notice = "Coinbase couldn’t continue this checkout. Return to Wallet Activity for the latest status."
             default: break
             }

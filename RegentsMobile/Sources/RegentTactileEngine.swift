@@ -16,10 +16,10 @@ final class RegentHapticEngine {
         if let engine { try? engine.start(); return engine }
         do {
             let created = try CHHapticEngine(); created.isAutoShutdownEnabled = true
-            created.resetHandler = { [weak self] in Task { @MainActor [weak self] in try? self?.engine?.start() } }
-            created.stoppedHandler = { [weak self] _ in Task { @MainActor [weak self] in self?.engine = nil } }
+            created.resetHandler = { [weak self, weak created] in Task { @MainActor [weak self, weak created] in guard let self, self.engine === created else { return }; try? self.engine?.start() } }
+            created.stoppedHandler = { [weak self, weak created] _ in Task { @MainActor [weak self, weak created] in guard let self, self.engine === created else { return }; self.engine = nil } }
             try created.start(); engine = created; return created
-        } catch { supportsHaptics = false; return nil }
+        } catch { return nil }
     }
 
     func playSlideDetent(progress: Double) {
@@ -88,6 +88,8 @@ struct RegentSlideToSignControl: View {
     @Environment(\.regentChapter) private var chapter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.scenePhase) private var scenePhase
+    @GestureState private var gestureActive = false
     @State private var dragOffset: CGFloat = 0
     @State private var isDragging = false
     @State private var lastDetentStep = 0
@@ -148,6 +150,7 @@ struct RegentSlideToSignControl: View {
                     .offset(x: trackInset + effectiveOffset)
                     .gesture(
                         DragGesture(minimumDistance: 0)
+                            .updating($gestureActive) { _, state, _ in state = true }
                             .onChanged { value in
                                 guard phase == .ready, !isDisabled else { return }
                                 if !isDragging { isDragging = true; lastDetentStep = 0 }
@@ -157,12 +160,23 @@ struct RegentSlideToSignControl: View {
                                 if step != lastDetentStep { lastDetentStep = step; if step > 0 { RegentHapticEngine.shared.playSlideDetent(progress: p) } }
                             }
                             .onEnded { value in
-                                guard phase == .ready, !isDisabled else { isDragging = false; return }; isDragging = false
+                                isDragging = false
+                                guard phase == .ready, !isDisabled else {
+                                    withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { dragOffset = 0 }
+                                    return
+                                }
                                 let p = Double(min(max(dragOffset / maxTravel, 0), 1))
                                 if p >= 0.84 || (p >= 0.62 && value.predictedEndTranslation.width >= maxTravel * 1.05) {
                                     RegentHapticEngine.shared.playSignatureLock()
                                     withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { dragOffset = maxTravel }
                                     onCommit()
+                                    // If onCommit rejected synchronously and left phase == .ready, snap back on next tick.
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(50))
+                                        if phase == .ready, !isDragging, dragOffset != 0 {
+                                            withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { dragOffset = 0 }
+                                        }
+                                    }
                                 } else {
                                     if p > 0.12 { RegentHapticEngine.shared.playCancelSnapBack() }
                                     withAnimation(RegentMotion.animation(RegentMotion.momentum, reduceMotion: reduceMotion)) { dragOffset = 0 }
@@ -175,6 +189,25 @@ struct RegentSlideToSignControl: View {
         .onChange(of: phase) { _, next in
             if next == .ready { withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { dragOffset = 0 } }
             else if next == .confirmed { RegentHapticEngine.shared.playTransactionConfirmed() }
+        }
+        .onChange(of: isDisabled) { _, disabled in
+            if disabled, phase == .ready {
+                isDragging = false
+                withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { dragOffset = 0 }
+            }
+        }
+        .onChange(of: scenePhase) { _, next in
+            if next != .active, phase == .ready {
+                isDragging = false
+                dragOffset = 0
+            }
+        }
+        .onChange(of: gestureActive) { _, active in
+            // If iOS interrupts the DragGesture without firing onEnded, snap the thumb cleanly back.
+            if !active, isDragging, phase == .ready {
+                isDragging = false
+                withAnimation(RegentMotion.animation(RegentMotion.momentum, reduceMotion: reduceMotion)) { dragOffset = 0 }
+            }
         }
         .accessibilityElement(children: .ignore).accessibilityLabel(label)
         .accessibilityValue(phase == .signing ? "Signing" : phase == .confirmed ? "Confirmed" : "Ready").accessibilityAddTraits(.isButton)
@@ -241,7 +274,10 @@ struct RegentHoldToConfirmButton: View {
     let onConfirm: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.scenePhase) private var scenePhase
+    @GestureState private var touchDown = false
     @State private var isHolding = false
+    @State private var confirmedThisGesture = false
     @State private var fillProgress: CGFloat = 0
     @State private var holdTask: Task<Void, Never>?
 
@@ -261,13 +297,29 @@ struct RegentHoldToConfirmButton: View {
             .opacity((isDisabled || isWorking) ? RegentOpacity.disabledControl : 1.0)
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($touchDown) { _, state, _ in state = true }
                     .onChanged { v in
-                        guard !isWorking, !isDisabled else { return }
+                        guard !isWorking, !isDisabled, !confirmedThisGesture else {
+                            if isHolding { cancelHold(playHaptic: false) }
+                            return
+                        }
                         if abs(v.translation.width) > 48 || abs(v.translation.height) > 48 { cancelHold(); return }
                         if !isHolding { startHold() }
                     }
-                    .onEnded { _ in if isHolding { cancelHold() } }
+                    .onEnded { _ in
+                        confirmedThisGesture = false
+                        if isHolding { cancelHold() }
+                    }
             )
+            .onChange(of: touchDown) { _, active in
+                if !active {
+                    confirmedThisGesture = false
+                    if isHolding { cancelHold(playHaptic: false) }
+                }
+            }
+            .onChange(of: scenePhase) { _, next in if next != .active { confirmedThisGesture = false; cancelHold(playHaptic: false) } }
+            .onChange(of: isDisabled) { _, disabled in if disabled { cancelHold(playHaptic: false) } }
+            .onChange(of: isWorking) { _, working in if working { cancelHold(playHaptic: false) } }
             .onDisappear { cancelHold(playHaptic: false) }
             .accessibilityElement(children: .ignore).accessibilityLabel(title)
             .accessibilityHint("Hold to confirm destructive action.").accessibilityAddTraits(.isButton)
@@ -287,10 +339,14 @@ struct RegentHoldToConfirmButton: View {
         withAnimation(.linear(duration: holdDuration)) { fillProgress = 1.0 }
         holdTask = Task { @MainActor in
             let half = UInt64((holdDuration * 0.5) * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: half); guard !Task.isCancelled, isHolding else { return }
+            do { try await Task.sleep(nanoseconds: half) } catch { return }
+            guard !Task.isCancelled, isHolding, touchDown, !isDisabled, !isWorking, scenePhase == .active else { return }
             RegentHapticEngine.shared.playSlideDetent(progress: 0.72)
-            try? await Task.sleep(nanoseconds: half); guard !Task.isCancelled, isHolding else { return }
-            isHolding = false; RegentHapticEngine.shared.playSignatureLock(); onConfirm()
+            do { try await Task.sleep(nanoseconds: half) } catch { return }
+            guard !Task.isCancelled, isHolding, touchDown, !isDisabled, !isWorking, scenePhase == .active else { return }
+            confirmedThisGesture = true
+            isHolding = false; holdTask = nil
+            RegentHapticEngine.shared.playSignatureLock(); onConfirm()
             withAnimation(RegentMotion.snappy) { fillProgress = 0 }
         }
     }

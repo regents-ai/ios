@@ -10,11 +10,14 @@ final class ChatDraft {
     var text: String { didSet { guard oldValue != text else { return }; updateHasContent(); onTextChange() } }
     private let onTextChange: () -> Void
     var attachments: [LocalAttachment] = [] { didSet { updateHasContent() } }
-    var isImporting = false { didSet { updateHasContent() } }
+    private var importingCount = 0 { didSet { updateHasContent() } }
+    var isImporting: Bool { importingCount > 0 }
     private(set) var hasContent: Bool
 
     init(text: String, onTextChange: @escaping () -> Void) { self.text = text; self.onTextChange = onTextChange; self.hasContent = !text.isEmpty }
-    private func updateHasContent() { let next = !text.isEmpty || !attachments.isEmpty || isImporting; if hasContent != next { hasContent = next } }
+    func beginImport() { importingCount += 1 }
+    func endImport() { importingCount = max(0, importingCount - 1) }
+    private func updateHasContent() { let next = !text.isEmpty || !attachments.isEmpty || importingCount > 0; if hasContent != next { hasContent = next } }
 }
 
 struct ChatDetailView: View {
@@ -48,9 +51,12 @@ struct ChatDetailView: View {
 
     @State private var activeDetailSheet: ActiveDetailSheet?
     @State private var editDraftText = ""
+    @State private var pendingEditResend: (messageID: UUID, text: String)?
     @FocusState private var composerFocused: Bool
 
-    private var isLocalRoute: Bool { !thread.route.privacyBoundary.leavesDevice }
+    private var isStreamingThisThread: Bool { chat.streamingThreadID == thread.id }
+    private var displayedRoute: InferenceRoute { isStreamingThisThread ? (chat.activeStreamingRoute ?? thread.route) : thread.route }
+    private var isLocalRoute: Bool { !displayedRoute.privacyBoundary.leavesDevice }
     private var needsModelDownload: Bool { guard case .onDeviceInkling = thread.route else { return false }; return chat.hardwareStatus.canRunOnDevice && !chat.modelInstallState.isInstalled }
 
     var body: some View {
@@ -96,7 +102,9 @@ struct ChatDetailView: View {
                                     message: msg, thread: thread, isStreamingThisMessage: chat.streamingMessageID == msg.id,
                                     streamingStatus: streamingStatus(for: msg), liveRate: liveRate(for: msg),
                                     isStreaming: chat.isStreaming, isSpeaking: chat.speechPlayer.speakingMessageID == msg.id,
-                                    isSignedIn: wallet.isSignedIn, firstVeniceRoute: firstVeniceRoute(for: msg), priorUserPrompt: priorPrompts[msg.id],
+                                    isSignedIn: wallet.isSignedIn,
+                                    isSigningApproval: msg.walletApproval.map { chat.signingApprovalIDs.contains($0.id) } ?? false,
+                                    firstVeniceRoute: firstVeniceRoute(for: msg), priorUserPrompt: priorPrompts[msg.id],
                                     onInspectReceipt: { activeDetailSheet = .receipt($0) }, onEditUserMessage: { editDraftText = $0.text; activeDetailSheet = .editMessage($0) }
                                 ).equatable().id(msg.id)
                             }
@@ -117,7 +125,7 @@ struct ChatDetailView: View {
                     awayFromLatest = away; if !away { hasUnreadReply = false }
                 }
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
-                    if new > old, followsLatest, chat.isStreaming, let lastID = thread.messages.last?.id { proxy.scrollTo(lastID, anchor: .bottom) }
+                    if new > old, followsLatest, isStreamingThisThread, let lastID = thread.messages.last?.id { proxy.scrollTo(lastID, anchor: .bottom) }
                 }
                 .onChange(of: thread.messages.count) { _, _ in
                     if followsLatest, let lastID = thread.messages.last?.id { withAnimation(reduceMotion ? nil : RegentMotion.standard) { proxy.scrollTo(lastID, anchor: .bottom) } }
@@ -158,12 +166,27 @@ struct ChatDetailView: View {
                 } catch { router.errorMessage = error.localizedDescription }
             }
         }
-        .regentFastSheet(item: $activeDetailSheet) { sheet in
+        .regentFastSheet(item: $activeDetailSheet, onDismiss: {
+            if let pending = pendingEditResend {
+                pendingEditResend = nil
+                chat.editAndResendUserMessage(messageID: pending.messageID, newText: pending.text, in: thread.id)
+            }
+        }) { sheet in
             switch sheet {
             case .receipt(let r):
                 SentCloudReceiptSheet(receipt: r)
             case .editMessage(let msg):
-                EditUserMessageSheet(initialText: editDraftText, onSave: { activeDetailSheet = nil; chat.editAndResendUserMessage(messageID: msg.id, newText: $0, in: thread.id) }, onCancel: { activeDetailSheet = nil })
+                EditUserMessageSheet(
+                    initialText: editDraftText,
+                    onSave: { newText in
+                        pendingEditResend = (msg.id, newText)
+                        activeDetailSheet = nil
+                    },
+                    onCancel: {
+                        pendingEditResend = nil
+                        activeDetailSheet = nil
+                    }
+                )
             }
         }
     }
@@ -171,8 +194,12 @@ struct ChatDetailView: View {
     private func streamingStatus(for msg: ChatMessage) -> String? {
         guard chat.streamingMessageID == msg.id else { return nil }
         if !msg.text.isEmpty { return "Answering…" }
-        if thread.route.isPairedMac || (thread.route.isHybridAuto && cloak.isPairedAndConfirmed && cloak.activeRoute != .offline) {
+        let route = chat.activeStreamingRoute ?? thread.route
+        if route.isPairedMac || (route.isHybridAuto && cloak.isPairedAndConfirmed && cloak.activeRoute != .offline) {
             return "Streaming from \(cloak.pairedDeviceName)…"
+        }
+        if route.privacyBoundary.leavesDevice {
+            return "Waiting for \(route.shortProviderName)…"
         }
         guard chat.engineSnapshot.generationID == msg.id else { return "Preparing response…" }
         switch chat.engineSnapshot.phase {
@@ -207,17 +234,17 @@ struct ChatDetailView: View {
             if let lastID = thread.messages.last?.id { withAnimation(reduceMotion ? nil : RegentMotion.standard) { proxy.scrollTo(lastID, anchor: .bottom) } }
         } label: {
             HStack(spacing: RegentSpacing.xs) {
-                if chat.isStreaming { Circle().fill(chapter.key).frame(width: 6, height: 6) }
+                if isStreamingThisThread { Circle().fill(chapter.key).frame(width: 6, height: 6) }
                 Image(systemName: "arrow.down")
-                if chat.isStreaming { Text("Streaming") } else if hasUnreadReply { Text("New reply") }
+                if isStreamingThisThread { Text("Streaming") } else if hasUnreadReply { Text("New reply") }
             }.font(.regentSemiBold(14)).foregroundStyle(Color.regentChrome).padding(.horizontal, RegentSpacing.content).frame(minWidth: 44, minHeight: 44).background(Color.regentScrim, in: Capsule())
-        }.buttonStyle(RegentPressScaleButtonStyle()).accessibilityLabel("Jump to latest").accessibilityValue(chat.isStreaming ? "Streaming" : (hasUnreadReply ? "New reply" : ""))
+        }.buttonStyle(RegentPressScaleButtonStyle()).accessibilityLabel("Jump to latest").accessibilityValue(isStreamingThisThread ? "Streaming" : (hasUnreadReply ? "New reply" : ""))
     }
 
     private var boundaryStatus: some View {
         HStack(spacing: RegentSpacing.xs) {
-            PrivacyBoundaryPill(route: thread.route)
-            if chat.streamingThreadID == thread.id {
+            PrivacyBoundaryPill(route: displayedRoute)
+            if isStreamingThisThread {
                 Image(systemName: "waveform").font(.regentIconSmall).foregroundStyle(.regentAccent).symbolEffect(.variableColor, isActive: !reduceMotion).accessibilityLabel("Generating response")
             }
         }
@@ -235,12 +262,13 @@ struct ChatDetailView: View {
         Toggle(isOn: Binding(get: { thread.toolsEnabled }, set: { chat.setToolsEnabled($0, for: thread.id) })) {
             Label("Tools", systemImage: "wrench.and.screwdriver").font(.regentMedium(12, relativeTo: .caption))
         }.toggleStyle(.button).controlSize(.small).fixedSize(horizontal: true, vertical: false).tint(thread.toolsEnabled ? chapter.key : Color.regentTextMuted)
+            .disabled(isStreamingThisThread)
             .sensoryFeedback(.selection, trigger: thread.toolsEnabled).accessibilityLabel("Assistant tools")
-            .accessibilityHint("Allows this chat to check balances, list agents, and draft payments for review.")
+            .accessibilityHint(isStreamingThisThread ? "Stop generating to change tools." : "Allows this chat to check balances, list agents, and draft payments for review.")
     }
 
     private func sendDraft() { followsLatest = true; chat.sendUserMessage(draft.text, attachments: draft.attachments, in: thread.id); if router.errorMessage == nil { sentCount += 1 } }
-    private func importAttachment(_ read: @escaping @MainActor () async -> Void) { draft.isImporting = true; Task { defer { draft.isImporting = false }; await read() } }
+    private func importAttachment(_ read: @escaping @MainActor () async -> Void) { draft.beginImport(); Task { defer { draft.endImport() }; await read() } }
 }
 
 private struct ChatComposerBar: View {
@@ -336,7 +364,7 @@ private struct ChatMessageRow: View, Equatable {
     let message: ChatMessage, thread: ChatThread
     @Environment(NavigationRouter.self) private var router
     @Environment(ChatStore.self) private var chat
-    let isStreamingThisMessage: Bool, streamingStatus: String?, liveRate: Double?, isStreaming, isSpeaking, isSignedIn: Bool
+    let isStreamingThisMessage: Bool, streamingStatus: String?, liveRate: Double?, isStreaming, isSpeaking, isSignedIn, isSigningApproval: Bool
     let firstVeniceRoute: InferenceRoute?, priorUserPrompt: String?
     let onInspectReceipt: (SentCloudReceipt) -> Void, onEditUserMessage: (ChatMessage) -> Void
 
@@ -350,7 +378,8 @@ private struct ChatMessageRow: View, Equatable {
         lhs.message == rhs.message && lhs.thread.id == rhs.thread.id && lhs.thread.route == rhs.thread.route
             && lhs.isStreamingThisMessage == rhs.isStreamingThisMessage && lhs.streamingStatus == rhs.streamingStatus
             && lhs.liveRate == rhs.liveRate && lhs.isStreaming == rhs.isStreaming && lhs.isSpeaking == rhs.isSpeaking
-            && lhs.isSignedIn == rhs.isSignedIn && lhs.firstVeniceRoute == rhs.firstVeniceRoute && lhs.priorUserPrompt == rhs.priorUserPrompt
+            && lhs.isSignedIn == rhs.isSignedIn && lhs.isSigningApproval == rhs.isSigningApproval
+            && lhs.firstVeniceRoute == rhs.firstVeniceRoute && lhs.priorUserPrompt == rhs.priorUserPrompt
     }
 
     var body: some View {
@@ -423,7 +452,7 @@ private struct ChatMessageRow: View, Equatable {
         case .tool:
             VStack(alignment: .leading, spacing: RegentSpacing.compact) {
                 if let approval = message.walletApproval {
-                    ToolApprovalCard(approval: approval, isSignedIn: isSignedIn,
+                    ToolApprovalCard(approval: approval, isSignedIn: isSignedIn, isSigning: isSigningApproval,
                                      onApprove: { Task { await chat.approveWalletDraft(threadID: thread.id, messageID: message.id) } },
                                      onDismiss: { chat.dismissWalletDraft(threadID: thread.id, messageID: message.id) },
                                      onRequireSignIn: { router.present(.signIn) })
@@ -507,8 +536,7 @@ private struct EditUserMessageSheet: View {
 }
 
 struct ToolApprovalCard: View {
-    let approval: PendingWalletApproval, isSignedIn: Bool, onApprove: () -> Void, onDismiss: () -> Void, onRequireSignIn: () -> Void
-    @State private var isSigning = false
+    let approval: PendingWalletApproval, isSignedIn: Bool, isSigning: Bool, onApprove: () -> Void, onDismiss: () -> Void, onRequireSignIn: () -> Void
     private var statusColor: Color { switch approval.state { case .awaitingUser: .regentWarning; case .signed: .regentSuccess; case .dismissed: .regentTextMuted } }
     private var statusLabel: String { switch approval.state { case .awaitingUser: "Human signature required"; case .signed: "Sent on Base"; case .dismissed: "Dismissed" } }
 
@@ -551,7 +579,7 @@ struct ToolApprovalCard: View {
             if approval.state == .awaitingUser {
                 HStack(spacing: RegentSpacing.sm) {
                     Button("Dismiss", action: onDismiss).buttonStyle(RegentSecondaryButtonStyle()).disabled(isSigning)
-                    Button { guard isSignedIn else { onRequireSignIn(); return }; isSigning = true; onApprove() } label: {
+                    Button { guard isSignedIn else { onRequireSignIn(); return }; guard !isSigning else { return }; onApprove() } label: {
                         if isSigning { ProgressView().tint(Color.regentOnAccent) } else { Text(isSignedIn ? "Sign & Send" : "Sign In to Send") }
                     }.buttonStyle(RegentPrimaryButtonStyle()).disabled(isSigning)
                 }
@@ -596,25 +624,77 @@ private struct CoverageNotices: View {
 }
 
 private struct OnDeviceDownloadBanner: View {
+    @Environment(AppModel.self) private var model
     @Environment(ChatStore.self) private var chat
     @Environment(RegentPreferences.self) private var preferences
     let openControlDeck: () -> Void
+    @State private var confirmCellularDownload = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.compact) {
             RegentAdaptiveRow {
                 Label("Download Inkling for offline chat", systemImage: "arrow.down.circle").font(.regentDisplay(14, relativeTo: .subheadline)).foregroundStyle(.regentText).fixedSize(horizontal: false, vertical: true)
             } trailing: { Button("Control Deck", action: openControlDeck).font(.regentSemiBold(13)) }
-            if case .downloading(let p) = chat.modelInstallState {
+            switch chat.modelInstallState {
+            case .downloading(let p):
                 ProgressView(value: p.fractionCompleted).regentAccentTint()
-                Text("\(ByteFormatters.formatBytes(p.downloadedBytes)) / \(ByteFormatters.formatBytes(p.totalBytes)) · \(p.currentFile)")
-                    .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
-            } else {
+                RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm) {
+                    Text("\(ByteFormatters.formatBytes(p.downloadedBytes)) / \(ByteFormatters.formatBytes(p.totalBytes)) · \(p.currentFile)")
+                        .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
+                } trailing: {
+                    Button("Pause") { Task { await chat.modelManager.pauseDownload() } }.font(.regentMedium(12))
+                }
+            case .checkingManifest:
+                HStack(spacing: RegentSpacing.compact) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking Hugging Face manifest…").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                }
+            case .verifying(let file, let completed, let total):
+                HStack(spacing: RegentSpacing.compact) {
+                    ProgressView().controlSize(.small)
+                    Text("Verifying SHA-256 (\(completed)/\(total)): \(file)").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
+                }
+            case .waitingForWiFi:
+                RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm) {
+                    Text("Waiting for Wi-Fi (9.45 GB).").font(.regentBody(12)).foregroundStyle(Color.regentWarning)
+                } trailing: {
+                    Button("Download Anyway") { confirmCellularDownload = true }.buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
+                }
+            case .paused(let downloaded, _):
+                RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm) {
+                    Text("Paused (\(ByteFormatters.formatBytes(downloaded)) saved).").font(.regentBody(12)).foregroundStyle(Color.regentWarning)
+                } trailing: {
+                    Button("Resume") { requestInklingDownload() }.buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
+                }
+            case .failed(let message):
+                VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                    Text(message).font(.regentBody(12)).foregroundStyle(Color.regentError).fixedSize(horizontal: false, vertical: true)
+                    Button("Retry Download") { requestInklingDownload() }.buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
+                }
+            case .notInstalled, .installed:
                 RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm) {
                     Text("9.45 GB download. A first install needs 13 GB free.").font(.regentBody(12)).foregroundStyle(Color.regentTextMuted)
-                } trailing: { Button("Download") { Task { await chat.modelManager.startDownload() } }.buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false)) }
+                } trailing: {
+                    Button("Download") { requestInklingDownload() }.buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
+                }
             }
-        }.regentCard(padding: RegentSpacing.cardInset).disabled(!preferences.allowsLiveActions)
+        }
+        .regentCard(padding: RegentSpacing.cardInset)
+        .disabled(!preferences.allowsLiveActions)
+        .confirmationDialog("Download 9.45 GB on Cellular?", isPresented: $confirmCellularDownload, titleVisibility: .visible) {
+            Button("Download Anyway") { Task { await chat.modelManager.startDownload(networkPolicy: .allowMetered) } }
+            Button("Wait for Wi-Fi", role: .cancel) {}
+        } message: {
+            Text("Inkling 2 Mini is 9.45 GB. Downloading on cellular or Low Data Mode may incur carrier charges.")
+        }
+    }
+
+    private func requestInklingDownload() {
+        if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
+            confirmCellularDownload = true
+        } else {
+            Task { await chat.modelManager.startDownload(networkPolicy: .wifiOnly) }
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 import RegentsCore
 import RegentsPrivateCloud
+import RegentsWallet
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -271,6 +272,7 @@ struct WalletTabView: View {
 
 struct ReceiveUSDCSheet: View {
     let address: String
+    @Environment(WalletStore.self) private var wallet
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copies = 0
@@ -286,7 +288,11 @@ struct ReceiveUSDCSheet: View {
                     Button { UIPasteboard.general.string = address; copied = true; copies += 1 } label: {
                         Label(copied ? "Copied!" : "Copy Base Address", systemImage: copied ? "checkmark" : "doc.on.doc")
                     }.buttonStyle(RegentPrimaryButtonStyle()).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace)).sensoryFeedback(.success, trigger: copies)
-                        .task(id: copies) { guard copied else { return }; try? await Task.sleep(for: .seconds(1.5)); copied = false }.padding(.horizontal, RegentSpacing.stack)
+                        .task(id: copies) {
+                            guard copied else { return }
+                            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+                            copied = false
+                        }.padding(.horizontal, RegentSpacing.stack)
                     ShareLink(item: address) { Label("Share Base Address", systemImage: "square.and.arrow.up") }.buttonStyle(RegentSecondaryButtonStyle()).padding(.horizontal, RegentSpacing.stack)
                 }.padding(.top, RegentSpacing.lg)
             }.regentBackdrop(.plain).navigationTitle("Receive on Base").navigationBarTitleDisplayMode(.inline)
@@ -296,6 +302,7 @@ struct ReceiveUSDCSheet: View {
                     RegentHelpButton(topic: .wallet)
                 }
             }
+            .onChange(of: wallet.isSignedIn) { _, signedIn in if !signedIn { dismiss() } }
         }.regentSheet(detents: [.height(490), .large])
     }
 }
@@ -379,6 +386,7 @@ struct RampReceiptView: View {
     }
     @Environment(NavigationRouter.self) private var router
     @Environment(WalletStore.self) private var wallet
+    @Environment(RegentPreferences.self) private var preferences
     let id: UUID
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
@@ -413,8 +421,11 @@ struct RampReceiptView: View {
                             Text("Your wallet may have submitted this transfer. Refresh to check its status before taking further action.")
                         }
                         if let error { Label(error, systemImage: "exclamationmark.circle") }
-                        let deadlines = [receipt.createdAt, receipt.quote?.expiresAt, receipt.transfer?.expiresAt].compactMap(RampTransaction.date).sorted()
-                        TimelineView(.explicit(deadlines)) { _ in actions(receipt, now: .now) }.disabled(busy || loading)
+                        let deadlines = ([Date.distantPast] + [receipt.createdAt, receipt.quote?.expiresAt, receipt.transfer?.expiresAt]
+                            .compactMap(RampTransaction.date)
+                            .map { $0.addingTimeInterval(0.05) })
+                            .sorted()
+                        TimelineView(.explicit(deadlines)) { ctx in actions(receipt, now: ctx.date) }.disabled(busy || loading)
                         if busy || loading { ProgressView(busy ? "Contacting Coinbase" : "Updating receipt") }
                         RegentHairlines {
                             RegentFactRow("Network", value: "Base · USDC")
@@ -452,9 +463,15 @@ struct RampReceiptView: View {
         .regentFastSheet(item: $activeReceiptSheet, onDismiss: { Task { await refresh() } }) { sheet in
             switch sheet {
             case .guest(let url):
-                GuestApplePayCheckout(url: url) { activeReceiptSheet = nil }
+                GuestApplePayCheckout(url: url) { _ in activeReceiptSheet = nil }
             case .signing(let tx):
-                reviewTransferSheet(tx)
+                RampSellTransferSignSheet(
+                    reviewed: tx,
+                    requireBiometric: preferences.requireBiometricForSigning,
+                    allowsLiveActions: router.allowsLiveActions,
+                    onSign: { try await wallet.signRampTransfer(tx) },
+                    onDismiss: { activeReceiptSheet = nil }
+                )
             case .requote(let draft):
                 RegentFundingSheet(mode: .ramp(draft.direction), initialDraft: draft) {
                     activeReceiptSheet = nil
@@ -486,32 +503,6 @@ struct RampReceiptView: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private func reviewTransferSheet(_ reviewed: RampTransaction) -> some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: RegentSpacing.md) {
-                    if let t = reviewed.transfer {
-                        Text("Send \(t.amount) USDC on Base?").font(.regentDisplay(24, relativeTo: .title2))
-                        Text("Coinbase pays out after it receives this transfer.")
-                        RegentHairlines {
-                            RegentFactRow("From your smart account", value: reviewed.walletAddress.rawValue, mono: true)
-                            RegentFactRow("To Coinbase", value: t.address.rawValue, mono: true)
-                            if let d = RampTransaction.date(t.expiresAt) { RegentFactRow("Deadline", value: d.formatted()) }
-                        }
-                    }
-                }.font(.regentBody(16)).foregroundStyle(.regentText).padding()
-            }.regentBackdrop(.plain)
-            .safeAreaInset(edge: .bottom) {
-                if let t = reviewed.transfer { Button("Confirm and send \(t.amount) USDC") { activeReceiptSheet = nil; run { try await wallet.signRampTransfer(reviewed) } }.buttonStyle(RegentPrimaryButtonStyle()).padding().background(Color.regentBg) }
-            }.navigationTitle("Review transfer").navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("Cancel") { activeReceiptSheet = nil }
-                    RegentHelpButton(topic: .transfer)
-                }
-            }
-        }.regentSheet(detents: typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     }
 
     @ViewBuilder private func actions(_ receipt: RampTransaction, now: Date) -> some View {
@@ -551,4 +542,91 @@ struct RampReceiptView: View {
     }
     private func refresh() async { guard !loading, !busy else { return }; loading = true; defer { loading = false }; do { _ = try await wallet.refreshRamp(id: id); error = nil } catch { self.error = error.localizedDescription } }
     private func run(_ work: @escaping @MainActor () async throws -> Void) { guard !busy else { return }; busy = true; error = nil; Task { defer { busy = false }; do { try await work() } catch { self.error = error.localizedDescription } } }
+}
+
+private struct RampSellTransferSignSheet: View {
+    let reviewed: RampTransaction
+    let requireBiometric: Bool
+    let allowsLiveActions: Bool
+    let onSign: () async throws -> Void
+    let onDismiss: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var slidePhase: RegentSlideToSignControl.Phase = .ready
+    @State private var isWorking = false
+    @State private var localError: String?
+
+    var body: some View {
+        let expiryDate = RampTransaction.date(reviewed.transfer?.expiresAt)
+        let deadlines = [Date.distantPast, expiryDate?.addingTimeInterval(0.05)].compactMap { $0 }
+        NavigationStack {
+            TimelineView(.explicit(deadlines)) { ctx in
+                let isExpired = expiryDate.map { ctx.date >= $0 } ?? false
+                ScrollView {
+                    VStack(alignment: .leading, spacing: RegentSpacing.md) {
+                        if let t = reviewed.transfer {
+                            Text("Send \(t.amount) USDC on Base?").font(.regentDisplay(24, relativeTo: .title2))
+                            Text("Coinbase pays out after it receives this transfer.")
+                            RegentHairlines {
+                                RegentFactRow("From your smart account", value: reviewed.walletAddress.rawValue, mono: true)
+                                RegentFactRow("To Coinbase", value: t.address.rawValue, mono: true)
+                                if let d = expiryDate { RegentFactRow("Deadline", value: d.formatted()) }
+                            }
+                            if isExpired {
+                                Label("This transfer window expired. Refresh the receipt for updated instructions.", systemImage: "clock.badge.exclamationmark")
+                                    .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentError)
+                            }
+                            if let localError {
+                                Label(localError, systemImage: "exclamationmark.circle")
+                                    .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentError)
+                            }
+                        }
+                    }.font(.regentBody(16)).foregroundStyle(.regentText).padding()
+                }.regentBackdrop(.plain)
+                .safeAreaInset(edge: .bottom) {
+                    if let t = reviewed.transfer {
+                        RegentSlideToSignControl(
+                            label: "Slide to send \(t.amount) USDC",
+                            biometricEnabled: requireBiometric,
+                            isDisabled: !allowsLiveActions || isWorking || isExpired,
+                            phase: slidePhase
+                        ) {
+                            guard !isWorking, slidePhase == .ready, !isExpired else { return }
+                            isWorking = true; slidePhase = .signing; localError = nil
+                            Task {
+                                defer { isWorking = false }
+                                do {
+                                    _ = try await RegentBiometricGate.authorize(
+                                        reason: "Sign \(t.amount) USDC sell transfer to Coinbase on Base",
+                                        required: requireBiometric
+                                    )
+                                    if let expiryDate, Date.now >= expiryDate {
+                                        throw RegentsWalletError.invalidPreparedAction
+                                    }
+                                    try await onSign()
+                                    slidePhase = .confirmed
+                                    try? await Task.sleep(for: .milliseconds(550))
+                                    onDismiss()
+                                } catch {
+                                    localError = error.localizedDescription
+                                    slidePhase = .ready
+                                }
+                            }
+                        }
+                        .padding().background(Color.regentBg)
+                    }
+                }
+            }
+            .navigationTitle("Review transfer").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Cancel", action: onDismiss).disabled(isWorking || slidePhase != .ready)
+                    RegentHelpButton(topic: .transfer).disabled(isWorking || slidePhase != .ready)
+                }
+            }
+        }
+        .interactiveDismissDisabled(isWorking || slidePhase != .ready)
+        .overlay { RegentSettlementBurstView(active: slidePhase == .confirmed) }
+        .regentSheet(detents: typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+    }
 }

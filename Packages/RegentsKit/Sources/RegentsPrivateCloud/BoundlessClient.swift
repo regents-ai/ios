@@ -3,6 +3,18 @@ import RegentsCore
 
 // MARK: - OpenAI-Compatible Streaming Codec (Shared by Venice & Boundless)
 
+public enum OpenAIStreamError: Error, LocalizedError, Sendable, Equatable {
+    case providerError(String)
+    case truncatedToolCall(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .providerError(let message): message
+        case .truncatedToolCall(let name): "Stream closed unexpectedly while receiving tool call “\(name)”."
+        }
+    }
+}
+
 public struct OpenAIStreamDelta: Sendable {
     public struct ToolDelta: Sendable {
         public let index: Int; public let id: String?; public let name: String?; public let argumentsChunk: String?
@@ -10,6 +22,16 @@ public struct OpenAIStreamDelta: Sendable {
 
     public let contentDelta: String?; public let reasoningDelta: String?; public let toolCallDeltas: [ToolDelta]
     public let finishReason: String?; public let completionTokens: Int?; public let costUSD: Decimal?
+    public let errorMessage: String?
+
+    public init(
+        contentDelta: String?, reasoningDelta: String?, toolCallDeltas: [ToolDelta],
+        finishReason: String?, completionTokens: Int?, costUSD: Decimal?, errorMessage: String? = nil
+    ) {
+        self.contentDelta = contentDelta; self.reasoningDelta = reasoningDelta; self.toolCallDeltas = toolCallDeltas
+        self.finishReason = finishReason; self.completionTokens = completionTokens; self.costUSD = costUSD
+        self.errorMessage = errorMessage
+    }
 }
 
 public enum OpenAIChatCodec {
@@ -55,7 +77,25 @@ public enum OpenAIChatCodec {
             }
             struct Usage: Decodable { let completion_tokens: Int? }
             struct Cost: Decodable { let usd: Decimal? }
-            let choices: [Choice]?; let usage: Usage?; let cost: Cost?
+            struct StreamErrorObject: Decodable { let message: String?; let error: String?; let type: String? }
+            enum StreamErrorPayload: Decodable {
+                case text(String)
+                case object(StreamErrorObject)
+
+                var message: String {
+                    switch self {
+                    case .text(let s): return s
+                    case .object(let o): return o.message ?? o.error ?? o.type ?? "Upstream streaming error."
+                    }
+                }
+
+                init(from decoder: any Decoder) throws {
+                    let c = try decoder.singleValueContainer()
+                    if let s = try? c.decode(String.self) { self = .text(s); return }
+                    self = .object(try c.decode(StreamErrorObject.self))
+                }
+            }
+            let choices: [Choice]?; let usage: Usage?; let cost: Cost?; let error: StreamErrorPayload?
         }
 
         let decoded = try RegentsJSON.decode(Chunk.self, from: data)
@@ -65,7 +105,8 @@ public enum OpenAIChatCodec {
         }
         return OpenAIStreamDelta(
             contentDelta: first?.delta?.content, reasoningDelta: first?.delta?.reasoning_content, toolCallDeltas: toolDeltas,
-            finishReason: first?.finish_reason, completionTokens: decoded.usage?.completion_tokens, costUSD: decoded.cost?.usd
+            finishReason: first?.finish_reason, completionTokens: decoded.usage?.completion_tokens, costUSD: decoded.cost?.usd,
+            errorMessage: decoded.error?.message
         )
     }
 
@@ -88,32 +129,50 @@ public enum OpenAIChatCodec {
                     var parser = SSEEventParser()
                     var toolAccumulator = OpenAIToolCallAccumulator()
                     var tokens: Int?; var costUSD: Decimal?; var firstTokenTime: Duration?
+                    var sawFinish = false
 
-                    func emitFinish(includeTTFT: Bool) {
-                        for call in toolAccumulator.finalize() { continuation.yield(.toolCall(call)) }
+                    func emitFinish(includeTTFT: Bool, cleanTermination: Bool) throws {
+                        let calls = try toolAccumulator.finalizeValidated(requireCompleteJSON: !cleanTermination)
+                        for call in calls { continuation.yield(.toolCall(call)) }
                         let ttft = includeTTFT ? firstTokenTime.map { Double($0.components.seconds) + Double($0.components.attoseconds) / 1e18 } : nil
                         continuation.yield(.completed(GenerationMetrics(timeToFirstTokenSeconds: ttft, generatedTokens: tokens, costUSD: costUSD)))
                         continuation.finish()
                     }
 
+                    func processEvent(_ event: String) throws -> Bool {
+                        if event == "[DONE]" {
+                            sawFinish = true
+                            try emitFinish(includeTTFT: trackTTFT, cleanTermination: true)
+                            return true
+                        }
+                        let delta = try decodeStreamChunk(Data(event.utf8))
+                        if let errMsg = delta.errorMessage, !errMsg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            throw OpenAIStreamError.providerError(errMsg)
+                        }
+                        if delta.finishReason != nil { sawFinish = true }
+                        if let think = delta.reasoningDelta, !think.isEmpty {
+                            if let startedAt, firstTokenTime == nil { firstTokenTime = startedAt.duration(to: .now) }
+                            continuation.yield(.thinking(think))
+                        }
+                        if let text = delta.contentDelta, !text.isEmpty {
+                            if let startedAt, firstTokenTime == nil { firstTokenTime = startedAt.duration(to: .now) }
+                            continuation.yield(.text(text))
+                        }
+                        toolAccumulator.ingest(delta.toolCallDeltas)
+                        tokens = delta.completionTokens ?? tokens
+                        costUSD = delta.costUSD ?? costUSD
+                        return false
+                    }
+
                     for try await chunk in response.body {
                         for event in parser.append(chunk) {
-                            if event == "[DONE]" { emitFinish(includeTTFT: trackTTFT); return }
-                            let delta = try decodeStreamChunk(Data(event.utf8))
-                            if let think = delta.reasoningDelta, !think.isEmpty {
-                                if let startedAt, firstTokenTime == nil { firstTokenTime = startedAt.duration(to: .now) }
-                                continuation.yield(.thinking(think))
-                            }
-                            if let text = delta.contentDelta, !text.isEmpty {
-                                if let startedAt, firstTokenTime == nil { firstTokenTime = startedAt.duration(to: .now) }
-                                continuation.yield(.text(text))
-                            }
-                            toolAccumulator.ingest(delta.toolCallDeltas)
-                            tokens = delta.completionTokens ?? tokens
-                            costUSD = delta.costUSD ?? costUSD
+                            if try processEvent(event) { return }
                         }
                     }
-                    emitFinish(includeTTFT: false)
+                    for event in parser.finish() {
+                        if try processEvent(event) { return }
+                    }
+                    try emitFinish(includeTTFT: trackTTFT, cleanTermination: sawFinish)
                 } catch { continuation.finish(throwing: error) }
             }
             continuation.onTermination = { _ in task.cancel() }
@@ -141,6 +200,20 @@ public struct OpenAIToolCallAccumulator: Sendable {
         partials.keys.sorted().compactMap { index in
             guard let item = partials[index], !item.name.isEmpty else { return nil }
             return ChatToolCall(id: item.id, name: item.name, argumentsJSON: item.args.isEmpty ? "{}" : item.args)
+        }
+    }
+
+    public func finalizeValidated(requireCompleteJSON: Bool) throws -> [ChatToolCall] {
+        try partials.keys.sorted().compactMap { index in
+            guard let item = partials[index], !item.name.isEmpty else { return nil }
+            let args = item.args.trimmingCharacters(in: .whitespacesAndNewlines)
+            if requireCompleteJSON && !args.isEmpty {
+                guard let data = args.data(using: .utf8),
+                      (try? JSONSerialization.jsonObject(with: data)) != nil else {
+                    throw OpenAIStreamError.truncatedToolCall(item.name)
+                }
+            }
+            return ChatToolCall(id: item.id, name: item.name, argumentsJSON: args.isEmpty ? "{}" : args)
         }
     }
 }

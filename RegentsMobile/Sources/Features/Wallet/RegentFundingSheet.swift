@@ -60,9 +60,11 @@ struct RegentFundingSheet: View {
 
     @State private var onboardingAmount = "25"; @State private var selectedShortfallAmount: BaseUSDC?; @State private var draft: RampDraft
     @State private var countryCode = Locale.current.region?.identifier ?? "US"; @State private var subdivision = ""
-    @State private var options: RampOptions?; @State private var optionsError: String?; @State private var optionsRetry = 0; @State private var loadingOptions = false
+    @State private var options: RampOptions?; @State private var optionsLoadedKey: String?; @State private var optionsError: String?; @State private var optionsRetry = 0; @State private var loadingOptions = false
     @State private var slidePhase: RegentSlideToSignControl.Phase = .ready; @State private var isBusy = false; @State private var celebratedFunding = false
-    @State private var localError: String?; @State private var guestCheckoutURL: CheckoutURL?; @State private var hydratedDraft = false
+    @State private var localError: String?; @State private var guestCheckoutURL: CheckoutURL?; @State private var lastGuestOutcome: GuestCheckoutOutcome = .cancelled
+    @State private var hydratedDraft = false; @State private var isHydratingDraft = false; @State private var didFinish = false
+    @State private var atomicAttemptID = UUID()
 
     init(mode: RegentFundingMode, onFunded: (() -> Void)? = nil) { self.mode = mode; self.onFunded = onFunded; self.initialDraft = nil; self.onQuote = nil; _draft = State(initialValue: RampDraft(direction: { if case .ramp(let d) = mode { return d }; return .buy }())) }
     init(mode: RegentFundingMode, initialDraft: RampDraft, onQuote: @escaping (RampTransaction) -> Void) { self.mode = mode; self.onFunded = nil; self.initialDraft = initialDraft; self.onQuote = onQuote; _draft = State(initialValue: initialDraft) }
@@ -72,19 +74,43 @@ struct RegentFundingSheet: View {
     private var isRamp: Bool { if case .ramp = mode { return true }; return false }
     private var sheetTitle: String { switch mode { case .onboarding: "Add your first dollars"; case .shortfall: "Cover Shortfall"; case .ramp(let d): d == .buy ? "Add money" : "Cash out" } }
 
+    private var effectiveSubdivision: String? {
+        guard countryCode == "US" else { return nil }
+        let clean = subdivision.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.count == 2 ? clean : nil
+    }
+    private var expressOptionsKey: String { "\(countryCode)/\(effectiveSubdivision ?? "")" }
+    private var isInteractionLocked: Bool { slidePhase != .ready || isBusy }
+
     var body: some View {
         NavigationStack {
             Group { if isRamp { rampForm } else { scrollFlow } }.navigationTitle(sheetTitle).navigationBarTitleDisplayMode(.inline)
-                .onAppear { if !hydratedDraft, initialDraft == nil, case .ramp(let d) = mode { hydratedDraft = true; draft = d == .buy ? wallet.rampBuyDraft : wallet.rampSellDraft } }
-                .toolbar {
-                    ToolbarItemGroup(placement: .topBarLeading) {
-                        Button(mode == .onboarding ? "Skip" : (isRamp ? "Close" : "Cancel")) { finish() }.disabled(slidePhase == .signing || isBusy)
-                        RegentHelpButton(topic: .funding)
+                .onAppear {
+                    if !hydratedDraft, initialDraft == nil, case .ramp(let d) = mode {
+                        hydratedDraft = true
+                        isHydratingDraft = true
+                        draft = d == .buy ? wallet.rampBuyDraft : wallet.rampSellDraft
+                        isHydratingDraft = false
                     }
                 }
-                .task { CapabilityCache.shared.warmUp(); if subdivision.isEmpty { subdivision = preferences.lastRampSubdivision }; if !isRamp { await preloadOptions() } }
-                .regentFastSheet(item: $guestCheckoutURL, onDismiss: { Task { await handleGuestDismiss() } }) { GuestApplePayCheckout(url: $0.url) { guestCheckoutURL = nil } }
-        }.interactiveDismissDisabled(slidePhase == .signing || isBusy).overlay { RegentSettlementBurstView(active: slidePhase == .confirmed || celebratedFunding) }
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        Button(mode == .onboarding ? "Skip" : (isRamp ? "Close" : "Cancel")) { finish() }.disabled(isInteractionLocked)
+                        RegentHelpButton(topic: .funding).disabled(isInteractionLocked)
+                    }
+                }
+                .task {
+                    CapabilityCache.shared.warmUp()
+                    if countryCode == "US", subdivision.isEmpty { subdivision = preferences.lastRampSubdivision }
+                    if !isRamp { await preloadOptions() }
+                }
+                .regentFastSheet(item: $guestCheckoutURL, onDismiss: { Task { await handleGuestDismiss() } }) {
+                    GuestApplePayCheckout(url: $0.url) { outcome in
+                        lastGuestOutcome = outcome
+                        guestCheckoutURL = nil
+                    }
+                }
+        }.interactiveDismissDisabled(isInteractionLocked).overlay { RegentSettlementBurstView(active: slidePhase == .confirmed || celebratedFunding) }
             .regentSheet(detents: isRamp ? [.medium, .large] : [.large])
     }
 
@@ -142,7 +168,11 @@ struct RegentFundingSheet: View {
                     RegentFactRow("Move from Smart Account", value: "\(transfer.formattedUSD) USDC", mono: true); RegentFactRow("Smart Account after", value: "\(remaining.formattedUSD) USDC", mono: true)
                 }
                 RegentSlideToSignControl(label: "Slide to move \(transfer.formattedUSD)", biometricEnabled: preferences.requireBiometricForSigning,
-                    isDisabled: !router.allowsLiveActions || context.destinationAddress == nil, phase: slidePhase) { Task { await executeAtomicTransfer(transfer, context: context) } }
+                    isDisabled: !router.allowsLiveActions || isInteractionLocked || context.destinationAddress == nil, phase: slidePhase) {
+                    guard !isBusy, slidePhase == .ready else { return }
+                    isBusy = true; slidePhase = .signing
+                    Task { await executeAtomicTransfer(transfer, context: context) }
+                }
             }
         case .externalShortfallTopUp(let rail, let required, let availableAcross, let exactShortfall, let recommended, let transferAfter, let preferred, let fallback):
             let active = selectedShortfallAmount ?? recommended, choices = RegentFundingWaterfallPolicy.suggestedTopUpPresets(for: exactShortfall).map { AmountChoice(id: $0, label: $0.formattedUSD) }
@@ -155,15 +185,27 @@ struct RegentFundingSheet: View {
                 }
                 if countryCode == "US" { stateCodeField }; if preferred == .applePay { GuestApplePayTerms() }
                 checkoutButtons(primaryTitle: preferred.buttonTitle(for: active), primarySymbol: preferred.systemSymbol,
-                    primaryAction: { Task { await launchExternalCheckout(amount: active, method: preferred, side: .crypto, markOnboarding: false) } },
-                    secondaryTitle: fallback?.buttonTitle(for: active), secondaryAction: { if let fallback { Task { await launchExternalCheckout(amount: active, method: fallback, side: .crypto, markOnboarding: false) } } })
+                    primaryAction: {
+                        guard !isBusy else { return }
+                        isBusy = true
+                        Task { await launchExternalCheckout(amount: active, method: preferred, side: .crypto, markOnboarding: false, alreadyLatched: true) }
+                    },
+                    secondaryTitle: fallback?.buttonTitle(for: active), secondaryAction: {
+                        if let fallback {
+                            guard !isBusy else { return }
+                            isBusy = true
+                            Task { await launchExternalCheckout(amount: active, method: fallback, side: .crypto, markOnboarding: false, alreadyLatched: true) }
+                        }
+                    })
             }
         }
     }
 
     private func launchOnboarding(_ method: RegentExpressFundingMethod) {
+        guard !isBusy else { return }
         guard let amount = BaseUSDC.parse(onboardingAmount) else { localError = "Choose a valid dollar amount."; return }
-        Task { await launchExternalCheckout(amount: amount, method: method, side: .fiat, markOnboarding: true) }
+        isBusy = true
+        Task { await launchExternalCheckout(amount: amount, method: method, side: .fiat, markOnboarding: true, alreadyLatched: true) }
     }
     private func amountPickerCard<V: Hashable>(display: String, a11y: String, choices: [AmountChoice<V>], selection: Binding<AmountChoice<V>>) -> some View {
         VStack(alignment: .leading, spacing: RegentSpacing.cardInset) {
@@ -185,7 +227,12 @@ struct RegentFundingSheet: View {
         VStack(alignment: .leading, spacing: RegentSpacing.xs) {
             Text("US state code (required by Coinbase)").font(.regentMedium(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
             TextField("e.g. CA, NY, TX", text: $subdivision).font(.regentMono(15, relativeTo: .body)).foregroundStyle(Color.regentProse).textInputAutocapitalization(.characters).autocorrectionDisabled().submitLabel(.done).accessibilityLabel("Two-letter US state code")
-                .onChange(of: subdivision) { _, next in let c = String(next.uppercased().filter(\.isLetter).prefix(2)); if c != next { subdivision = c }; if c.count == 2 { preferences.lastRampSubdivision = c; Task { await preloadOptions() } } }
+                .onChange(of: subdivision) { _, next in
+                    let c = String(next.uppercased().filter(\.isLetter).prefix(2))
+                    if c != next { subdivision = c }
+                    options = nil; optionsLoadedKey = nil
+                    if c.count == 2 { preferences.lastRampSubdivision = c; Task { await preloadOptions() } }
+                }
         }.regentCard()
     }
 
@@ -236,20 +283,27 @@ struct RegentFundingSheet: View {
         .safeAreaInset(edge: .bottom) {
             Button { submitRampQuote() } label: { if isBusy { ProgressView("Getting quote") } else { Text("Review quote") } }.buttonStyle(RegentPrimaryButtonStyle())
                 .disabled(!rampEligible || rampParsed == nil || rampExceeds || isBusy || (draft.direction == .sell && rampAvailable == nil)).padding().background(Color.regentBg)
-        }.task(id: rampOptionsKey) { await loadRampOptions() }.onChange(of: draft.country) { _, _ in draft.subdivision = "" }.onChange(of: draft.currency) { _, _ in selectRampMethod() }
+        }.task(id: rampOptionsKey) { await loadRampOptions() }.onChange(of: draft.country) { _, _ in if !isHydratingDraft { draft.subdivision = "" } }.onChange(of: draft.currency) { _, _ in selectRampMethod() }
         .onChange(of: draft) { old, new in if old.id == new.id { draft.id = UUID() }; if initialDraft == nil { if draft.direction == .buy { wallet.rampBuyDraft = new } else { wallet.rampSellDraft = new } }; localError = nil }
     }
 
-    private func preloadOptions() async { guard router.allowsLiveActions, !needsStateCode else { return }; options = try? await wallet.rampOptions(direction: .buy, country: countryCode, subdivision: subdivision.count == 2 ? subdivision : nil) }
+    private func preloadOptions() async {
+        guard router.allowsLiveActions, !needsStateCode else { return }
+        let key = expressOptionsKey
+        let fetched = try? await wallet.rampOptions(direction: .buy, country: countryCode, subdivision: effectiveSubdivision)
+        guard expressOptionsKey == key else { return }
+        options = fetched
+        optionsLoadedKey = fetched != nil ? key : nil
+    }
     private func selectRampMethod() { if !rampOffersGuest { draft.method = .coinbase }; if !rampMethods.contains(draft.paymentMethod ?? "") { draft.paymentMethod = rampMethods.first } }
     private func loadRampOptions() async {
-        let key = rampOptionsKey; options = nil; optionsError = nil; loadingOptions = false
+        let key = rampOptionsKey; options = nil; optionsLoadedKey = nil; optionsError = nil; loadingOptions = false
         guard !draft.country.isEmpty, !(draft.country == "US" && draft.subdivision.count != 2), !(draft.country == "CA" && !draft.subdivision.isEmpty && draft.subdivision.count != 2) else { return }
         guard router.allowsLiveActions else { optionsError = "Live quotes are unavailable in this preview."; return }
         loadingOptions = true; defer { if key == rampOptionsKey { loadingOptions = false } }
         do {
             let res = try await wallet.rampOptions(direction: draft.direction, country: draft.country, subdivision: draft.region); guard !Task.isCancelled, key == rampOptionsKey else { return }
-            options = res; if !res.currencies.contains(draft.currency) { draft.currency = res.currencies.contains("USD") ? "USD" : res.currencies.first ?? "" }; selectRampMethod()
+            options = res; optionsLoadedKey = key; if !res.currencies.contains(draft.currency) { draft.currency = res.currencies.contains("USD") ? "USD" : res.currencies.first ?? "" }; selectRampMethod()
         } catch { guard !Task.isCancelled, key == rampOptionsKey else { return }; optionsError = error.localizedDescription }
     }
     private func submitRampQuote() {
@@ -257,28 +311,87 @@ struct RegentFundingSheet: View {
         Task { defer { isBusy = false }; do { let r = try await wallet.createRampQuote(draft: reviewed, amount: parsed); draft.id = UUID(); if let onQuote { onQuote(r) } else { finish(); router.openRampReceipt(id: r.id) } } catch { localError = error.localizedDescription } }
     }
     private func executeAtomicTransfer(_ amount: BaseUSDC, context: RegentFundingShortfallContext) async {
-        localError = nil; slidePhase = .signing
-        do { try await RegentBiometricGate.authorize(reason: "Move \(amount.description) to \(context.targetRail.displayName)", required: preferences.requireBiometricForSigning); guard let dst = context.destinationAddress else { throw RegentsWalletError.walletNotReady }; _ = try await wallet.sendBaseUSDC(to: dst, amount: amount); slidePhase = .confirmed; try? await Task.sleep(for: .milliseconds(550)); finish() }
-        catch { localError = error.localizedDescription; slidePhase = .ready }
+        localError = nil; isBusy = true; slidePhase = .signing
+        defer { isBusy = false }
+        let key = atomicAttemptID.uuidString
+        do {
+            try await RegentBiometricGate.authorize(reason: "Move \(amount.description) to \(context.targetRail.displayName)", required: preferences.requireBiometricForSigning)
+            guard let dst = context.destinationAddress else { throw RegentsWalletError.walletNotReady }
+            let result = try await wallet.sendBaseUSDC(to: dst, amount: amount, idempotencyKey: key)
+            atomicAttemptID = UUID()
+            if result.status.lowercased() == "complete" {
+                slidePhase = .confirmed
+                try? await Task.sleep(for: .milliseconds(550))
+            } else {
+                slidePhase = .ready
+            }
+            finish()
+        } catch {
+            localError = error.localizedDescription; slidePhase = .ready
+        }
     }
-    private func launchExternalCheckout(amount: BaseUSDC, method: RegentExpressFundingMethod, side: RampAmountSide, markOnboarding: Bool) async {
+    private func launchExternalCheckout(amount: BaseUSDC, method: RegentExpressFundingMethod, side: RampAmountSide, markOnboarding: Bool, alreadyLatched: Bool = false) async {
+        if !alreadyLatched {
+            guard !isBusy else { return }
+            isBusy = true
+        }
+        defer { isBusy = false }
         #if DEBUG
         if !router.allowsLiveActions { finish(); return }
         #endif
         if needsStateCode { localError = "Enter your two-letter US state code above (for example, CA or NY)."; return }
-        localError = nil; isBusy = true; defer { isBusy = false }; let region = subdivision.count == 2 ? subdivision : nil
+        localError = nil
+        let region = effectiveSubdivision
+        let key = expressOptionsKey
         do {
-            let loaded: RampOptions = try await { if let e = options { return e }; let f = try await wallet.rampOptions(direction: .buy, country: countryCode, subdivision: region); options = f; return f }()
+            let loaded: RampOptions = try await {
+                if let e = options, optionsLoadedKey == key { return e }
+                let f = try await wallet.rampOptions(direction: .buy, country: countryCode, subdivision: region)
+                if expressOptionsKey == key { options = f; optionsLoadedKey = key }
+                return f
+            }()
             let currency = loaded.currencies.contains("USD") ? "USD" : (loaded.currencies.first ?? "USD"), methods = loaded.paymentMethodsByCurrency?[currency] ?? loaded.paymentMethods
             var d = RampDraft(direction: .buy); d.amount = amount.decimalString; d.country = countryCode; d.subdivision = region ?? ""; d.currency = currency; d.side = side
             if method == .applePay && loaded.guestApplePay && currency == "USD" && CapabilityCache.shared.canMakeApplePayPayments { d.method = .applePay }
             else { d.method = .coinbase; d.paymentMethod = ["APPLE_PAY", "DEBIT_CARD", "CARD", "FIAT_WALLET", "ACH_BANK_ACCOUNT", "ACH"].first(where: methods.contains) ?? methods.first }
             let receipt = try await wallet.createRampQuote(draft: d, amount: amount)
-            if method == .coinbaseApp && CapabilityCache.shared.coinbaseInstallation.supports(receipt) { try await wallet.launchExpressCoinbaseAppCheckout(receipt); if markOnboarding { preferences.hasCompletedExpressFunding = true }; finish() }
-            else if d.method == .applePay { guestCheckoutURL = CheckoutURL(url: try await wallet.startRampCheckout(receipt)) }
-            else { try await wallet.openHostedRamp(try await wallet.startRampCheckout(receipt), id: receipt.id); if markOnboarding { preferences.hasCompletedExpressFunding = true }; finish() }
+            if method == .coinbaseApp && CapabilityCache.shared.coinbaseInstallation.supports(receipt) {
+                let outcome = try await wallet.launchExpressCoinbaseAppCheckout(receipt)
+                if outcome == .completed {
+                    if markOnboarding { preferences.hasCompletedExpressFunding = true }
+                    finish()
+                }
+            } else if d.method == .applePay {
+                lastGuestOutcome = .cancelled
+                guestCheckoutURL = CheckoutURL(url: try await wallet.startRampCheckout(receipt))
+            } else {
+                let outcome = try await wallet.openHostedRamp(try await wallet.startRampCheckout(receipt), id: receipt.id)
+                if outcome == .completed || (markOnboarding && !wallet.needsFirstDollarFunding) {
+                    if markOnboarding { preferences.hasCompletedExpressFunding = true }
+                    finish()
+                }
+            }
         } catch { localError = error.localizedDescription }
     }
-    private func handleGuestDismiss() async { await wallet.refreshPortfolio(); await wallet.refreshRampActivity(); if mode == .onboarding && !wallet.needsFirstDollarFunding { celebratedFunding = true; RegentHapticEngine.shared.playTransactionConfirmed(); try? await Task.sleep(for: .milliseconds(700)) }; finish() }
-    private func finish() { onFunded?(); dismiss() }
+    private func handleGuestDismiss() async {
+        isBusy = true
+        defer { isBusy = false }
+        await wallet.refreshPortfolio()
+        await wallet.refreshRampActivity()
+        let funded = lastGuestOutcome == .completed || (mode == .onboarding && !wallet.needsFirstDollarFunding)
+        guard funded else { return }
+        if mode == .onboarding {
+            preferences.hasCompletedExpressFunding = true
+            celebratedFunding = true
+            RegentHapticEngine.shared.playTransactionConfirmed()
+            try? await Task.sleep(for: .milliseconds(700))
+        }
+        finish()
+    }
+    private func finish() {
+        guard !didFinish else { return }
+        didFinish = true
+        onFunded?()
+        dismiss()
+    }
 }

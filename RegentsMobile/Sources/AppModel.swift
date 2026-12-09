@@ -20,8 +20,8 @@ final class AppModel {
     private(set) var isAuthenticatingUnlock = false
     var appLockError: String?
     @ObservationIgnored private var backgroundedAt: Date?
-    @ObservationIgnored private var pendingOpenURL: URL?
-    @ObservationIgnored private var pendingNotificationRoute: (requestID: String, declineImmediately: Bool)?
+    @ObservationIgnored private var pendingOpenURLs: [URL] = []
+    @ObservationIgnored private var pendingNotificationRoutes: [(requestID: String, declineImmediately: Bool)] = []
 
     // Thin forwarding surface retained for shared entry points (zero stored state).
     var allowsLiveActions: Bool { router.allowsLiveActions }
@@ -65,7 +65,14 @@ final class AppModel {
             )
         }
         preferences.onAppLockDisabled = { [weak self] in self?.isAppLocked = false; self?.appLockError = nil; self?.flushDeferredRoutesAfterUnlock() }
-        preferences.onAllowedConnectionsChanged = { [weak chat] policy in Task { await chat?.modelManager.setAllowedConnections(policy) } }
+        preferences.onAllowedConnectionsChanged = { [weak self] policy in
+            Task { await self?.chat.modelManager.setAllowedConnections(policy) }
+            self?.cloak.transport.handleAllowedConnectionsChanged(policy)
+        }
+        preferences.onSyncPrivacyFromPreferences = { [weak self] in
+            guard let self else { return }
+            self.universalPrivacy.syncFromPreferences(hideBalances: self.preferences.hideBalances, allowedConnections: self.preferences.allowedConnections)
+        }
         agentsStore.onAgentsChanged = { [weak self] in
             self?.wallet.persistOfflineSnapshot()
             self?.syncWidgets()
@@ -78,9 +85,18 @@ final class AppModel {
                 hideBalances: self.preferences.hideBalances || self.universalPrivacy.maskWidgets
             )
         }
+        wallet.onSignOutEndLiveActivities = { [weak self] in
+            self?.liveActivityCoordinator.endAllRampActivitiesImmediately()
+        }
         wallet.onBeforeRampCheckout = { [weak chat] in await chat?.inklingEngine.unload() }
         wallet.onSignOutExtra = { [weak chat] in chat?.clearCloudOnSignOut() }
-        chat.onModelStateChanged = { [weak self] in self?.liveActivityCoordinator.syncModelDownloadActivity(state: $0); self?.syncWidgets() }
+        chat.onModelStateChanged = { [weak self] state in
+            self?.liveActivityCoordinator.syncModelDownloadActivity(state: state)
+            self?.syncWidgets()
+            if state.isInstalled {
+                Task { await self?.chat.inklingEngine.clearFailureIfInstalled() }
+            }
+        }
         chat.onRequestCloudReview = { [weak router] in router?.present(.cloudInspector) }
         universalPrivacy.attach(to: self)
         #if DEBUG
@@ -175,8 +191,13 @@ final class AppModel {
         }
     }
 
+    func markBackgrounded() {
+        backgroundedAt = Date()
+    }
+
     func handleBackgroundTransition() async {
-        backgroundedAt = Date(); cloak.stopLANDiscovery(); await chat.flushForBackground(); syncWidgets()
+        if backgroundedAt == nil { backgroundedAt = Date() }
+        cloak.stopLANDiscovery(); await chat.flushForBackground(); syncWidgets()
         router.refreshHomeScreenQuickActions(waitingPaymentRequestCount: wallet.waitingPaymentRequestCount)
     }
 
@@ -203,12 +224,18 @@ final class AppModel {
 
     func handleIncomingURL(_ url: URL) {
         guard allowsLiveActions else { return }
-        if isAppLocked { pendingOpenURL = url; return }
+        if isAppLocked {
+            if !pendingOpenURLs.contains(url) { pendingOpenURLs.append(url) }
+            return
+        }
         router.handleIncomingURL(url, chat: chat, wallet: wallet, cloak: cloak)
     }
 
     func handleNotificationRoute(requestID: String, declineImmediately: Bool) async {
-        if isAppLocked { pendingNotificationRoute = (requestID, declineImmediately); return }
+        if isAppLocked {
+            pendingNotificationRoutes.append((requestID, declineImmediately))
+            return
+        }
         router.selectedTab = .agents
         router.selectedAgentsSection = .requests
         if declineImmediately { try? await wallet.declinePaymentRequest(id: requestID) }
@@ -218,13 +245,19 @@ final class AppModel {
     private func flushDeferredRoutesAfterUnlock() {
         guard !isAppLocked else { return }
         RegentsAppRouteRelay.shared.flushIfUnlocked()
-        if let url = pendingOpenURL {
-            pendingOpenURL = nil
-            router.handleIncomingURL(url, chat: chat, wallet: wallet, cloak: cloak)
+        if !pendingOpenURLs.isEmpty {
+            let urls = pendingOpenURLs
+            pendingOpenURLs.removeAll()
+            for url in urls {
+                router.handleIncomingURL(url, chat: chat, wallet: wallet, cloak: cloak)
+            }
         }
-        if let notif = pendingNotificationRoute {
-            pendingNotificationRoute = nil
-            Task { await handleNotificationRoute(requestID: notif.requestID, declineImmediately: notif.declineImmediately) }
+        if !pendingNotificationRoutes.isEmpty {
+            let routes = pendingNotificationRoutes
+            pendingNotificationRoutes.removeAll()
+            for notif in routes {
+                Task { await handleNotificationRoute(requestID: notif.requestID, declineImmediately: notif.declineImmediately) }
+            }
         }
     }
 }

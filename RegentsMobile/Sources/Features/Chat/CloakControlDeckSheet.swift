@@ -4,6 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct CloakControlDeckSheet: View {
+    @Environment(AppModel.self) private var model
     @Environment(NavigationRouter.self) private var router
     @Environment(ChatStore.self) private var chat
     @Environment(WalletStore.self) private var wallet
@@ -23,6 +24,9 @@ struct CloakControlDeckSheet: View {
     @State private var handoffError: String?
     @State private var handoffBusy = false
     @State private var pendingConfirmAction: DangerousDesktopAction?
+    @State private var confirmCellularDownload = false
+    @State private var confirmForceDisconnect = false
+    @State private var disconnectErrorDetail = ""
 
     private enum DangerousDesktopAction: Identifiable {
         case lockLocalOnly, pauseApps, disconnectDesktop
@@ -71,6 +75,9 @@ struct CloakControlDeckSheet: View {
                 if let current = chat.activeThread { compareRepliesSection(current) }
                 RegentSection {
                     checkpointSummaryRow
+                    if let modelOpError = chat.lastModelOpError {
+                        Text(modelOpError).font(.regentBody(12)).foregroundStyle(Color.regentError).fixedSize(horizontal: false, vertical: true)
+                    }
                     Button { showingFolderImporter = true } label: { Label("Import Checkpoint Folder from Files…", systemImage: "folder.badge.plus") }
                     if chat.modelInstallState.isInstalled {
                         Button { Task { isVerifying = true; await chat.verifyInstalledCheckpoint(); isVerifying = false } } label: { HStack { Label("Verify SHA-256 Integrity", systemImage: "checkmark.seal"); Spacer(); if isVerifying { ProgressView().controlSize(.small) } } }.disabled(isVerifying)
@@ -89,8 +96,28 @@ struct CloakControlDeckSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .fileImporter(isPresented: $showingFolderImporter, allowedContentTypes: [.folder], allowsMultipleSelection: false) { if case .success(let u) = $0, let f = u.first { Task { await chat.importLocalCheckpointFolder(f) } } }
-            .regentFastSheet(item: $handoffReview) { reviewSheet($0) }
-            .alert("Cloak handoff", isPresented: Binding(get: { handoffError != nil && handoffReview == nil }, set: { if !$0 { handoffError = nil } })) { Button("OK") { handoffError = nil } } message: { Text(handoffError ?? "") }
+            .regentFastSheet(item: $handoffReview, onDismiss: { handoffError = nil }) { reviewSheet($0) }
+            .alert("Cloak handoff", isPresented: Binding(get: { handoffError != nil && handoffReview == nil && !confirmForceDisconnect }, set: { if !$0 { handoffError = nil } })) { Button("OK") { handoffError = nil } } message: { Text(handoffError ?? "") }
+            .alert("Laptop Unreachable", isPresented: $confirmForceDisconnect) {
+                Button("Remove from this iPhone anyway", role: .destructive) {
+                    confirmForceDisconnect = false
+                    disconnectErrorDetail = ""
+                    handoffError = nil
+                    cloak.forceDisconnectLocally()
+                }
+                Button("Keep Paired", role: .cancel) {
+                    confirmForceDisconnect = false
+                    disconnectErrorDetail = ""
+                }
+            } message: {
+                Text("Cloak Desktop couldn’t be reached (\(disconnectErrorDetail)). You can still remove pairing credentials from this iPhone so you can pair another laptop.")
+            }
+            .confirmationDialog("Download 9.45 GB on Cellular?", isPresented: $confirmCellularDownload, titleVisibility: .visible) {
+                Button("Download Anyway") { Task { await chat.modelManager.startDownload(networkPolicy: .allowMetered) } }
+                Button("Wait for Wi-Fi", role: .cancel) {}
+            } message: {
+                Text("Inkling 2 Mini is 9.45 GB. Downloading on cellular or Low Data Mode may incur carrier charges.")
+            }
             .confirmationDialog(
                 pendingConfirmAction?.title ?? "",
                 isPresented: Binding(get: { pendingConfirmAction != nil }, set: { if !$0 { pendingConfirmAction = nil } }),
@@ -103,13 +130,26 @@ struct CloakControlDeckSheet: View {
                     switch action {
                     case .lockLocalOnly: runHandoff { _ = try await cloak.lockDesktopToLocalOnly() }
                     case .pauseApps: runHandoff { _ = try await cloak.setAppsPaused(true) }
-                    case .disconnectDesktop: runHandoff { try await cloak.disconnect() }
+                    case .disconnectDesktop:
+                        runHandoff {
+                            do {
+                                try await cloak.disconnect()
+                            } catch {
+                                if cloak.pairedEndpoint != nil {
+                                    disconnectErrorDetail = error.localizedDescription
+                                    confirmForceDisconnect = true
+                                } else {
+                                    throw error
+                                }
+                            }
+                        }
                     }
                 }
                 Button("Cancel", role: .cancel) { pendingConfirmAction = nil }
             } message: { action in
                 Text(action.message)
             }
+            .onDisappear { chat.lastModelOpError = nil }
             .task(id: scenePhase) {
                 guard scenePhase == .active, preferences.allowsLiveActions else { return }
                 while !Task.isCancelled {
@@ -249,13 +289,16 @@ struct CloakControlDeckSheet: View {
                         if thread.messages.contains(where: { $0.role == .user }) { Button("Compare answers to latest question") { prepareHandoff(thread, mac: mac, compare: true) } }
                     }
                     ForEach(cloak.incomingTransfers) { transfer in
-                        Button("From \(mac.deviceName): \(transfer.title)") { handoffReview = HandoffReview(snapshot: transfer, peerID: mac.id, peerName: mac.deviceName, sourceThreadID: nil) }.accessibilityIdentifier("cloak-delivery-" + transfer.id.uuidString)
+                        Button("From \(mac.deviceName): \(transfer.title)") {
+                            handoffError = nil
+                            handoffReview = HandoffReview(snapshot: transfer, peerID: mac.id, peerName: mac.deviceName, sourceThreadID: nil)
+                        }.accessibilityIdentifier("cloak-delivery-" + transfer.id.uuidString)
                     }
                 }
             } else {
                 Text("Connect both devices to Wi-Fi or Tailscale. Scan or paste the pairing invitation from Cloak Desktop (macOS, Windows, or Linux).").font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
-                Button("Scan Pairing QR", systemImage: "qrcode.viewfinder") { dismiss(); router.present(.qrScanner) }
-                Button("3-Step Desktop & Web Guide", systemImage: "laptopcomputer.and.iphone") { dismiss(); router.present(.trioSetup) }
+                Button("Scan Pairing QR", systemImage: "qrcode.viewfinder") { router.presentAfterDismiss(.qrScanner) }
+                Button("3-Step Desktop & Web Guide", systemImage: "laptopcomputer.and.iphone") { router.presentAfterDismiss(.trioSetup) }
                 PasteButton(payloadType: String.self) { strings in
                     guard let raw = strings.first?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { handoffError = "Paste a pairing invitation from Cloak."; return }
                     do { try cloak.reviewPairingInput(raw) } catch { handoffError = error.localizedDescription }
@@ -316,16 +359,17 @@ struct CloakControlDeckSheet: View {
                         }
                     } trailing: {
                         if provider.canControl || provider.isServing {
+                            let isTransitioning = provider.status == "starting" || provider.status == "stopping"
                             Button {
                                 commandCount += 1
                                 runHandoff { _ = try await cloak.setEarnServing(provider: provider.id, start: !provider.isServing) }
                             } label: {
-                                Text(provider.isServing ? "Stop" : "Start")
+                                Text(isTransitioning ? provider.statusLabel : (provider.isServing ? "Stop" : "Start"))
                                     .font(.regentSemiBold(12, relativeTo: .caption))
-                                    .foregroundStyle(provider.isServing ? Color.regentError : Color.regentSuccess)
+                                    .foregroundStyle(isTransitioning ? Color.regentTextMuted : (provider.isServing ? Color.regentError : Color.regentSuccess))
                                     .padding(.horizontal, RegentSpacing.sm).frame(minHeight: 34)
-                                    .background(Color.regentTintFill(provider.isServing ? Color.regentError : Color.regentSuccess), in: Capsule())
-                            }.buttonStyle(RegentPressScaleButtonStyle()).disabled(handoffBusy || !preferences.allowsLiveActions)
+                                    .background(Color.regentTintFill(isTransitioning ? Color.regentTextMuted : (provider.isServing ? Color.regentError : Color.regentSuccess)), in: Capsule())
+                            }.buttonStyle(RegentPressScaleButtonStyle()).disabled(handoffBusy || isTransitioning || !preferences.allowsLiveActions)
                         }
                     }
                     .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -406,7 +450,7 @@ struct CloakControlDeckSheet: View {
             }.regentGroupedList(.plain).navigationTitle(item.sourceThreadID == nil ? "From " + item.peerName : "Review handoff").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("Cancel") { handoffReview = nil }
+                    Button("Cancel") { handoffError = nil; handoffReview = nil }
                     RegentHelpButton(topic: .controlDeck)
                 }
             }
@@ -473,15 +517,24 @@ struct CloakControlDeckSheet: View {
     private var thermalColor: Color { switch snap.thermalLabel { case "Nominal": .regentSuccess; case "Fair": chapter.key; case "Warm": .regentWarning; default: .regentError } }
     private var memoryColor: Color { let r = snap.footprintCurrentGB / max(snap.physicalMemoryGB, 1); return (snap.thermalLabel == "Hot" || r > 0.72) ? .regentError : ((snap.thermalLabel == "Warm" || r > 0.55) ? .regentWarning : .regentSuccess) }
 
+    private func requestInklingDownload() {
+        if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
+            confirmCellularDownload = true
+        } else {
+            Task { await chat.modelManager.startDownload(networkPolicy: .wifiOnly) }
+        }
+    }
+
     @ViewBuilder private var checkpointSummaryRow: some View {
         switch chat.modelInstallState {
         case .installed(let b, let c): Label("\(ByteFormatters.formatBytes(b)) · \(c == 1 ? "1 file" : "\(c) files") installed", systemImage: "checkmark.circle.fill").font(.regentMedium(13)).foregroundStyle(Color.regentSuccess)
         case .downloading(let p): VStack(alignment: .leading, spacing: RegentSpacing.xs) { ProgressView(value: p.fractionCompleted).regentAccentTint(); RegentAdaptiveRow { Text("\(ByteFormatters.formatBytes(p.downloadedBytes)) / \(ByteFormatters.formatBytes(p.totalBytes))").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) } trailing: { Button("Pause") { Task { await chat.modelManager.pauseDownload() } } } }
         case .verifying(let f, let d, let t): HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Verifying \(d)/\(t): \(f)").font(.regentMono(11, relativeTo: .caption2)).fixedSize(horizontal: false, vertical: true) }
-        case .paused(let b, _): RegentAdaptiveRow { Text("Paused (\(ByteFormatters.formatBytes(b)) saved)").font(.regentBody(13)).foregroundStyle(Color.regentWarning) } trailing: { Button("Resume") { Task { await chat.modelManager.startDownload() } } }
-        case .failed(let msg): VStack(alignment: .leading, spacing: RegentSpacing.xs) { Text(msg).font(.regentBody(12)).foregroundStyle(Color.regentError); Button("Retry Download") { Task { await chat.modelManager.startDownload() } } }
+        case .paused(let b, _): RegentAdaptiveRow { Text("Paused (\(ByteFormatters.formatBytes(b)) saved)").font(.regentBody(13)).foregroundStyle(Color.regentWarning) } trailing: { Button("Resume") { requestInklingDownload() } }
+        case .waitingForWiFi: RegentAdaptiveRow { Text("Waiting for Wi-Fi (9.45 GB)").font(.regentBody(13)).foregroundStyle(Color.regentWarning) } trailing: { Button("Download Anyway") { confirmCellularDownload = true } }
+        case .failed(let msg): VStack(alignment: .leading, spacing: RegentSpacing.xs) { Text(msg).font(.regentBody(12)).foregroundStyle(Color.regentError); Button("Retry Download") { requestInklingDownload() } }
         case .checkingManifest: HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Fetching Hugging Face manifest…") }
-        case .notInstalled: RegentAdaptiveRow { Text("Download Inkling for offline chat").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted) } trailing: { Button("Download (9.45 GB)") { Task { await chat.modelManager.startDownload() } }.disabled(!chat.hardwareStatus.canRunOnDevice) }
+        case .notInstalled: RegentAdaptiveRow { Text("Download Inkling for offline chat").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted) } trailing: { Button("Download (9.45 GB)") { requestInklingDownload() }.disabled(!chat.hardwareStatus.canRunOnDevice) }
         }
     }
 }

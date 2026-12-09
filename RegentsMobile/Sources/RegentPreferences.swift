@@ -27,19 +27,38 @@ enum RegentAppearanceMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+private actor PrivateCloudKeychainWriter {
+    static let shared = PrivateCloudKeychainWriter()
+    private var latestSeqByKey: [String: UInt64] = [:]
+
+    func write(_ value: String, key: PrivateCloudKeychain.SecretKey, seq: UInt64) {
+        let keyID = key.rawValue
+        guard seq >= (latestSeqByKey[keyID] ?? 0) else { return }
+        latestSeqByKey[keyID] = seq
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            PrivateCloudKeychain.delete(key)
+        } else {
+            PrivateCloudKeychain.saveString(trimmed, for: key)
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class RegentPreferences {
     let allowsLiveActions: Bool
     @ObservationIgnored private var isHydratingKeychain = false
+    @ObservationIgnored private var keychainWriteSeq: UInt64 = 0
     @ObservationIgnored var onHideBalancesChanged: (() -> Void)?
     @ObservationIgnored var onAppLockDisabled: (() -> Void)?
     @ObservationIgnored var onAllowedConnectionsChanged: ((AllowedConnectionsPolicy) -> Void)?
+    @ObservationIgnored var onSyncPrivacyFromPreferences: (() -> Void)?
 
-    var hideBalances: Bool { didSet { save("regents.privacy.hideBalances", hideBalances); onHideBalancesChanged?() } }
+    var hideBalances: Bool { didSet { save("regents.privacy.hideBalances", hideBalances); onHideBalancesChanged?(); onSyncPrivacyFromPreferences?() } }
     var requireBiometricForSigning: Bool { didSet { save("regents.security.requireBiometricForSigning", requireBiometricForSigning) } }
     var requireBiometricAppLock: Bool { didSet { save("regents.security.requireBiometricAppLock", requireBiometricAppLock); if !requireBiometricAppLock { onAppLockDisabled?() } } }
-    var allowedConnections: AllowedConnectionsPolicy { didSet { save("regents.security.allowedConnections", allowedConnections.rawValue); onAllowedConnectionsChanged?(allowedConnections) } }
+    var allowedConnections: AllowedConnectionsPolicy { didSet { save("regents.security.allowedConnections", allowedConnections.rawValue); onAllowedConnectionsChanged?(allowedConnections); onSyncPrivacyFromPreferences?() } }
     var privacyShieldPolicy: PrivacyShieldPolicy {
         didSet { save("regents.shield.blockSecrets", privacyShieldPolicy.blockSecrets); save("regents.shield.maskEntities", privacyShieldPolicy.maskEntities) }
     }
@@ -92,7 +111,8 @@ final class RegentPreferences {
 
     private func saveKeychain(_ value: String, key: PrivateCloudKeychain.SecretKey) {
         guard allowsLiveActions, !isHydratingKeychain else { return }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task.detached(priority: .utility) { if trimmed.isEmpty { PrivateCloudKeychain.delete(key) } else { PrivateCloudKeychain.saveString(trimmed, for: key) } }
+        keychainWriteSeq &+= 1
+        let seq = keychainWriteSeq
+        Task(priority: .utility) { await PrivateCloudKeychainWriter.shared.write(value, key: key, seq: seq) }
     }
 }

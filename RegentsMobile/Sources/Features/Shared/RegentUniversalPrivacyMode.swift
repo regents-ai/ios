@@ -10,6 +10,8 @@ final class RegentUniversalPrivacyController {
 
     private(set) var state: RegentUniversalPrivacyState
     private let defaults: UserDefaults
+    private var allowsLiveActions = true
+    private var isSyncingFromModel = false
     private var onStateApplied: ((RegentUniversalPrivacyState) -> Void)?
 
     init(defaults: UserDefaults = .standard, initial: RegentUniversalPrivacyState? = nil) {
@@ -30,22 +32,37 @@ final class RegentUniversalPrivacyController {
     var hasCustomOverrides: Bool { state.hasCustomOverrides }
 
     func attach(to model: AppModel) {
-        if defaults.data(forKey: Self.storageKey) == nil {
+        allowsLiveActions = model.allowsLiveActions
+        if !allowsLiveActions || defaults.data(forKey: Self.storageKey) == nil {
             state = RegentUniversalPrivacyState(
-                isMasterEnabled: model.hideBalances && model.requireBiometricAppLock && model.allowedConnections == .localOnly,
-                hideBalances: model.hideBalances, appSwitcherCurtain: model.requireBiometricAppLock || model.hideBalances,
+                isMasterEnabled: model.hideBalances && model.allowedConnections == .localOnly,
+                hideBalances: model.hideBalances, appSwitcherCurtain: model.hideBalances,
                 maskWidgets: model.hideBalances, cloakLocalOnly: model.allowedConnections == .localOnly
             )
             persist()
+        } else {
+            syncFromPreferences(hideBalances: model.hideBalances, allowedConnections: model.allowedConnections)
         }
-        onStateApplied = { [weak model] next in
-            guard let model else { return }
+        onStateApplied = { [weak model, weak self] next in
+            guard let model, let self else { return }
+            self.isSyncingFromModel = true
+            defer { self.isSyncingFromModel = false }
             if model.hideBalances != next.hideBalances { model.hideBalances = next.hideBalances }
-            if model.requireBiometricAppLock != next.appSwitcherCurtain { model.requireBiometricAppLock = next.appSwitcherCurtain }
+            // Decision 1: Keep App Switcher Curtain decoupled from Biometric App Lock so turning off
+            // Privacy Mode never silently disables a user's Face ID App Lock.
             let desired: AllowedConnectionsPolicy = next.cloakLocalOnly ? .localOnly : .cloudAllowed
             if model.allowedConnections != desired { model.allowedConnections = desired }
             model.liveActivityCoordinator.syncWidgetSnapshot(from: model)
         }
+    }
+
+    func syncFromPreferences(hideBalances: Bool, allowedConnections: AllowedConnectionsPolicy) {
+        guard !isSyncingFromModel else { return }
+        let wantLocal = allowedConnections == .localOnly
+        var changed = false
+        if state.hideBalances != hideBalances { state.setSubsystem(.balanceShield, enabled: hideBalances); changed = true }
+        if state.cloakLocalOnly != wantLocal { state.setSubsystem(.cloakLocalOnly, enabled: wantLocal); changed = true }
+        if changed { persist() }
     }
 
     func setMasterEnabled(_ enabled: Bool) { state.setMasterEnabled(enabled); commitAndNotify() }
@@ -54,7 +71,10 @@ final class RegentUniversalPrivacyController {
     var masterBinding: Binding<Bool> { Binding(get: { self.state.isMasterEnabled }, set: { self.setMasterEnabled($0) }) }
 
     private func commitAndNotify() { persist(); onStateApplied?(state); RegentHapticEngine.shared.playPrivacyToggle() }
-    private func persist() { if let data = try? RegentsJSON.encode(state) { defaults.set(data, forKey: Self.storageKey) } }
+    private func persist() {
+        guard allowsLiveActions else { return }
+        if let data = try? RegentsJSON.encode(state) { defaults.set(data, forKey: Self.storageKey) }
+    }
 }
 
 struct RegentUniversalPrivacyToggleCard: View {

@@ -23,10 +23,27 @@ final class CloakCompanionStore {
     var pendingApprovals: [CloakRemoteApprovalRequest] { transport.pendingApprovals }
     var remoteModels: [CloakMeshModel] { transport.remoteModels }
     var isLoadingRemoteModels: Bool { transport.isLoadingRemoteModels }
+    var isRefreshing: Bool { transport.isRefreshing }
+    var isPairing: Bool { transport.isPairing }
     var isPairedAndConfirmed: Bool { transport.isPairedAndConfirmed }
     var pairedDeviceName: String { transport.pairedDeviceName }
     var pairedPlatform: CloakDesktopPlatform { transport.pairedPlatform }
     var activeRoute: CloakTransportRoute { transport.activeRoute }
+
+    init() {
+        transport.onDisconnected = { [weak self] in
+            self?.clearStoreOnDisconnect()
+        }
+    }
+
+    private func clearStoreOnDisconnect() {
+        incomingTransfers = []
+        lastCloakDelivery = nil
+        pendingInvite = nil
+        notice = nil
+        screenshotFolders = []
+        screenshotResults = []
+    }
 
     func hydrate() async {
         await transport.hydrate()
@@ -63,12 +80,19 @@ final class CloakCompanionStore {
     }
 
     func pair(invite: CloakPairingInvite, router: NavigationRouter) async {
+        guard !transport.isPairing else { return }
         do {
             try await transport.pair(with: invite)
             pendingInvite = nil
-            await transport.refreshCompanionState()
             notice = nil
-            router.showToast("Paired \(transport.pairedDeviceName) over \(transport.activeRoute.label).")
+            if transport.isPairedAndConfirmed {
+                await transport.refreshCompanionState(force: true)
+                router.showToast("Paired \(transport.pairedDeviceName) over \(transport.activeRoute.label).")
+            } else {
+                notice = "Approve this iPhone in Cloak Desktop to finish pairing."
+                router.showToast("Approval requested on \(transport.pairedDeviceName).")
+                router.present(.controlDeck)
+            }
         } catch {
             notice = error.localizedDescription
             router.present(.controlDeck)
@@ -77,16 +101,22 @@ final class CloakCompanionStore {
 
     func disconnect() async throws {
         try await transport.disconnect()
-        incomingTransfers = []
-        pendingInvite = nil
-        lastCloakDelivery = nil
-        notice = nil
+    }
+
+    func forceDisconnectLocally() {
+        transport.forceDisconnectLocally()
     }
 
     func discardPendingPairing() {
         transport.disconnectLocally()
-        pendingInvite = nil
-        notice = nil
+    }
+
+    func pullIncomingTransfers() async throws -> [CloakTranscript] {
+        guard let mac = pairedEndpoint, mac.confirmed else { throw CloakCompanionTransportError.notPaired }
+        let fetched = try await transport.fetchIncomingTransfers()
+        guard pairedEndpoint?.id == mac.id else { return [] }
+        incomingTransfers = fetched
+        return fetched
     }
 
     func acknowledgeIncoming(_ id: UUID) async {

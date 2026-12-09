@@ -93,11 +93,14 @@ public actor InklingEngine {
     private static let minAvailableMemoryBytes: UInt64 = 384 * 1024 * 1024
     private static let decodeMemoryCheckInterval = 16
     private var loadTask: Task<Void, Error>?
+    private var detachedLoaderCleanupTask: Task<Void, Never>?
     private var idleUnload: Task<Void, Never>?
     private var thermalMonitorTask: Task<Void, Never>?
     private var loadID: UUID?
     private var loadedDirectory: URL?
     private var maxGlobalKVLen: Int = 2048
+    private var generationAbortError: InklingEngineError?
+    private var pendingKVCacheClear = false
 
     #if !targetEnvironment(simulator)
     private var model: Inkling2Model?
@@ -133,7 +136,15 @@ public actor InklingEngine {
 
     private func handleCriticalThermalState() {
         Self.logger.warning("Critical thermal state reached — unloading on-device Inkling weights")
+        generationAbortError = .thermalThrottled
         unload()
+    }
+
+    public func clearFailureIfInstalled() {
+        if case .failed = snapshot.phase {
+            snapshot.phase = isLoaded() ? .ready : .unloaded
+            publishSnapshot()
+        }
     }
 
     private nonisolated static func availableProcMemoryBytes() -> UInt64? {
@@ -201,6 +212,11 @@ public actor InklingEngine {
 
     /// Clears the active multi-turn KV cache while keeping model weights warm in RAM.
     public func clearKVCache() {
+        if snapshot.generationID != nil {
+            pendingKVCacheClear = true
+            return
+        }
+        pendingKVCacheClear = false
         #if !targetEnvironment(simulator)
         activeCache = nil; cachedThreadID = nil; cachedTokenIDs.removeAll(keepingCapacity: false)
         model?.split?.clearCache(); MLX.Memory.clearCache()
@@ -219,13 +235,22 @@ public actor InklingEngine {
         }
         try Task.checkCancellation()
         idleUnload?.cancel()
-        while let loadTask {
+        while let existingLoad = loadTask {
             do {
-                try await loadTask.value
+                try await withTaskCancellationHandler {
+                    try await existingLoad.value
+                } onCancel: {
+                    existingLoad.cancel()
+                }
                 try Task.checkCancellation()
             } catch is CancellationError {
                 try Task.checkCancellation()
             }
+        }
+        // Prevent double-loading 4+ GB weights while a previously cancelled detached loader is still unwinding.
+        if let pendingCleanup = detachedLoaderCleanupTask {
+            await pendingCleanup.value
+            try Task.checkCancellation()
         }
         if loadedDirectory == modelDirectory, isLoaded() {
             scheduleIdleUnload()
@@ -322,12 +347,23 @@ public actor InklingEngine {
             try await modelLoader.value
         } onCancel: {
             modelLoader.cancel()
+            Task { await self.trackDetachedLoaderCleanup(modelLoader) }
         }
         try Task.checkCancellation()
         tokenizer = loadedTokenizer; model = loadedModelBox.value
         snapshot.loadDurationSeconds = ProcessInfo.processInfo.systemUptime - loadStart
         #endif
     }
+
+    #if !targetEnvironment(simulator)
+    private func trackDetachedLoaderCleanup(_ loader: Task<UncheckedBox<Inkling2Model>, any Error>) {
+        detachedLoaderCleanupTask = Task {
+            _ = try? await loader.value
+            MLX.Memory.clearCache()
+            self.detachedLoaderCleanupTask = nil
+        }
+    }
+    #endif
 
     /// Evicts resident weights, KV cache, and MLX allocator cache immediately.
     public func unload() {
@@ -373,7 +409,11 @@ public actor InklingEngine {
                     )
                     completed = true
                 } catch is CancellationError {
-                    // Stop closes the stream normally after the partial cache is released.
+                    if !Task.isCancelled, let abort = await self.consumeGenerationAbortError() {
+                        continuation.finish(throwing: abort)
+                        return
+                    }
+                    // Consumer stop closes the stream normally after the partial cache is released.
                 } catch {
                     continuation.finish(throwing: error)
                     return
@@ -384,15 +424,24 @@ public actor InklingEngine {
         }
     }
 
+    private func consumeGenerationAbortError() -> InklingEngineError? {
+        let err = generationAbortError
+        generationAbortError = nil
+        return err
+    }
+
     private func finishGenerationState(id: UUID, completed: Bool) {
         guard snapshot.generationID == id else { return }
-        if !completed {
+        if !completed || pendingKVCacheClear {
+            pendingKVCacheClear = false
             #if !targetEnvironment(simulator)
             activeCache = nil; cachedThreadID = nil; cachedTokenIDs.removeAll(keepingCapacity: false)
             #else
             simulatorCachedTokens = 0
             #endif
-            snapshot.lastTokensPerSecond = nil; snapshot.lastTTFTSeconds = nil
+            if !completed {
+                snapshot.lastTokensPerSecond = nil; snapshot.lastTTFTSeconds = nil
+            }
         }
         #if !targetEnvironment(simulator)
         model?.split?.clearCache(); MLX.Memory.clearCache()
@@ -405,6 +454,15 @@ public actor InklingEngine {
     }
 
     private func checkGeneration(_ id: UUID) throws {
+        if let abort = generationAbortError {
+            generationAbortError = nil
+            throw abort
+        }
+        if ProcessInfo.processInfo.thermalState == .critical {
+            handleCriticalThermalState()
+            generationAbortError = nil
+            throw InklingEngineError.thermalThrottled
+        }
         try Task.checkCancellation()
         guard snapshot.generationID == id else { throw CancellationError() }
     }
@@ -415,6 +473,8 @@ public actor InklingEngine {
         continuation: AsyncThrowingStream<StreamEvent, Error>.Continuation
     ) async throws {
         try Task.checkCancellation()
+        generationAbortError = nil
+        pendingKVCacheClear = false
         snapshot.generationID = generationID; snapshot.lastTTFTSeconds = nil; snapshot.lastTokensPerSecond = nil
         let prompt = InklingChatTemplate.renderPrompt(messages: messages, reasoningEffort: effort, tools: tools)
         guard !prompt.isEmpty else { throw InklingEngineError.emptyPrompt }

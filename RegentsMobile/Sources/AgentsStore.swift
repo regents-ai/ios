@@ -13,8 +13,13 @@ final class AgentsStore {
     @ObservationIgnored weak var router: NavigationRouter?
     @ObservationIgnored weak var networkMonitor: RegentNetworkMonitor?
     @ObservationIgnored var onAgentsChanged: (() -> Void)?
+    @ObservationIgnored private var latestRefreshID = UUID()
+    @ObservationIgnored private var activeRefreshCount = 0
 
     private func requireAPI() throws -> RegentsAPIClient {
+        if wallet?.isExternalNetworkAllowed == false {
+            throw RegentsAPIError.transport("Agent sync is paused in Local-Only mode. Allow connections in Settings to continue.")
+        }
         if let posture = networkMonitor?.posture, !posture.isOnline {
             throw RegentsAPIError.offline
         }
@@ -38,14 +43,29 @@ final class AgentsStore {
     }
 
     func refreshAgents(silentOnConnectivity: Bool = false) async {
-        guard networkMonitor?.posture.isOnline ?? true, wallet?.hasLiveSession ?? true, let api = wallet?.apiClient else { return }
-        isRefreshingAgents = true; defer { isRefreshingAgents = false }
+        guard wallet?.isExternalNetworkAllowed == true,
+              networkMonitor?.posture.isOnline ?? true,
+              wallet?.hasVerifiedLiveSession == true,
+              let ownerID = wallet?.session?.privyUserID,
+              let api = wallet?.apiClient else { return }
+        let refreshID = UUID()
+        latestRefreshID = refreshID
+        activeRefreshCount += 1
+        isRefreshingAgents = true
+        defer {
+            activeRefreshCount = max(0, activeRefreshCount - 1)
+            isRefreshingAgents = activeRefreshCount > 0
+        }
         do {
             let response = try await api.listAgents()
+            guard wallet?.session?.privyUserID == ownerID, latestRefreshID == refreshID else { return }
             agents = response.agents; agentBalancesAvailable = response.balancesAvailable; onAgentsChanged?()
         } catch let apiError as RegentsAPIError where apiError.isConnectivityError && (silentOnConnectivity || !agents.isEmpty) {
             return
-        } catch { router?.errorMessage = error.localizedDescription }
+        } catch {
+            guard wallet?.session?.privyUserID == ownerID, latestRefreshID == refreshID else { return }
+            router?.errorMessage = error.localizedDescription
+        }
     }
 
     func addAgent(name: String, kind: AgentKind, address: EVMAddress) async throws -> MobileAgent {
@@ -60,8 +80,17 @@ final class AgentsStore {
         let agent = try await requireAPI().confirmPairing(code: code)
         await RegentsAppDelegate.requestPaymentNotifications(); await refreshAgents(); return agent
     }
-    func discardAgentPairing(code: String) async { try? await wallet?.apiClient?.discardPairing(code: code) }
-    func clearOnSignOut() { agents = [] }
+    func discardAgentPairing(code: String) async {
+        guard wallet?.isExternalNetworkAllowed == true else { return }
+        try? await wallet?.apiClient?.discardPairing(code: code)
+    }
+    func clearOnSignOut() {
+        latestRefreshID = UUID()
+        activeRefreshCount = 0
+        isRefreshingAgents = false
+        agents = []
+        agentBalancesAvailable = true
+    }
     #if DEBUG
     func seedPreviewAgents(_ agents: [MobileAgent]) { self.agents = agents }
     #endif

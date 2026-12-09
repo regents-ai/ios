@@ -4,6 +4,7 @@ import RegentsPrivateCloud
 import SwiftUI
 
 struct ModelPickerSheet: View {
+    @Environment(AppModel.self) private var model
     @Environment(NavigationRouter.self) private var router
     @Environment(ChatStore.self) private var chat
     @Environment(CloakCompanionStore.self) private var cloak
@@ -13,6 +14,7 @@ struct ModelPickerSheet: View {
     @Environment(\.regentChapter) private var chapter
     @State private var pickedRoute = 0
     @State private var selectedEffort: ReasoningEffort
+    @State private var confirmCellularDownload = false
 
     init(threadID: UUID, currentRoute: InferenceRoute) {
         self.threadID = threadID; self.currentRoute = currentRoute
@@ -103,7 +105,7 @@ struct ModelPickerSheet: View {
                                 Text("Pair Cloak on macOS, Windows, or Linux to run larger local models over LAN Wi-Fi or Tailscale.")
                                     .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
                             }
-                        } trailing: { Button("Pair") { dismiss(); router.present(.controlDeck) }.buttonStyle(.bordered).controlSize(.small) }
+                        } trailing: { Button("Pair") { router.presentAfterDismiss(.controlDeck) }.buttonStyle(.bordered).controlSize(.small) }
                     }
                 } header: { Text("Cloak Desktop · Mesh") }.unboxed()
 
@@ -163,7 +165,7 @@ struct ModelPickerSheet: View {
                             if preferences.allowedConnections.allowsRemoteAI { await chat.refreshPrivateCloudCatalogs() }
                         }
                     } label: { Image(systemName: "arrow.clockwise") }
-                        .disabled(!preferences.allowsLiveActions || (chat.isLoadingCloudCatalogs && cloak.isLoadingRemoteModels) || (!preferences.allowedConnections.allowsRemoteAI && !cloak.isPairedAndConfirmed))
+                        .disabled(!preferences.allowsLiveActions || chat.isLoadingCloudCatalogs || cloak.isLoadingRemoteModels || (!preferences.allowedConnections.allowsRemoteAI && !cloak.isPairedAndConfirmed))
                         .accessibilityLabel("Refresh available models")
                 }
             }
@@ -171,6 +173,12 @@ struct ModelPickerSheet: View {
                 if cloak.isPairedAndConfirmed, cloak.remoteModels.isEmpty, preferences.allowsLiveActions {
                     _ = try? await cloak.fetchRemoteModels()
                 }
+            }
+            .confirmationDialog("Download 9.45 GB on Cellular?", isPresented: $confirmCellularDownload, titleVisibility: .visible) {
+                Button("Download Anyway") { Task { await chat.modelManager.startDownload(networkPolicy: .allowMetered) } }
+                Button("Wait for Wi-Fi", role: .cancel) {}
+            } message: {
+                Text("Inkling 2 Mini is 9.45 GB. Downloading on cellular or Low Data Mode may incur carrier charges.")
             }
         }.sensoryFeedback(.selection, trigger: pickedRoute).regentSheet(detents: [.fraction(0.82), .large])
     }
@@ -182,7 +190,18 @@ struct ModelPickerSheet: View {
         return "Paired Desktop (LAN/Tailscale) → On-Device Inkling (MLX) → Privacy-Shielded Cloud."
     }
 
-    private func selectRoute(_ route: InferenceRoute) { pickedRoute += 1; chat.requestRouteChange(route, for: threadID); dismiss() }
+    private func selectRoute(_ route: InferenceRoute) {
+        pickedRoute += 1
+        router.runAfterDismiss { chat.requestRouteChange(route, for: threadID) }
+    }
+
+    private func requestInklingDownload() {
+        if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
+            confirmCellularDownload = true
+        } else {
+            Task { await chat.modelManager.startDownload(networkPolicy: .wifiOnly) }
+        }
+    }
     private func policyBlockedLabel(_ text: String) -> some View { Label(text, systemImage: "lock.iphone").font(.regentBody(13)).foregroundStyle(Color.regentWarning) }
 
     private func modelRow(title: String, subtitle: String, badge: String?, badgeTone: Color, selected: Bool, check: String = "checkmark", action: @escaping () -> Void) -> some View {
@@ -234,16 +253,23 @@ struct ModelPickerSheet: View {
             HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Verifying SHA-256 (\(completed)/\(total)): \(file)").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true) }
         case .paused(let downloaded, _):
             RegentAdaptiveRow { Text("Paused (\(ByteFormatters.formatBytes(downloaded)) saved)").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentWarning) } trailing: {
-                Button("Resume") { Task { await chat.modelManager.startDownload() } }.buttonStyle(.bordered).controlSize(.small)
+                Button("Resume") { requestInklingDownload() }.buttonStyle(.bordered).controlSize(.small)
+            }
+        case .waitingForWiFi:
+            RegentAdaptiveRow {
+                Text("Waiting for Wi-Fi (9.45 GB)")
+                    .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentWarning)
+            } trailing: {
+                Button("Download Anyway") { confirmCellularDownload = true }.buttonStyle(.bordered).controlSize(.small)
             }
         case .failed(let message):
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 Text(message).font(.regentBody(12)).foregroundStyle(Color.regentError)
-                Button("Retry Download") { Task { await chat.modelManager.startDownload() } }.buttonStyle(.bordered).controlSize(.small)
+                Button("Retry Download") { requestInklingDownload() }.buttonStyle(.bordered).controlSize(.small)
             }
         case .notInstalled:
             RegentAdaptiveRow { Text("Offline chat · 9.45 GB download. A first install needs 13 GB free.").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) } trailing: {
-                Button("Download") { Task { await chat.modelManager.startDownload() } }.buttonStyle(.bordered).controlSize(.small).disabled(!chat.hardwareStatus.canRunOnDevice)
+                Button("Download") { requestInklingDownload() }.buttonStyle(.bordered).controlSize(.small).disabled(!chat.hardwareStatus.canRunOnDevice)
             }
         }
     }

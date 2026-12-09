@@ -96,9 +96,9 @@ struct ChatTabView: View {
                         .background(Color.regentSurface, in: Capsule())
                         .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: 1))
                     }
-                    .buttonStyle(RegentPressScaleButtonStyle()).disabled(chat.activeThread == nil)
+                    .buttonStyle(RegentPressScaleButtonStyle()).disabled(chat.activeThread == nil || chat.streamingThreadID == chat.activeThread?.id)
                     .accessibilityLabel("Choose model, \(modelTitle)").accessibilityValue(localEffort.map { "\($0.label) reasoning" } ?? "")
-                    .accessibilityHint("Choose a model or change Inkling’s reasoning effort.")
+                    .accessibilityHint(chat.streamingThreadID == chat.activeThread?.id ? "Stop generating to switch models." : "Choose a model or change Inkling’s reasoning effort.")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {

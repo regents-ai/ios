@@ -73,8 +73,10 @@ public actor RegentsWalletController {
     private var privyClient: (any Privy)?
     private var privyInitTask: Task<any Privy, Never>?
     private var cdpClient: WalletsClient?
+    private var cdpInitTask: Task<WalletsClient, any Error>?
     private var activeUser: (any PrivyUser)?
     private var cdpUser: CDPCore.User?
+    private var authEpoch: UInt64 = 0
 
     public init(config: RegentsWalletConfig) { self.config = config }
 
@@ -93,16 +95,22 @@ public actor RegentsWalletController {
     /// Restores any existing Privy + CDP wallet session on Base (no Solana account creation).
     /// Checks Privy auth state FIRST so signed-out users never spin up the Coinbase CDP client.
     public func restoreSession() async throws -> SignedInWalletSession? {
+        let epoch = authEpoch
         let privy = await ensurePrivy()
-        switch await privy.getAuthState() {
+        let authState = await privy.getAuthState()
+        guard authEpoch == epoch else { return currentSession() }
+        switch authState {
         case .authenticated(let user):
             activeUser = user
             let client = try await ensureCDPClient()
-            try await ensureCDPAuthenticated(client: client)
+            guard authEpoch == epoch else { return currentSession() }
+            try await ensureCDPAuthenticated(client: client, forceReauthenticate: false)
+            guard authEpoch == epoch else { return currentSession() }
             return makeSessionSnapshot(privyUser: user)
         default:
             activeUser = nil
             cdpUser = nil
+            if let client = cdpClient { try? await client.signOut() }
             return nil
         }
     }
@@ -154,10 +162,25 @@ public actor RegentsWalletController {
     }
 
     private func completeSignIn(user: any PrivyUser) async throws -> SignedInWalletSession {
+        authEpoch &+= 1
+        let epoch = authEpoch
+        let previousUserID = activeUser?.id
         activeUser = user
-        let client = try await ensureCDPClient()
-        try await ensureCDPAuthenticated(client: client)
-        return makeSessionSnapshot(privyUser: user)
+        do {
+            let client = try await ensureCDPClient()
+            guard authEpoch == epoch else { throw RegentsWalletError.signatureDeclined }
+            // Always force fresh CDP JWT auth on sign-in so a previous account's persisted
+            // CDP session can never be inherited by a newly signed-in user.
+            try await ensureCDPAuthenticated(client: client, forceReauthenticate: previousUserID != user.id)
+            guard authEpoch == epoch else { throw RegentsWalletError.signatureDeclined }
+            return makeSessionSnapshot(privyUser: user)
+        } catch {
+            if authEpoch == epoch {
+                activeUser = nil
+                cdpUser = nil
+            }
+            throw error
+        }
     }
 
     private func isNoPasskeyCredentialsError(_ error: any Error) -> Bool {
@@ -166,8 +189,20 @@ public actor RegentsWalletController {
     }
 
     public func signOut() async {
-        if let user = activeUser { await user.logout() }
-        if let client = cdpClient { try? await client.signOut() }
+        authEpoch &+= 1
+        let existingUser = activeUser
+        activeUser = nil
+        cdpUser = nil
+        if let user = existingUser {
+            await user.logout()
+        } else if let persistedUser = await ensurePrivy().getUser() {
+            await persistedUser.logout()
+        }
+        if let client = cdpClient {
+            try? await client.signOut()
+        } else if let client = try? await ensureCDPClient() {
+            try? await client.signOut()
+        }
         activeUser = nil
         cdpUser = nil
     }
@@ -298,26 +333,42 @@ public actor RegentsWalletController {
 
     private func ensureCDPClient() async throws -> WalletsClient {
         if let existing = cdpClient { return existing }
+        if let existingTask = cdpInitTask { return try await existingTask.value }
         let apiClient = makeAPIClient()
-        let cdpConfig = CDPCoreConfig(
-            projectId: config.cdpProjectID,
-            customAuth: CustomAuth { try await apiClient.createCDPToken() },
-            useMock: false, debugging: false,
-            basePath: "https://api.cdp.coinbase.com/platform",
-            ethereum: EthereumConfig(createOnLogin: .smart, enableSpendPermissions: false),
-            solana: nil, callbackURLScheme: "regentsmobile"
-        )
-        let client = try WalletsClient(config: cdpConfig)
-        await client.start()
-        cdpClient = client
-        cdpUser = await client.getCurrentUser()
-        return client
+        let projectID = config.cdpProjectID
+        let task = Task<WalletsClient, any Error> {
+            let cdpConfig = CDPCoreConfig(
+                projectId: projectID,
+                customAuth: CustomAuth { try await apiClient.createCDPToken() },
+                useMock: false, debugging: false,
+                basePath: "https://api.cdp.coinbase.com/platform",
+                ethereum: EthereumConfig(createOnLogin: .smart, enableSpendPermissions: false),
+                solana: nil, callbackURLScheme: "regentsmobile"
+            )
+            let client = try WalletsClient(config: cdpConfig)
+            await client.start()
+            return client
+        }
+        cdpInitTask = task
+        do {
+            let client = try await task.value
+            cdpClient = client
+            cdpInitTask = nil
+            cdpUser = await client.getCurrentUser()
+            return client
+        } catch {
+            cdpInitTask = nil
+            throw error
+        }
     }
 
-    private func ensureCDPAuthenticated(client: WalletsClient) async throws {
-        if await client.isSignedIn(), let existing = await client.getCurrentUser() {
+    private func ensureCDPAuthenticated(client: WalletsClient, forceReauthenticate: Bool) async throws {
+        if !forceReauthenticate, await client.isSignedIn(), let existing = await client.getCurrentUser() {
             cdpUser = existing
             return
+        }
+        if await client.isSignedIn() {
+            try? await client.signOut()
         }
         _ = try await client.authenticateWithJWT()
         cdpUser = await client.getCurrentUser()
@@ -327,16 +378,31 @@ public actor RegentsWalletController {
     private func awaitUserOperation(
         client: WalletsClient, userOpHash: String, smartAccount: EVMAddress
     ) async throws -> TransferExecutionResult {
+        var transientErrors = 0
         for _ in 0..<30 {
-            let status = try await client.getUserOperation(
-                GetUserOperationOptions(userOperationHash: userOpHash, evmSmartAccount: smartAccount.rawValue, network: .base)
-            )
-            switch status.status {
-            case .complete:
-                return TransferExecutionResult(userOperationHash: userOpHash, transactionHash: status.transactionHash, status: status.status.rawValue)
-            case .failed, .dropped:
-                throw RegentsWalletError.userOperationFailed(status.status.rawValue)
-            default:
+            do {
+                let status = try await client.getUserOperation(
+                    GetUserOperationOptions(userOperationHash: userOpHash, evmSmartAccount: smartAccount.rawValue, network: .base)
+                )
+                transientErrors = 0
+                switch status.status {
+                case .complete:
+                    return TransferExecutionResult(userOperationHash: userOpHash, transactionHash: status.transactionHash, status: status.status.rawValue)
+                case .failed, .dropped:
+                    throw RegentsWalletError.userOperationFailed(status.status.rawValue)
+                default:
+                    try await Task.sleep(for: .seconds(1))
+                }
+            } catch let walletErr as RegentsWalletError {
+                throw walletErr
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                transientErrors += 1
+                if transientErrors > 5 || !RegentsRetryPolicy.isTransientTransportError(error) {
+                    // Operation was already broadcast; preserve pending status instead of tricking caller into double-sending.
+                    return TransferExecutionResult(userOperationHash: userOpHash, transactionHash: nil, status: "pending")
+                }
                 try await Task.sleep(for: .seconds(1))
             }
         }

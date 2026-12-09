@@ -218,4 +218,23 @@ public struct SSEEventParser: Sendable {
         }
         return events
     }
+
+    /// Flushes any buffered trailing line / data event when the HTTP stream reaches EOF without a final blank line.
+    public mutating func finish() -> [String] {
+        var events: [String] = []
+        if !lineBuffer.isEmpty {
+            if lineBuffer.last == UInt8(ascii: "\r") { lineBuffer.removeLast() }
+            let line = String(decoding: lineBuffer, as: UTF8.self)
+            lineBuffer.removeAll(keepingCapacity: false)
+            if line.hasPrefix("data:") {
+                let value = line.dropFirst(5)
+                dataLines.append(String(value.hasPrefix(" ") ? value.dropFirst() : value))
+            }
+        }
+        if !dataLines.isEmpty {
+            events.append(dataLines.joined(separator: "\n"))
+            dataLines.removeAll(keepingCapacity: false)
+        }
+        return events
+    }
 }

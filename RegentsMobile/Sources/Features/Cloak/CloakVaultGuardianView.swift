@@ -6,6 +6,11 @@ struct CloakVaultGuardianView: View {
     @Bindable var transport: CloakCompanionTransport
     let requireBiometric: Bool
 
+    private enum GuardianOp: Equatable {
+        case syncing, verifying, openingQR, removing
+    }
+
+    @Environment(CloakCompanionStore.self) private var cloak
     @Environment(\.dismiss) private var dismiss
     @Environment(\.regentChapter) private var chapter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -13,13 +18,15 @@ struct CloakVaultGuardianView: View {
 
     @State private var storedBundle: CloakVaultGuardianBundle?
     @State private var hasUnloadedShard = false
-    @State private var isSyncing = false
-    @State private var isVerifying = false
+    @State private var activeOp: GuardianOp?
     @State private var showingRestoreQR = false
     @State private var restoreQRPayload: String?
     @State private var statusBanner: String?
     @State private var errorMessage: String?
     @State private var feedbackTicks = 0
+
+    private var isMutating: Bool { activeOp == .syncing || activeOp == .removing }
+    private var isBusy: Bool { activeOp != nil }
 
     private var health: CloakGuardianHealth { storedBundle?.health() ?? .notBackedUp }
     private var healthSymbol: String {
@@ -47,9 +54,10 @@ struct CloakVaultGuardianView: View {
             }
             .regentBackdrop(.plain).navigationTitle("Vault Guardian").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .vaultGuardian) }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .vaultGuardian).disabled(isMutating) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(isMutating) }
             }
+            .interactiveDismissDisabled(isMutating)
             .task { hasUnloadedShard = await CloakCompanionKeychain.hasStoredGuardianBundleOffMain() }
             .regentFastSheet(isPresented: $showingRestoreQR) {
                 if let restoreQRPayload, let bundle = storedBundle {
@@ -94,22 +102,25 @@ struct CloakVaultGuardianView: View {
         VStack(spacing: RegentSpacing.sm) {
             Button { Task { await syncFromMac() } } label: {
                 HStack(spacing: RegentSpacing.xs) {
-                    if isSyncing { ProgressView().tint(Color.regentOnChrome) } else { Image(systemName: "arrow.triangle.2.circlepath").font(.regentIconMedium) }
+                    if activeOp == .syncing { ProgressView().tint(Color.regentOnChrome) } else { Image(systemName: "arrow.triangle.2.circlepath").font(.regentIconMedium) }
                     Text(hasUnloadedShard || storedBundle != nil ? "Refresh Shard from Desktop" : "Sync Recovery Shard")
                 }
-            }.buttonStyle(RegentPrimaryButtonStyle()).disabled(isSyncing || !transport.isPairedAndConfirmed)
+            }.buttonStyle(RegentPrimaryButtonStyle()).disabled(isBusy || !transport.isPairedAndConfirmed)
 
             if hasUnloadedShard || storedBundle != nil {
                 Button { Task { await verifyStoredShard() } } label: {
                     HStack(spacing: RegentSpacing.xs) {
-                        if isVerifying { ProgressView().tint(Color.regentChrome) } else { Image(systemName: RegentBiometricGate.hardwareSymbol).font(.regentIconMedium) }
+                        if activeOp == .verifying { ProgressView().tint(Color.regentChrome) } else { Image(systemName: RegentBiometricGate.hardwareSymbol).font(.regentIconMedium) }
                         Text(storedBundle == nil ? "Unlock & Verify Shard" : "Verify Integrity Now")
                     }
-                }.buttonStyle(RegentSecondaryButtonStyle()).disabled(isVerifying)
+                }.buttonStyle(RegentSecondaryButtonStyle()).disabled(isBusy)
 
                 Button { Task { await openRestoreQR() } } label: {
-                    HStack(spacing: RegentSpacing.xs) { Image(systemName: "qrcode").font(.regentIconMedium); Text("Show Offline Restore QR") }
-                }.buttonStyle(RegentSecondaryButtonStyle()).disabled(isVerifying)
+                    HStack(spacing: RegentSpacing.xs) {
+                        if activeOp == .openingQR { ProgressView().tint(Color.regentChrome) } else { Image(systemName: "qrcode").font(.regentIconMedium) }
+                        Text("Show Offline Restore QR")
+                    }
+                }.buttonStyle(RegentSecondaryButtonStyle()).disabled(isBusy)
             }
         }.animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: hasUnloadedShard || storedBundle != nil)
     }
@@ -131,12 +142,8 @@ struct CloakVaultGuardianView: View {
                 RegentFactRow("Key derivation", value: "\(bundle.envelope.kdf) · \(bundle.envelope.rounds.formatted()) rounds", mono: true)
                 RegentFactRow(label: "SHA-256") { RegentCopyButton(bundle.envelopeSHA256, style: .labeled(bundle.shortChecksum)) }
             }
-            RegentHoldToConfirmButton(title: "Hold to Remove Shard", holdingTitle: "Keep Holding to Remove…", symbol: "trash", isDisabled: isSyncing || isVerifying) {
-                Task { await CloakCompanionKeychain.deleteGuardianBundleOffMain() }
-                withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
-                    storedBundle = nil; hasUnloadedShard = false; restoreQRPayload = nil
-                    statusBanner = "Removed encrypted guardian shard from this iPhone."
-                }
+            RegentHoldToConfirmButton(title: "Hold to Remove Shard", holdingTitle: "Keep Holding to Remove…", symbol: "trash", isWorking: activeOp == .removing, isDisabled: isBusy) {
+                Task { await removeStoredShard() }
             }.buttonStyle(RegentPressScaleButtonStyle())
         }.regentCard()
     }
@@ -160,35 +167,100 @@ struct CloakVaultGuardianView: View {
         }.padding(.vertical, RegentSpacing.xxs)
     }
 
-    private func runBiometricAction(reason: String, work: () async throws -> Void) async {
+    private func setStatus(_ message: String) {
+        errorMessage = nil
+        statusBanner = message
+    }
+
+    private func setError(_ message: String) {
+        statusBanner = nil
+        errorMessage = message
+    }
+
+    private func runBiometricAction(op: GuardianOp, reason: String, work: () async throws -> Void) async {
+        guard activeOp == nil else { return }
+        activeOp = op
+        defer { activeOp = nil }
         errorMessage = nil; statusBanner = nil
         do { try await RegentBiometricGate.authorize(reason: reason, required: requireBiometric); try await work() }
-        catch { errorMessage = error.localizedDescription }
+        catch { setError(error.localizedDescription) }
     }
+
     private func syncFromMac() async {
-        isSyncing = true; defer { isSyncing = false }
-        await runBiometricAction(reason: "Store your encrypted .cloakvault recovery shard in Keychain") {
-            let bundle = try await transport.fetchGuardianBundle(); try await CloakCompanionKeychain.saveGuardianBundleOffMain(bundle)
-            storedBundle = bundle; hasUnloadedShard = true; statusBanner = "Verified & sealed encrypted shard from \(bundle.deviceName)."; feedbackTicks += 1
+        await runBiometricAction(op: .syncing, reason: "Store your encrypted .cloakvault recovery shard in Keychain") {
+            let bundle = try await transport.fetchGuardianBundle()
+            try await CloakCompanionKeychain.saveGuardianBundleOffMain(bundle)
+            storedBundle = bundle
+            hasUnloadedShard = true
+            await cloak.refreshGuardianStatus()
+            setStatus("Verified & sealed encrypted shard from \(bundle.deviceName).")
+            feedbackTicks += 1
         }
     }
+
     private func verifyStoredShard() async {
-        isVerifying = true; defer { isVerifying = false }
-        await runBiometricAction(reason: "Verify your encrypted .cloakvault recovery guardian") {
-            guard let loaded = await CloakCompanionKeychain.loadGuardianBundleOffMain() else {
-                hasUnloadedShard = false; storedBundle = nil; errorMessage = "No recovery shard found in Keychain."; return
+        await runBiometricAction(op: .verifying, reason: "Verify your encrypted .cloakvault recovery guardian") {
+            switch await CloakCompanionKeychain.loadGuardianBundleOffMain() {
+            case .loaded(let loaded):
+                try loaded.verifyIntegrity()
+                storedBundle = loaded
+                hasUnloadedShard = true
+                setStatus("SHA-256 integrity verified.")
+                feedbackTicks += 1
+            case .authCancelled:
+                setError("Authentication cancelled. Your encrypted shard remains locked in Keychain.")
+            case .notFound:
+                hasUnloadedShard = false
+                storedBundle = nil
+                await cloak.refreshGuardianStatus()
+                setError("No recovery shard found in Keychain.")
+            case .corrupted(let detail):
+                setError(detail)
             }
-            try loaded.verifyIntegrity(); storedBundle = loaded; hasUnloadedShard = true; statusBanner = "SHA-256 integrity verified."; feedbackTicks += 1
         }
     }
+
     private func openRestoreQR() async {
-        isVerifying = true; defer { isVerifying = false }
-        await runBiometricAction(reason: "Display encrypted .cloakvault restore QR code") {
+        await runBiometricAction(op: .openingQR, reason: "Display encrypted .cloakvault restore QR code") {
             let bundle: CloakVaultGuardianBundle
-            if let existing = storedBundle { bundle = existing }
-            else if let loaded = await CloakCompanionKeychain.loadGuardianBundleOffMain() { storedBundle = loaded; bundle = loaded }
-            else { errorMessage = "Sync a recovery shard from your desktop first."; return }
-            restoreQRPayload = try bundle.qrRestorePayloadString(); showingRestoreQR = true
+            if let existing = storedBundle {
+                bundle = existing
+            } else {
+                switch await CloakCompanionKeychain.loadGuardianBundleOffMain() {
+                case .loaded(let loaded):
+                    storedBundle = loaded
+                    hasUnloadedShard = true
+                    bundle = loaded
+                case .authCancelled:
+                    setError("Authentication cancelled. Your encrypted shard remains locked in Keychain.")
+                    return
+                case .notFound:
+                    hasUnloadedShard = false
+                    storedBundle = nil
+                    await cloak.refreshGuardianStatus()
+                    setError("Sync a recovery shard from your desktop first.")
+                    return
+                case .corrupted(let detail):
+                    setError(detail)
+                    return
+                }
+            }
+            restoreQRPayload = try bundle.qrRestorePayloadString()
+            showingRestoreQR = true
+        }
+    }
+
+    private func removeStoredShard() async {
+        guard activeOp == nil else { return }
+        activeOp = .removing
+        defer { activeOp = nil }
+        await CloakCompanionKeychain.deleteGuardianBundleOffMain()
+        await cloak.refreshGuardianStatus()
+        withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
+            storedBundle = nil
+            hasUnloadedShard = false
+            restoreQRPayload = nil
+            setStatus("Removed encrypted guardian shard from this iPhone.")
         }
     }
 }

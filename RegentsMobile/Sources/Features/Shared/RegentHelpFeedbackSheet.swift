@@ -58,7 +58,7 @@ struct RegentHelpButton: View {
         .buttonStyle(RegentPressScaleButtonStyle())
         .accessibilityLabel("\(topic.shortTitle) help and feedback")
         .accessibilityHint("Opens help for this screen and lets you send direct feedback with an optional screenshot.")
-        .regentFastSheet(isPresented: $showingHelp) {
+        .regentFastSheet(isPresented: $showingHelp, onDismiss: { capturedScreen = nil }) {
             RegentHelpFeedbackSheet(topic: topic, initialScreenCapture: capturedScreen)
                 .environment(\.regentChapter, chapter)
         }
@@ -127,9 +127,15 @@ struct RegentHelpFeedbackSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") { dismiss() }.disabled(isSending)
                 }
             }
+        }
+        .interactiveDismissDisabled(isSending)
+        .onChange(of: feedbackText) { _, _ in
+            copiedFeedback = false
+            detectedSecretKinds = []
+            sendError = nil
         }
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
@@ -219,6 +225,7 @@ struct RegentHelpFeedbackSheet: View {
 
                 ZStack(alignment: .topLeading) {
                     TextEditor(text: $feedbackText)
+                        .disabled(isSending)
                         .font(.regentBody(15, relativeTo: .body))
                         .foregroundStyle(Color.regentProse)
                         .scrollContentBackground(.hidden)
@@ -308,6 +315,7 @@ struct RegentHelpFeedbackSheet: View {
                     .disabled(trimmedMessage.isEmpty)
 
                     Button {
+                        guard !isSending else { return }
                         Task { await submitFeedback() }
                     } label: {
                         if isSending {
@@ -349,7 +357,7 @@ struct RegentHelpFeedbackSheet: View {
                         )
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
-                    .disabled(isSending || (!hasCurrentScreenAttached && attachments.count >= RegentFeedbackSubmitter.maxDirectImages))
+                    .disabled(isSending || isImportingPhoto || (!hasCurrentScreenAttached && attachments.count >= RegentFeedbackSubmitter.maxDirectImages))
                 }
 
                 let photoTitle = isImportingPhoto ? "Adding…" : "Add Photo"
@@ -399,6 +407,7 @@ struct RegentHelpFeedbackSheet: View {
                         }
 
                         Button {
+                            guard !isSending else { return }
                             attachments.removeAll { $0.id == item.id }
                         } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -407,6 +416,7 @@ struct RegentHelpFeedbackSheet: View {
                                 .background(Color.regentBg, in: Circle())
                         }
                         .buttonStyle(.plain)
+                        .disabled(isSending)
                         .padding(RegentSpacing.xxxs)
                         .accessibilityLabel("Remove \(item.isCurrentScreen ? "current screen screenshot" : item.name)")
                     }
@@ -421,7 +431,7 @@ struct RegentHelpFeedbackSheet: View {
     private var linksSection: some View {
         RegentSection("Resources") {
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                if topic != .trioSetup {
+                if topic != .trioSetup && router.activeModal == nil {
                     Button {
                         dismiss()
                         router.present(.trioSetup)
@@ -521,6 +531,7 @@ struct RegentHelpFeedbackSheet: View {
     }
 
     private func importPhoto(_ item: PhotosPickerItem) async {
+        guard !isSending, !isImportingPhoto else { return }
         guard attachments.count < RegentFeedbackSubmitter.maxDirectImages else {
             sendError = RegentFeedbackError.tooManyImages(max: RegentFeedbackSubmitter.maxDirectImages).localizedDescription
             return
@@ -531,6 +542,10 @@ struct RegentHelpFeedbackSheet: View {
             guard let data = try await item.loadTransferable(type: Data.self),
                   let image = UIImage(data: data) else {
                 sendError = "Could not load the selected photo."
+                return
+            }
+            guard attachments.count < RegentFeedbackSubmitter.maxDirectImages else {
+                sendError = RegentFeedbackError.tooManyImages(max: RegentFeedbackSubmitter.maxDirectImages).localizedDescription
                 return
             }
             let filename = "photo-\(attachments.count + 1).jpg"
@@ -554,6 +569,7 @@ struct RegentHelpFeedbackSheet: View {
     }
 
     private func submitFeedback() async {
+        guard !isSending else { return }
         sendError = nil
         detectedSecretKinds = []
         sentReceipt = nil

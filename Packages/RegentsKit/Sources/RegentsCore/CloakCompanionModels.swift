@@ -617,7 +617,7 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
     public var amountUSDC: BaseUSDC { BaseUSDC(microUnits: amountMicroUSD) }
     public var expiresAtDate: Date? { RegentsTimestamp.parse(expiresAt) }
     public var createdAtDate: Date? { RegentsTimestamp.parse(createdAt) }
-    public func isExpired(at now: Date = Date()) -> Bool { status == .expired || (expiresAtDate.map { $0 <= now } ?? false) }
+    public func isExpired(at now: Date = Date()) -> Bool { status == .expired || (expiresAtDate.map { $0 <= now } ?? true) }
     public var destinationShortDisplay: String? { destinationAddress.map { EVMAddress($0)?.shortDisplay ?? $0 } }
 
     /// Fail-closed mobile guardrails: blocks approving a Privacy Pools v2 request with a pending ASP root

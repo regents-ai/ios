@@ -31,6 +31,7 @@ struct SignInView: View {
     @State private var submitting: SubmittingKind?
     @State private var localError: String?
     @State private var activeSheet: ActiveSheet?
+    @State private var pendingQRFromScanner: RegentUniversalQR?
     @FocusState private var identifierFocused: Bool
     @ScaledMetric(relativeTo: .title3) private var codeFieldHeight: CGFloat = 50
 
@@ -82,17 +83,27 @@ struct SignInView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button("Close") { dismiss() }.disabled(isSubmitting)
-                    RegentHelpButton(topic: .signIn)
+                    RegentHelpButton(topic: .signIn).disabled(isSubmitting)
                 }
             }
         }
+        .interactiveDismissDisabled(isSubmitting)
+        .onChange(of: wallet.isSignedIn) { _, signedIn in
+            if signedIn && !isSubmitting && activeSheet == nil { dismiss() }
+        }
         .regentFastSheet(item: $activeSheet, onDismiss: {
+            if let qr = pendingQRFromScanner {
+                pendingQRFromScanner = nil
+                routeScannedQR(qr)
+                return
+            }
             if wallet.isSignedIn { dismiss() }
         }) { sheet in
             switch sheet {
             case .qrScanner:
                 RegentUniversalQRScannerSheet(title: "Scan QR Code", subtitle: "Pair Cloak Desktop, approve a regents.sh sign-in, connect an agent, or scan a Base address.") {
-                    handleScannedQR($0)
+                    pendingQRFromScanner = $0
+                    activeSheet = nil
                 }.environment(\.regentChapter, chapter)
             case .expressFunding:
                 RegentFundingSheet(mode: .onboarding) { activeSheet = nil }.environment(\.regentChapter, chapter)
@@ -117,14 +128,14 @@ struct SignInView: View {
 
     private var instantAuthActions: some View {
         VStack(spacing: RegentSpacing.sm) {
-            Button { Task { await runAuth(.apple) { try await wallet.signInWithApple(); completeSignIn() } } } label: {
+            Button { beginAuth(.apple) { try await wallet.signInWithApple(); completeSignIn() } } label: {
                 HStack(spacing: RegentSpacing.compact) {
                     if submitting == .apple { ProgressView().tint(Color.regentOnChrome) } else { Image(systemName: "apple.logo").font(.regentIconAction) }
                     Text(submitting == .apple ? "Opening Apple Sign-In…" : "Continue with Apple")
                 }
             }.buttonStyle(RegentPrimaryButtonStyle()).disabled(isSubmitting).accessibilityHint("Signs in with your Apple Account and opens your Base smart account.")
 
-            Button { Task { await runAuth(.passkey) { try await wallet.signInWithPasskey(createIfNeeded: true); completeSignIn() } } } label: {
+            Button { beginAuth(.passkey) { try await wallet.signInWithPasskey(createIfNeeded: true); completeSignIn() } } label: {
                 HStack(spacing: RegentSpacing.compact) {
                     if submitting == .passkey { ProgressView().tint(Color.regentChrome) } else { Image(systemName: "person.badge.key.fill").font(.regentIconMedium) }
                     Text(submitting == .passkey ? "Verifying Passkey…" : "Continue with Passkey")
@@ -183,11 +194,9 @@ struct SignInView: View {
                     .background(Color.regentBg, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous)).disabled(isSubmitting)
             }.regentCard()
             Button {
-                Task {
-                    await runAuth(.otp) {
-                        if method == .email { try await wallet.verifyEmailOTP(code, email: identifier) } else { try await wallet.verifySMSOTP(code, phone: identifier) }
-                        completeSignIn()
-                    }
+                beginAuth(.otp) {
+                    if method == .email { try await wallet.verifyEmailOTP(code, email: identifier) } else { try await wallet.verifySMSOTP(code, phone: identifier) }
+                    completeSignIn()
                 }
             } label: { if submitting == .otp { ProgressView().tint(Color.regentOnChrome) } else { Text("Verify & Open Wallet") } }
                 .buttonStyle(RegentPrimaryButtonStyle()).disabled(isSubmitting || code.count != 6)
@@ -202,17 +211,32 @@ struct SignInView: View {
         #if DEBUG
         if router.previewMode != nil { localError = nil; withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) { codeSent = true }; return }
         #endif
-        await runAuth(.otp) {
+        guard submitting == nil else { return }
+        submitting = .otp
+        await runAuth(.otp, alreadyLatched: true) {
             if method == .email { try await wallet.sendEmailOTP(to: identifier) } else { try await wallet.sendSMSOTP(to: identifier) }
             withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) { codeSent = true }
         }
     }
 
-    private func runAuth(_ kind: SubmittingKind, action: () async throws -> Void) async {
+    private func beginAuth(_ kind: SubmittingKind, action: @escaping () async throws -> Void) {
         #if DEBUG
         if router.previewMode != nil { activeSheet = .expressFunding; return }
         #endif
-        localError = nil; submitting = kind; defer { submitting = nil }
+        guard submitting == nil else { return }
+        submitting = kind
+        Task { await runAuth(kind, alreadyLatched: true, action: action) }
+    }
+
+    private func runAuth(_ kind: SubmittingKind, alreadyLatched: Bool = false, action: () async throws -> Void) async {
+        #if DEBUG
+        if router.previewMode != nil { activeSheet = .expressFunding; return }
+        #endif
+        if !alreadyLatched {
+            guard submitting == nil else { return }
+            submitting = kind
+        }
+        localError = nil; defer { submitting = nil }
         do { try await action() }
         catch let e as ASAuthorizationError where e.code == .canceled { }
         catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin { }
@@ -224,8 +248,19 @@ struct SignInView: View {
     }
 
     private func completeSignIn() { if wallet.needsFirstDollarFunding { activeSheet = .expressFunding } else { dismiss() } }
-    private func handleScannedQR(_ qr: RegentUniversalQR) {
-        dismiss(); if let onScannedQR { onScannedQR(qr) } else { router.handleScannedQR(qr, wallet: wallet, cloak: cloak) }
+    private func routeScannedQR(_ qr: RegentUniversalQR) {
+        if let onScannedQR { dismiss(); onScannedQR(qr); return }
+        switch qr {
+        case .regentsAuth(let auth) where !wallet.isSignedIn:
+            // Stay inside SignInView so the user can sign in first instead of being dismissed out.
+            router.showToast("Sign in on iPhone first to approve \(auth.originHost).")
+        case .basePayment(let payment) where !wallet.isSignedIn:
+            router.pendingScannedPaymentQR = payment
+            router.showToast("Sign in on iPhone first to send Base USDC.")
+        default:
+            dismiss()
+            router.handleScannedQR(qr, wallet: wallet, cloak: cloak)
+        }
     }
 }
 

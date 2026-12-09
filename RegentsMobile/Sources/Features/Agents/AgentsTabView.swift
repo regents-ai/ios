@@ -101,7 +101,14 @@ struct AgentsTabView: View {
                     let trimmed = String(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxAgentNameLength))
                     agentToRename = nil
                     guard !trimmed.isEmpty else { return }
-                    Task { try? await agentsStore.renameAgent(id: target.id, name: trimmed) }
+                    Task {
+                        do {
+                            try await agentsStore.renameAgent(id: target.id, name: trimmed)
+                            router.showToast("Renamed agent to \(trimmed).")
+                        } catch {
+                            router.errorMessage = error.localizedDescription
+                        }
+                    }
                 }
             }
         }
@@ -152,7 +159,16 @@ struct AgentsTabView: View {
                                 onSpendGuardrails: { router.present(.spendPolicy(wallet.spendPolicy(for: agent))) },
                                 onRename: { renameDraft = agent.name; agentToRename = agent },
                                 allowsChanges: router.allowsLiveActions,
-                                onRemove: { Task { try? await agentsStore.removeAgent(id: agent.id) } }
+                                onRemove: {
+                                    Task {
+                                        do {
+                                            try await agentsStore.removeAgent(id: agent.id)
+                                            router.showToast("Removed \(agent.name).")
+                                        } catch {
+                                            router.errorMessage = error.localizedDescription
+                                        }
+                                    }
+                                }
                             )
                             .equatable()
                             .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.xs, trailing: RegentSpacing.md))
@@ -184,6 +200,10 @@ struct AgentsTabView: View {
             .listStyle(.plain).regentGroupedList(.glows)
             .refreshable {
                 guard wallet.isSignedIn, router.allowsLiveActions else { return }
+                guard wallet.isExternalNetworkAllowed else {
+                    router.showToast("Local-Only mode is active. Allow connections in Settings to refresh agents.")
+                    return
+                }
                 guard model.networkMonitor.posture.isOnline else {
                     router.showToast("You’re offline. Showing saved agents.")
                     return
@@ -528,6 +548,7 @@ private struct PairAgentSheet: View {
     @Environment(\.dismiss) private var dismiss; @Environment(\.regentChapter) private var chapter; @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var name = ""; @State private var kind: AgentKind = .muse; @State private var paired = false; @State private var issued: PairingCodeIssued?
     @State private var expired = false; @State private var status: PairingCodeStatus?; @State private var isWorking = false; @State private var localError: String?
+    @State private var discardedOnClose = false
 
     private var step: Int { paired ? 3 : (issued == nil ? 1 : 2) }
     private var pairingCommand: String? {
@@ -597,11 +618,11 @@ private struct PairAgentSheet: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button(paired ? "Done" : "Cancel") {
-                        if !paired, let code = issued?.code { Task { await agentsStore.discardAgentPairing(code: code) } }
+                        discardPendingCodeIfNeeded()
                         dismiss()
                     }
                     .disabled(isWorking)
-                    RegentHelpButton(topic: .agents)
+                    RegentHelpButton(topic: .agents).disabled(isWorking)
                 }
                 if paired {
                     ToolbarItem(placement: .confirmationAction) {
@@ -609,10 +630,23 @@ private struct PairAgentSheet: View {
                     }
                 }
             }
-            .task(id: issued.flatMap(expiry)) { guard let issued, let deadline = expiry(issued) else { return }; expired = false; do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }; expired = true }
+            .interactiveDismissDisabled(isWorking)
+            .onDisappear { discardPendingCodeIfNeeded() }
+            .task(id: issued.flatMap(expiry)) {
+                guard let issued, let deadline = expiry(issued) else { return }
+                expired = false
+                while !Task.isCancelled && !paired {
+                    let remaining = deadline.timeIntervalSinceNow
+                    if remaining <= 0 {
+                        if !paired && !isWorking { expired = true }
+                        return
+                    }
+                    do { try await Task.sleep(for: .seconds(min(remaining, 15))) } catch { return }
+                }
+            }
             .task(id: issued?.code) {
                 guard let issued else { return }
-                while !Task.isCancelled {
+                while !Task.isCancelled && !paired {
                     if let deadline = expiry(issued), deadline <= .now { break }
                     if let next = try? await agentsStore.pollAgentPairing(code: issued.code) { status = next; if next.status == .awaitingConfirmation || next.status == .gone { break } }
                     try? await Task.sleep(for: .seconds(2))
@@ -621,11 +655,22 @@ private struct PairAgentSheet: View {
         }.sensoryFeedback(.success, trigger: paired).regentSheet()
     }
 
+    private func discardPendingCodeIfNeeded() {
+        guard !paired, !discardedOnClose, let code = issued?.code else { return }
+        discardedOnClose = true
+        Task { await agentsStore.discardAgentPairing(code: code) }
+    }
+
     private func issueCode() async {
+        guard !isWorking else { return }
         localError = nil; isWorking = true; defer { isWorking = false }
-        do { issued = try await agentsStore.startAgentPairing(name: name.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind) } catch { localError = error.localizedDescription }
+        do {
+            discardedOnClose = false
+            issued = try await agentsStore.startAgentPairing(name: name.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind)
+        } catch { localError = error.localizedDescription }
     }
     private func confirm(code: String) async {
+        guard !isWorking else { return }
         if let issued, let deadline = expiry(issued), deadline <= .now { expired = true; return }
         localError = nil; isWorking = true; defer { isWorking = false }
         do { _ = try await agentsStore.confirmAgentPairing(code: code); paired = true } catch { localError = error.localizedDescription }
@@ -646,7 +691,7 @@ private struct AddAgentAddressSheet: View {
                     ))
                     Picker("Kind", selection: $kind) { ForEach(AgentKind.allCases) { Text($0.displayName).tag($0) } }
                     TextField("0x… Base Wallet Address", text: $addressText).font(.regentMono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                }
+                }.disabled(isSubmitting)
                 if let localError { RegentSection { Text(localError).font(.regentBody(13)).foregroundStyle(Color.regentError) } }
                 RegentSection {
                     Button { Task { await addAgent() } } label: { if isSubmitting { ProgressView() } else { Text("Add Agent").frame(maxWidth: .infinity) } }
@@ -655,14 +700,16 @@ private struct AddAgentAddressSheet: View {
             }.regentGroupedList(.plain).navigationTitle("Add Base Address").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
-                    RegentHelpButton(topic: .agents)
+                    Button("Cancel") { dismiss() }.disabled(isSubmitting)
+                    RegentHelpButton(topic: .agents).disabled(isSubmitting)
                 }
             }
+            .interactiveDismissDisabled(isSubmitting)
         }.regentSheet(detents: [.medium, .large])
     }
     private func addAgent() async {
-        guard let addr = EVMAddress(addressText) else { return }; localError = nil; isSubmitting = true; defer { isSubmitting = false }
+        guard !isSubmitting, let addr = EVMAddress(addressText) else { return }
+        localError = nil; isSubmitting = true; defer { isSubmitting = false }
         do { _ = try await agentsStore.addAgent(name: name.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, address: addr); dismiss() } catch { localError = error.localizedDescription }
     }
 }
