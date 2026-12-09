@@ -515,6 +515,7 @@ public struct CloakLocalWalletsSummary: Codable, Sendable, Equatable {
 public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
     case arcBridge = "arc_bridge", shieldedWithdrawal = "shielded_withdrawal", spendCapOverride = "spend_cap_override", walletTransfer = "wallet_transfer"
     case railgunShielded = "railgun_shielded", privacyPoolsV2 = "privacy_pools_v2", zkapiCredential = "zkapi_credential", pqFrameTx = "pq_frame_tx"
+    case taskmarketAction = "taskmarket_action"
 
     public var label: String {
         switch self {
@@ -526,6 +527,7 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
         case .privacyPoolsV2: "Privacy Pools v2"
         case .zkapiCredential: "zkAPI Anon Credential"
         case .pqFrameTx: "Post-Quantum Frame"
+        case .taskmarketAction: "Taskmarket Action"
         }
     }
 
@@ -539,13 +541,14 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
         case .privacyPoolsV2: "drop.halffull"
         case .zkapiCredential: "key.viewfinder"
         case .pqFrameTx: "atom"
+        case .taskmarketAction: "briefcase.fill"
         }
     }
 
     public var isPrivateMoneyRail: Bool {
         switch self {
         case .shieldedWithdrawal, .railgunShielded, .privacyPoolsV2, .zkapiCredential, .pqFrameTx: true
-        case .arcBridge, .spendCapOverride, .walletTransfer: false
+        case .arcBridge, .spendCapOverride, .walletTransfer, .taskmarketAction: false
         }
     }
 }
@@ -915,18 +918,20 @@ public struct CloakTaskmarketTask: Codable, Identifiable, Sendable, Equatable, H
     public let progress: Double?
     public let canCancel, canAccept: Bool
     public let createdAt: String
-    public let expiresAt, txHash, detail: String?
+    public let expiresAt, txHash, detail, pendingApprovalId, opKind: String?
 
     public init(
         id: String, title: String, requester: String, status: String,
         rewardMicroUSD: UInt64? = nil, formattedRewardUSD: String? = nil,
         progress: Double? = nil, canCancel: Bool = false, canAccept: Bool = false,
-        createdAt: String, expiresAt: String? = nil, txHash: String? = nil, detail: String? = nil
+        createdAt: String, expiresAt: String? = nil, txHash: String? = nil, detail: String? = nil,
+        pendingApprovalId: String? = nil, opKind: String? = nil
     ) {
         self.id = id; self.title = title; self.requester = requester; self.status = status
         self.rewardMicroUSD = rewardMicroUSD; self.formattedRewardUSD = formattedRewardUSD
         self.progress = progress; self.canCancel = canCancel; self.canAccept = canAccept
         self.createdAt = createdAt; self.expiresAt = expiresAt; self.txHash = txHash; self.detail = detail
+        self.pendingApprovalId = pendingApprovalId; self.opKind = opKind
     }
 
     public init(from decoder: any Decoder) throws {
@@ -944,6 +949,45 @@ public struct CloakTaskmarketTask: Codable, Identifiable, Sendable, Equatable, H
         expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt)
         txHash = try c.decodeIfPresent(String.self, forKey: .txHash)
         detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        pendingApprovalId = try c.decodeIfPresent(String.self, forKey: .pendingApprovalId)
+        opKind = try c.decodeIfPresent(String.self, forKey: .opKind)
+    }
+
+    public var pendingApprovalUUID: UUID? {
+        guard let raw = pendingApprovalId?.trimmedOrNil else { return nil }
+        return UUID(uuidString: raw)
+    }
+
+    public var displayOpKindLabel: String? {
+        guard let raw = opKind?.trimmedOrNil else { return nil }
+        switch raw {
+        case "claimTask": return "Claim Task"
+        case "submitWork": return "Submit Work"
+        case "forfeitClaim": return "Forfeit Claim"
+        case "releaseTask": return "Release Task"
+        case "declineHire": return "Decline Hire"
+        case "createTask": return "Create Task"
+        case "acceptSubmission": return "Accept Submission"
+        case "acceptSubmissions": return "Accept Submissions"
+        case "requestRevision": return "Request Revision"
+        case "rejectDelivery": return "Reject Delivery"
+        case "rejectSubmission": return "Reject Submission"
+        case "settleTask": return "Settle Task"
+        case "refundExpired": return "Refund Expired"
+        case "requesterTimeout": return "Requester Timeout"
+        case "cancelTask": return "Cancel Task"
+        case "rateTask": return "Rate Task"
+        case "setWithdrawalAddress": return "Withdrawal Address"
+        case "withdraw": return "Withdraw"
+        default:
+            var out = ""
+            for ch in raw {
+                if ch == "_" { out.append(" ") }
+                else if ch.isUppercase, !out.isEmpty, out.last != " " { out.append(" "); out.append(ch) }
+                else { out.append(ch) }
+            }
+            return out.capitalized
+        }
     }
 
     public var clampedProgress: Double? {
@@ -1052,6 +1096,12 @@ public struct CloakTaskmarketStatus: Codable, Sendable, Equatable {
         activeTasks.filter { $0.status == "offered" || $0.canAccept }.count
     }
 
+    public var settlementAssetSymbol: String {
+        if settlement.localizedCaseInsensitiveContains("OUSD") { return "OUSD" }
+        if settlement.localizedCaseInsensitiveContains("USDC") { return "USDC" }
+        return ""
+    }
+
     public var statusLabel: String {
         switch status {
         case "running": "Running"; case "starting": "Starting"; case "stopping": "Stopping"
@@ -1109,7 +1159,7 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
         if let tm = taskmarket {
             fields.append(contentsOf: [tm.formattedEarnedUSD ?? "", tm.formattedPendingUSD ?? "", tm.settlement, tm.activeModel ?? "", tm.detail])
             for t in tm.activeTasks {
-                fields.append(contentsOf: [t.title, t.requester, t.formattedRewardUSD ?? "", t.detail ?? ""])
+                fields.append(contentsOf: [t.title, t.requester, t.formattedRewardUSD ?? "", t.detail ?? "", t.txHash ?? "", t.pendingApprovalId ?? "", t.opKind ?? ""])
             }
         }
         for field in fields {
@@ -1133,9 +1183,9 @@ public struct CloakControlEarnRequest: Codable, Sendable, Equatable {
 }
 
 public struct CloakControlTaskmarketRequest: Codable, Sendable, Equatable {
-    public let action: String
+    public let action: String?
     public let autoAccept: Bool?
-    public init(action: String, autoAccept: Bool? = nil) { self.action = action; self.autoAccept = autoAccept }
+    public init(action: String? = nil, autoAccept: Bool? = nil) { self.action = action; self.autoAccept = autoAccept }
 }
 
 public struct CloakControlTaskmarketTaskActionRequest: Codable, Sendable, Equatable {
@@ -1150,7 +1200,7 @@ public struct CloakTaskmarketTasksPage: Codable, Sendable, Equatable {
 
     public func validateRedaction() throws {
         for t in tasks {
-            for field in [t.title, t.requester, t.formattedRewardUSD ?? "", t.detail ?? ""] {
+            for field in [t.title, t.requester, t.formattedRewardUSD ?? "", t.detail ?? "", t.txHash ?? "", t.pendingApprovalId ?? "", t.opKind ?? ""] {
                 if let first = SecretTripwire.scan(field).first { throw CloakCompanionValidationError.redactionViolation(first.kind) }
                 let lower = field.lowercased()
                 if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("c:\\users\\") || lower.contains("file://") {

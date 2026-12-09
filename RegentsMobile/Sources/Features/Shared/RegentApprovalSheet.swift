@@ -63,6 +63,10 @@ struct RegentApprovalSheet: View {
                         calloutRow("lock.shield.fill", color: .regentSuccess,
                                    text: "Hardware \(RegentBiometricGate.hardwareLabel) co-signs only this single-use private-money intent. Shielded notes and spending keys never leave Cloak Desktop.",
                                    card: false)
+                    } else if case .cloakRemote(let r) = target, r.kind == .taskmarketAction {
+                        calloutRow("lock.shield.fill", color: .regentSuccess,
+                                   text: "Hardware \(RegentBiometricGate.hardwareLabel) co-signs only this single-use Taskmarket operation. Wallet keys stay sealed inside Cloak Desktop’s OS vault.",
+                                   card: false)
                     } else if !target.isCloak {
                         calloutRow("lock.shield.fill", color: .regentSuccess, text: "Approving signs in only this single session. Your Base Smart Account keys never leave your iPhone.", card: false)
                     }
@@ -114,7 +118,8 @@ struct RegentApprovalSheet: View {
                 statusPill(expired: expired)
             }.frame(maxWidth: .infinity)
         case .cloakRemote(let r):
-            let mineralTone: YukonTileTone = slidePhase == .confirmed ? .forest : (denied || expired ? .crimson : (r.kind.isPrivateMoneyRail ? .amethyst : .ochre))
+            let defaultTone: YukonTileTone = r.kind.isPrivateMoneyRail ? .amethyst : (r.kind == .taskmarketAction ? .cobalt : .ochre)
+            let mineralTone: YukonTileTone = slidePhase == .confirmed ? .forest : (denied || expired ? .crimson : defaultTone)
             VStack(alignment: .leading, spacing: RegentSpacing.sm) {
                 HStack(alignment: .top, spacing: RegentSpacing.sm) {
                     VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {

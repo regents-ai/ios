@@ -459,7 +459,7 @@ final class CloakCompanionTransport {
         try st.validateRedaction(); applyControlStatus(st); return st
     }
 
-    func setTaskmarketWorker(action: String, autoAccept: Bool? = nil) async throws -> CloakRemoteControlStatus {
+    func setTaskmarketWorker(action: String? = nil, autoAccept: Bool? = nil) async throws -> CloakRemoteControlStatus {
         let st: CloakRemoteControlStatus = try await requestJSON(
             method: "POST",
             path: "control/taskmarket",
@@ -763,9 +763,11 @@ final class CloakCompanionTransport {
 
     private func validateHTTPStatus(_ status: Int, data: Data, expectedStatuses: ClosedRange<Int>, notFoundMessage: String?) throws {
         guard !expectedStatuses.contains(status) else { return }
-        struct ErrorPayload: Decodable { let error, message: String? }
+        struct ErrorPayload: Decodable { let error, message, detail: String? }
         let payload = try? RegentsJSON.decode(ErrorPayload.self, from: data)
-        let detail = payload?.error ?? payload?.message
+        let detail = [payload?.message, payload?.detail, payload?.error]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
         switch status {
         case 401: disconnectLocally(); throw CloakCompanionTransportError.unauthorized
         case 403: throw CloakCompanionTransportError.forbidden(detail ?? "Cloak rejected this request due to security checks.")

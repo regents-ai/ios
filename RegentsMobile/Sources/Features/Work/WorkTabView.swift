@@ -56,6 +56,7 @@ struct WorkTabView: View {
 
     private var control: CloakRemoteControlStatus? { cloak.controlStatus }
     private var isLocalOnlyLocked: Bool { control?.securityProfile == .localOnly }
+    private var isTaskmarketProfileBlocked: Bool { control?.securityProfile != .privateCloud }
 
     var body: some View {
         NavigationStack {
@@ -512,7 +513,7 @@ struct WorkTabView: View {
                 taskmarketWorkerCard(tm)
                 if !tm.activeTasks.isEmpty {
                     ForEach(tm.activeTasks) { task in
-                        taskmarketJobCard(task)
+                        taskmarketJobCard(task, settlementAsset: tm.settlementAssetSymbol)
                     }
                 }
             } else {
@@ -529,7 +530,8 @@ struct WorkTabView: View {
         default: .regentTextMuted
         }
         let start = !tm.isRunning
-        let controlDisabled = isBusy || !router.allowsLiveActions || (!tm.canControl && !tm.isRunning) || (start && isLocalOnlyLocked)
+        let controlDisabled = isBusy || !router.allowsLiveActions || (!tm.canControl && !tm.isRunning) || (start && isTaskmarketProfileBlocked)
+        let autoClaimToggleDisabled = isBusy || !router.allowsLiveActions || (!tm.autoAccept && (!tm.canControl || isTaskmarketProfileBlocked))
 
         return VStack(alignment: .leading, spacing: RegentSpacing.sm) {
             RegentAdaptiveRow(alignment: .top, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
@@ -586,15 +588,21 @@ struct WorkTabView: View {
                     get: { tm.autoAccept },
                     set: { next in
                         commandCount += 1
-                        runRemote { _ = try await cloak.setTaskmarketWorker(action: tm.isRunning ? "resume" : "pause", autoAccept: next) }
+                        runRemote { _ = try await cloak.setTaskmarketWorker(action: "configure", autoAccept: next) }
                     }
                 )) {
-                    Text("Auto-accept jobs")
-                        .font(.regentMedium(13, relativeTo: .footnote))
-                        .foregroundStyle(Color.regentChrome)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Auto-claim eligible jobs")
+                            .font(.regentMedium(13, relativeTo: .footnote))
+                            .foregroundStyle(Color.regentChrome)
+                        Text("Within desktop fee cap · never auto-funds escrow or withdraws")
+                            .font(.regentBody(11, relativeTo: .caption2))
+                            .foregroundStyle(Color.regentTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .regentAccentTint()
-                .disabled(isBusy || !router.allowsLiveActions || !tm.canControl || isLocalOnlyLocked)
+                .disabled(autoClaimToggleDisabled)
             } trailing: {
                 if tm.canControl || tm.isRunning {
                     Button {
@@ -621,7 +629,7 @@ struct WorkTabView: View {
         .regentCard(padding: RegentSpacing.content)
     }
 
-    private func taskmarketJobCard(_ task: CloakTaskmarketTask) -> some View {
+    private func taskmarketJobCard(_ task: CloakTaskmarketTask, settlementAsset: String) -> some View {
         let statusTone: Color = switch task.status {
         case "running", "verifying": chapter.key
         case "offered": .regentWarning
@@ -629,8 +637,10 @@ struct WorkTabView: View {
         case "failed", "cancelled", "expired": .regentError
         default: .regentTextMuted
         }
-        let rewardText = preferences.hideBalances ? "••••" : "\(task.displayRewardUSD) USDC"
+        let formattedReward = settlementAsset.isEmpty ? task.displayRewardUSD : "\(task.displayRewardUSD) \(settlementAsset)"
+        let rewardText = preferences.hideBalances ? "••••" : formattedReward
         let stackHeader = typeSize.isAccessibilitySize || rewardText.count > 15
+        let matchingApproval = task.pendingApprovalUUID.flatMap { id in cloak.pendingApprovals.first(where: { $0.id == id }) }
 
         return VStack(alignment: .leading, spacing: RegentSpacing.sm) {
             Group {
@@ -671,13 +681,49 @@ struct WorkTabView: View {
                 }
             }
 
-            if task.canAccept || task.canCancel {
+            if matchingApproval != nil || task.canAccept || task.canCancel {
                 HStack(spacing: RegentSpacing.compact) {
-                    if task.canAccept {
-                        let disabled = isBusy || !router.allowsLiveActions || isLocalOnlyLocked
+                    if let matchingApproval {
                         Button {
                             commandCount += 1
-                            runRemote { _ = try await cloak.performTaskmarketTaskAction(taskID: task.id, action: "accept") }
+                            router.present(.cloakRemoteApproval(matchingApproval))
+                        } label: {
+                            Label("Approve with \(RegentBiometricGate.hardwareLabel)", systemImage: RegentBiometricGate.hardwareSymbol)
+                                .font(.regentSemiBold(13, relativeTo: .footnote))
+                                .foregroundStyle(Color.yukonOnMineral)
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .background(YukonTileTone.cobalt.topColor, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                        }
+                        .buttonStyle(RegentPressScaleButtonStyle())
+                        .disabled(isBusy || !router.allowsLiveActions || isTaskmarketProfileBlocked)
+                        .opacity((isBusy || !router.allowsLiveActions || isTaskmarketProfileBlocked) ? 0.45 : 1)
+
+                        if task.canCancel {
+                            Button {
+                                pendingConfirm = .cancelTask(task)
+                            } label: {
+                                Text("Cancel")
+                                    .font(.regentSemiBold(13, relativeTo: .footnote))
+                                    .foregroundStyle(Color.regentError)
+                                    .padding(.horizontal, RegentSpacing.sm)
+                                    .frame(minHeight: 38)
+                                    .background(Color.regentTintFill(Color.regentError), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                            }
+                            .buttonStyle(RegentPressScaleButtonStyle())
+                            .disabled(isBusy || !router.allowsLiveActions)
+                        }
+                    } else if task.canAccept {
+                        let disabled = isBusy || !router.allowsLiveActions || isTaskmarketProfileBlocked
+                        Button {
+                            commandCount += 1
+                            runRemote {
+                                let updated = try await cloak.performTaskmarketTaskAction(taskID: task.id, action: "accept")
+                                let approvals = (try? await cloak.fetchPendingApprovals()) ?? cloak.pendingApprovals
+                                if let approvalID = updated.taskmarket?.activeTasks.first(where: { $0.id == task.id })?.pendingApprovalUUID,
+                                   let approval = approvals.first(where: { $0.id == approvalID }) {
+                                    router.present(.cloakRemoteApproval(approval))
+                                }
+                            }
                         } label: {
                             Text("Accept Job")
                                 .font(.regentSemiBold(13, relativeTo: .footnote))
@@ -724,6 +770,14 @@ struct WorkTabView: View {
 
     private func taskHeaderLeading(_ task: CloakTaskmarketTask) -> some View {
         VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+            if let opLabel = task.displayOpKindLabel {
+                Text(opLabel)
+                    .font(.regentMono(10, relativeTo: .caption2))
+                    .foregroundStyle(YukonTileTone.cobalt.topColor)
+                    .padding(.horizontal, RegentSpacing.xs)
+                    .padding(.vertical, 2)
+                    .background(Color.regentTintFill(YukonTileTone.cobalt.topColor), in: Capsule())
+            }
             Text(task.title)
                 .font(.regentSemiBold(15, relativeTo: .callout))
                 .foregroundStyle(Color.regentChrome)
@@ -781,7 +835,7 @@ struct WorkTabView: View {
                     .padding(.vertical, RegentSpacing.xxs)
                     .background(Color.regentTrack, in: Capsule())
             }
-            Text("Connects to Cloak Desktop’s Taskmarket worker so your laptop can pick up, execute, and settle Base USDC agent jobs — with remote start/stop, offer approvals, and live progress right here.")
+            Text("Connects to Cloak Desktop’s Taskmarket engine so your laptop can claim, execute, and settle Base USDC & Tempo OUSD agent jobs — with remote start/stop, Face ID approvals, and live progress right here.")
                 .font(.regentBody(13, relativeTo: .footnote))
                 .foregroundStyle(Color.regentTextMuted)
                 .fixedSize(horizontal: false, vertical: true)

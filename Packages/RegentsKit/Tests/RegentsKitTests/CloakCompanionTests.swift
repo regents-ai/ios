@@ -613,9 +613,10 @@ struct CloakCompanionTests {
         #expect(String(data: lockData, encoding: .utf8)?.contains("\"securityProfile\":\"localOnly\"") == true)
     }
 
-    @Test("CloakRemoteControlStatus decodes optional Taskmarket contract, aggregates earnings, clamps progress, and enforces redaction")
+    @Test("CloakRemoteControlStatus decodes shared Golden JSON Taskmarket contract, opKind, pendingApprovalId, Tempo OUSD, taskmarket_action approval, and redaction")
     func taskmarketContractAndRedaction() throws {
-        let json = """
+        // Exact shared Golden JSON fixture aligned 1:1 with Cloak Desktop (macOS/Windows/Linux handoff server)
+        let goldenJSON = """
         {
           "version": 1,
           "platform": "macos",
@@ -632,11 +633,21 @@ struct CloakCompanionTests {
                 "canControl": true,
                 "activeModel": "Qwen 3.8 27B",
                 "pausedByQoS": false,
-                "requestsServed": 48,
+                "requestsServed": 42,
                 "earnedMicroUSD": 3400000,
                 "formattedEarnedUSD": "$3.40",
                 "settlement": "0% Regents cut · EigenLayer",
-                "detail": "Serving idle compute"
+                "detail": "Serving idle compute (0% Regents cut)"
+              },
+              {
+                "id": "antseed",
+                "name": "Antseed",
+                "status": "coming_soon",
+                "canControl": false,
+                "pausedByQoS": false,
+                "requestsServed": 0,
+                "settlement": "P2P USDC on Base",
+                "detail": "Peer-to-peer AI inference marketplace"
               }
             ]
           },
@@ -647,7 +658,7 @@ struct CloakCompanionTests {
             "autoAccept": false,
             "pausedByQoS": false,
             "activeTaskCount": 1,
-            "queuedTaskCount": 3,
+            "queuedTaskCount": 1,
             "completedTaskCount": 14,
             "totalEarnedMicroUSD": 42500000,
             "formattedEarnedUSD": "$42.50",
@@ -655,29 +666,31 @@ struct CloakCompanionTests {
             "formattedPendingUSD": "$12.00",
             "settlement": "Base USDC · x402",
             "activeModel": "Qwen 3.8 27B",
-            "detail": "Listening for Base USDC tasks",
+            "detail": "1 active · 1 awaiting approval · Base USDC",
             "activeTasks": [
               {
-                "id": "tm_9f8e7d6c",
-                "title": "Summarize benchmark logs & verify checksums",
+                "id": "6f9619ff-8b86-d011-b42d-00cf4fc964ff",
+                "title": "Claim task TM-8942 (csv-normalization)",
                 "requester": "daydreams-ops",
-                "status": "running",
-                "rewardMicroUSD": 2500000,
-                "formattedRewardUSD": "$2.50",
-                "progress": 1.42,
+                "status": "offered",
+                "rewardMicroUSD": 4500000,
+                "formattedRewardUSD": "$4.50",
+                "progress": null,
                 "canCancel": true,
-                "canAccept": false,
-                "createdAt": "1970-01-01T00:00:00Z",
-                "expiresAt": "2026-12-09T20:10:00Z",
+                "canAccept": true,
+                "createdAt": "2026-12-09T19:40:00Z",
+                "expiresAt": "2026-12-09T19:55:00Z",
                 "txHash": null,
-                "detail": "Running locally via Cloak worker"
+                "detail": "Awaiting approval · fee cap $0.05",
+                "pendingApprovalId": "A1100000-0000-0000-0000-000000000042",
+                "opKind": "claimTask"
               }
             ]
           },
           "updatedAt": "2026-12-09T19:55:00Z"
         }
         """
-        let status = try JSONDecoder().decode(CloakRemoteControlStatus.self, from: Data(json.utf8))
+        let status = try JSONDecoder().decode(CloakRemoteControlStatus.self, from: Data(goldenJSON.utf8))
         try status.validateRedaction()
         #expect(status.combinedEarnedUSDC.microUnits == 45_900_000)
         #expect(status.combinedEarnedUSDC.formattedUSD == "$45.90")
@@ -685,18 +698,66 @@ struct CloakCompanionTests {
         #expect(tm.isRunning)
         #expect(tm.displayEarnedUSD == "$42.50")
         #expect(tm.displayPendingUSD == "$12.00")
+        #expect(tm.settlementAssetSymbol == "USDC")
+        #expect(tm.offeredTaskCount == 1)
         #expect(tm.activeTasks.count == 1)
-        #expect(tm.activeTasks[0].clampedProgress == 1.0)
-        #expect(tm.activeTasks[0].parsedCreatedDate == nil)
+        #expect(tm.activeTasks[0].pendingApprovalUUID == UUID(uuidString: "A1100000-0000-0000-0000-000000000042"))
+        #expect(tm.activeTasks[0].displayOpKindLabel == "Claim Task")
+        #expect(tm.activeTasks[0].parsedCreatedDate != nil)
         #expect(tm.activeTasks[0].parsedExpiresDate != nil)
 
-        // Control request wire format matches Taskmarket companion contract
-        let workerData = try JSONEncoder().encode(CloakControlTaskmarketRequest(action: "start", autoAccept: true))
+        // Tempo OUSD rail + progress clamping + epoch-zero timestamp guard
+        let tempoStatus = CloakTaskmarketStatus(
+            status: "running", settlement: "Tempo OUSD · MPP",
+            activeTasks: [
+                CloakTaskmarketTask(
+                    id: "tm-tempo-1", title: "Submit work", requester: "tempo-ops", status: "running",
+                    progress: 1.42, createdAt: "1970-01-01T00:00:00Z", opKind: "submitWork"
+                )
+            ]
+        )
+        #expect(tempoStatus.settlementAssetSymbol == "OUSD")
+        #expect(tempoStatus.activeTasks[0].clampedProgress == 1.0)
+        #expect(tempoStatus.activeTasks[0].parsedCreatedDate == nil)
+        #expect(tempoStatus.activeTasks[0].displayOpKindLabel == "Submit Work")
+
+        // Taskmarket biometric approval kind decodes cleanly from /v1/approvals/pending
+        let approvalJSON = """
+        {
+          "approvals": [
+            {
+              "id": "A1100000-0000-0000-0000-000000000042",
+              "kind": "taskmarket_action",
+              "title": "Claim task TM-8942",
+              "summary": "Authorize fee cap $0.05 on Base USDC · x402",
+              "amountMicroUSD": 50000,
+              "formattedAmount": "$0.05 USDC",
+              "sourceRail": "taskmarket",
+              "destinationRail": "base",
+              "reason": "Financial Taskmarket action requires Face ID",
+              "deviceName": "Sean's Mac Studio",
+              "status": "pending",
+              "createdAt": "2026-12-09T19:40:00Z",
+              "expiresAt": "2026-12-09T19:55:00Z",
+              "challengeNonce": "tm-nonce-1"
+            }
+          ]
+        }
+        """
+        let decodedApprovals = try JSONDecoder().decode(CloakPendingApprovalsResponse.self, from: Data(approvalJSON.utf8))
+        #expect(decodedApprovals.approvals.count == 1)
+        #expect(decodedApprovals.approvals[0].kind == .taskmarketAction)
+        #expect(decodedApprovals.approvals[0].kind.label == "Taskmarket Action")
+        #expect(!decodedApprovals.approvals[0].kind.isPrivateMoneyRail)
+
+        // Control request wire format supports configure + omitted action + start/stop + task actions
+        let configData = try JSONEncoder().encode(CloakControlTaskmarketRequest(action: "configure", autoAccept: true))
         let taskActionData = try JSONEncoder().encode(CloakControlTaskmarketTaskActionRequest(action: "accept"))
-        #expect(String(data: workerData, encoding: .utf8)?.contains("\"autoAccept\":true") == true)
+        #expect(String(data: configData, encoding: .utf8)?.contains("\"action\":\"configure\"") == true)
+        #expect(String(data: configData, encoding: .utf8)?.contains("\"autoAccept\":true") == true)
         #expect(String(data: taskActionData, encoding: .utf8)?.contains("\"action\":\"accept\"") == true)
 
-        // Redaction blocks local filesystem paths and secrets inside task titles/details
+        // Redaction blocks local filesystem paths and secrets inside task titles/details/opKind
         let leakyTask = CloakTaskmarketTask(
             id: "tm_bad", title: "Inspect /Users/sean/private/keys.json", requester: "ops", status: "running",
             createdAt: "2026-12-09T19:40:00Z"

@@ -39,9 +39,10 @@ final class CloakCompanionStore {
     func fetchRemoteModels() async throws -> [CloakMeshModel] { try await transport.fetchRemoteModels() }
     func setAppsPaused(_ paused: Bool) async throws -> CloakRemoteControlStatus { try await transport.setAppsPaused(paused) }
     func setEarnServing(provider: String, start: Bool) async throws -> CloakRemoteControlStatus { try await transport.setEarnServing(provider: provider, start: start) }
-    func setTaskmarketWorker(action: String, autoAccept: Bool? = nil) async throws -> CloakRemoteControlStatus { try await transport.setTaskmarketWorker(action: action, autoAccept: autoAccept) }
+    func setTaskmarketWorker(action: String? = nil, autoAccept: Bool? = nil) async throws -> CloakRemoteControlStatus { try await transport.setTaskmarketWorker(action: action, autoAccept: autoAccept) }
     func performTaskmarketTaskAction(taskID: String, action: String) async throws -> CloakRemoteControlStatus { try await transport.performTaskmarketTaskAction(taskID: taskID, action: action) }
     func fetchTaskmarketTasks(limit: Int = 25, cursor: String? = nil) async throws -> CloakTaskmarketTasksPage { try await transport.fetchTaskmarketTasks(limit: limit, cursor: cursor) }
+    func fetchPendingApprovals() async throws -> [CloakRemoteApprovalRequest] { try await transport.fetchPendingApprovals() }
     func lockDesktopToLocalOnly() async throws -> CloakRemoteControlStatus { try await transport.lockDesktopToLocalOnly() }
     func refreshGuardianStatus() async { hasGuardianBundle = await CloakCompanionKeychain.hasStoredGuardianBundleOffMain() }
 

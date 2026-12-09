@@ -636,22 +636,24 @@ enum PreviewFixtures {
             detail: "Listening for Base USDC jobs on paired laptop",
             activeTasks: [
                 CloakTaskmarketTask(
-                    id: "tm_1", title: "Summarize benchmark logs & verify SHA-256 checksums",
+                    id: "6f9619ff-8b86-d011-b42d-00cf4fc96401", title: "Summarize benchmark logs & verify SHA-256 checksums",
                     requester: "daydreams-ops", status: "running",
                     rewardMicroUSD: 2_500_000, formattedRewardUSD: "$2.50",
                     progress: 0.65, canCancel: true, canAccept: false,
                     createdAt: RegentsTimestamp.format(now.addingTimeInterval(-420)),
                     expiresAt: RegentsTimestamp.format(now.addingTimeInterval(1_380)),
-                    detail: "Running locally via Cloak worker"
+                    detail: "Running locally via Cloak worker",
+                    opKind: "submitWork"
                 ),
                 CloakTaskmarketTask(
-                    id: "tm_2", title: "Verify ERC-20 calldata & generate unit test patch",
+                    id: "6f9619ff-8b86-d011-b42d-00cf4fc96402", title: "Verify ERC-20 calldata & generate unit test patch",
                     requester: "base-bounties", status: "offered",
                     rewardMicroUSD: 9_500_000, formattedRewardUSD: "$9.50",
-                    progress: nil, canCancel: false, canAccept: true,
+                    progress: nil, canCancel: true, canAccept: true,
                     createdAt: RegentsTimestamp.format(now.addingTimeInterval(-120)),
                     expiresAt: RegentsTimestamp.format(now.addingTimeInterval(900)),
-                    detail: "Escrowed on Base · Tap Accept to run locally"
+                    detail: "Awaiting approval · fee cap $0.05",
+                    opKind: "claimTask"
                 )
             ]
         ) : nil
