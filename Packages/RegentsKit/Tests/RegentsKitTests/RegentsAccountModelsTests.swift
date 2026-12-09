@@ -525,4 +525,195 @@ struct RegentsAccountModelsTests {
         #expect(merged[1].status == .complete)
         #expect(merged[1].baseScanURL?.absoluteString == "https://basescan.org/tx/\(validHash)")
     }
+
+    // MARK: - Trio Machine Directory, Unified Inbox & Cross-Surface Wallet Reconciliation
+
+    @Test("RegentsMachineDirectory and UnifiedInboxResponse decode flexible IDs, sprites, routines, and keyboard presence")
+    func trioDirectoryAndInboxDecoding() throws {
+        let dirJSON = """
+        {
+          "privyUserId": "did:privy:sean",
+          "desktopActiveAtKeyboard": true,
+          "cloakDesktops": [
+            {
+              "deviceId": "dev_mac_1",
+              "platform": "macos",
+              "label": "Sean Mac Studio",
+              "boxPubKeyB64Url": "box-key-1",
+              "tailscaleOrigin": "https://studio.tail1234.ts.net",
+              "fingerprint": "0011223344556677",
+              "lastSeenAtUnix": 1796828400,
+              "activeAtKeyboard": true
+            }
+          ],
+          "cloudSprites": [
+            {
+              "id": 42,
+              "spriteName": "hermes-sprite",
+              "url": "https://hermes-sprite.sprites.dev",
+              "status": "sleeping",
+              "observedAt": "2026-12-09T14:55:00Z",
+              "wakeOnOpenOnly": true
+            }
+          ],
+          "siwaAgents": [
+            {
+              "id": 7,
+              "name": "Hermes",
+              "harness": "hermes",
+              "wallet": "0x1111111111111111111111111111111111111111",
+              "lastContactAt": "2026-12-09T14:50:00Z"
+            }
+          ]
+        }
+        """
+
+        let directory = try RegentsJSON.decode(RegentsMachineDirectory.self, from: Data(dirJSON.utf8))
+        #expect(directory.desktopActiveAtKeyboard)
+        #expect(directory.cloakDesktops.count == 1)
+        #expect(directory.cloakDesktops[0].resolvedPlatform == .macos)
+        #expect(directory.cloudSprites.count == 1)
+        #expect(directory.cloudSprites[0].id == "42")
+        #expect(!directory.cloudSprites[0].isAwake)
+        #expect(directory.cloudSprites[0].statusLabel == "Asleep")
+        #expect(directory.siwaAgents[0].id == "7")
+
+        // Never-wake policy blocks background pass on sleeping sprite, permits explicit tap
+        #expect(!MachineDirectoryPolicy.canRequestPass(targetKind: .cloudSprite, currentStatus: "sleeping", backgroundPoll: true))
+        #expect(MachineDirectoryPolicy.canRequestPass(targetKind: .cloudSprite, currentStatus: "sleeping", backgroundPoll: false))
+        #expect(MachineDirectoryPolicy.canRequestPass(targetKind: .cloudSprite, currentStatus: "running", backgroundPoll: true))
+        #expect(MachineDirectoryPolicy.canRequestPass(targetKind: .cloakDesktop, currentStatus: "online", backgroundPoll: true))
+
+        let inboxJSON = """
+        {
+          "desktopActiveAtKeyboard": true,
+          "unreadCount": 2,
+          "items": [
+            {
+              "id": "inbox-1",
+              "kind": "cloak_approval",
+              "approvalKind": "secret_tripwire",
+              "externalId": "ext-1",
+              "machineId": "dev_mac_1",
+              "machineName": "Sean Mac Studio",
+              "title": "Secret Tripwire Triggered",
+              "summary": "Blocked outbound secret.",
+              "status": "pending",
+              "pushSuppressedReason": "desktop_keyboard_active",
+              "createdAt": "2026-12-09T15:00:00Z"
+            },
+            {
+              "id": 99,
+              "kind": "techtree_routine",
+              "title": "Techtree Eval Complete",
+              "summary": "New checkpoint passed all checks.",
+              "status": "pending",
+              "createdAt": "2026-12-09T14:58:00Z"
+            }
+          ]
+        }
+        """
+        let inbox = try RegentsJSON.decode(UnifiedInboxResponse.self, from: Data(inboxJSON.utf8))
+        #expect(inbox.desktopActiveAtKeyboard)
+        #expect(inbox.unreadCount == 2)
+        #expect(inbox.items.count == 2)
+        #expect(inbox.items[0].resolvedApprovalKind == .secretTripwire)
+        #expect(inbox.items[0].pushSuppressedReason == "desktop_keyboard_active")
+        #expect(inbox.items[1].id == "99")
+        #expect(inbox.items[1].isRoutine)
+    }
+
+    @Test("RegentsAccountSummary reconciles iOS CDP Smart Account alongside Android Embedded EOA and Web Wallet")
+    func accountCrossSurfaceWalletReconciliation() throws {
+        let cdp = try #require(EVMAddress("0x4B0897b0513fdC7C541B6d9D7E929C4e5364D2dB"))
+        let androidEOA = "0x2222222222222222222222222222222222222222"
+        let webWallet = "0x3333333333333333333333333333333333333333"
+
+        let summary = RegentsAccountSummary(
+            handle: "@sean",
+            displayName: "Sean",
+            privyUserId: "did:privy:sean",
+            primarySmartAccount: cdp.rawValue,
+            linkedWallets: [
+                RegentsLinkedWallet(address: androidEOA, label: "Embedded Wallet", kind: .embedded, chainId: 8453, isPrimary: false),
+                RegentsLinkedWallet(address: webWallet, label: "External Wallet", kind: .external, chainId: 8453, isPrimary: false),
+            ],
+            source: .regentsBridge
+        )
+
+        let reconciled = summary.reconcilingLocalSigner(smartAccount: cdp)
+        #expect(reconciled.activeSignerAddress == cdp.rawValue)
+        #expect(reconciled.primarySmartAccount == cdp.rawValue)
+        #expect(reconciled.linkedWallets.count == 3)
+        #expect(reconciled.linkedWallets[0].label == "iOS Smart Account (CDP)")
+        #expect(reconciled.linkedWallets[0].isPrimary)
+        #expect(reconciled.linkedWallets[1].label == "Android Embedded Wallet")
+        #expect(reconciled.linkedWallets[2].label == "Web Wallet")
+    }
+
+    @Test("RegentsAPIClient calls Trio /mobile/account/wallet, /mobile/directory, /pass, /mobile/inbox, and /ack with Privy-Id-Token")
+    func apiClientTrioEndpoints() async throws {
+        let smart = try #require(EVMAddress("0x4B0897b0513fdC7C541B6d9D7E929C4e5364D2dB"))
+        let client = RegentsAPIClient(
+            baseURL: URL(string: "https://api.regents.test")!,
+            tokenProvider: { "privy-access-jwt" },
+            dataLoader: { request in
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer privy-access-jwt")
+                #expect(request.value(forHTTPHeaderField: "Privy-Id-Token") == "privy-id-tok")
+                let url = try #require(request.url)
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+
+                switch (request.httpMethod, url.path) {
+                case ("POST", "/mobile/account/wallet"):
+                    let body = """
+                    {"wallet":{"address":"\(smart.rawValue)","label":"iOS Smart Account (CDP)","kind":"smart_account","chainId":8453,"isPrimary":true},"linkedWallets":[{"address":"\(smart.rawValue)","label":"iOS Smart Account (CDP)","kind":"smart_account","chainId":8453,"isPrimary":true}]}
+                    """
+                    return (Data(body.utf8), response)
+
+                case ("GET", "/mobile/directory"):
+                    let body = """
+                    {"privyUserId":"did:privy:sean","desktopActiveAtKeyboard":false,"cloakDesktops":[],"cloudSprites":[{"id":"sp-1","spriteName":"hermes-1","status":"sleeping","wakeOnOpenOnly":true}],"siwaAgents":[]}
+                    """
+                    return (Data(body.utf8), response)
+
+                case ("POST", "/mobile/directory/machines/sp-1/pass"):
+                    let body = """
+                    {"passToken":"tok-300","machineId":"sp-1","targetKind":"cloud_sprite","endpointUrl":"https://hermes-1.sprites.dev","status":"sleeping","expiresAtUnix":1796828700,"ttlSeconds":300}
+                    """
+                    return (Data(body.utf8), response)
+
+                case ("GET", "/mobile/inbox"):
+                    let body = """
+                    {"items":[{"id":"in-1","kind":"keyfleet_routine","title":"Digest","summary":"All clear","status":"pending","createdAt":"2026-12-09T15:00:00Z"}],"unreadCount":1,"desktopActiveAtKeyboard":false}
+                    """
+                    return (Data(body.utf8), response)
+
+                case ("POST", "/mobile/inbox/in-1/ack"):
+                    let body = """
+                    {"item":{"id":"in-1","kind":"keyfleet_routine","title":"Digest","summary":"All clear","status":"acknowledged","createdAt":"2026-12-09T15:00:00Z"}}
+                    """
+                    return (Data(body.utf8), response)
+
+                default:
+                    Issue.record("Unexpected Trio request: \(request.httpMethod ?? "?") \(url.absoluteString)")
+                    return (Data(), response)
+                }
+            }
+        )
+
+        let reg = try await client.registerMobileWallet(address: smart, privyIDToken: "privy-id-tok")
+        #expect(reg.wallet.label == "iOS Smart Account (CDP)")
+
+        let dir = try await client.fetchDirectory(privyIDToken: "privy-id-tok")
+        #expect(dir.cloudSprites.count == 1)
+
+        let pass = try await client.mintMachinePass(machineId: "sp-1", targetKind: .cloudSprite, backgroundPoll: false, privyIDToken: "privy-id-tok")
+        #expect(pass.passToken == "tok-300")
+
+        let inbox = try await client.fetchInbox(privyIDToken: "privy-id-tok")
+        #expect(inbox.unreadCount == 1)
+
+        let acked = try await client.ackInboxItem(id: "in-1", status: .acknowledged, privyIDToken: "privy-id-tok")
+        #expect(acked.status == .acknowledged)
+    }
 }

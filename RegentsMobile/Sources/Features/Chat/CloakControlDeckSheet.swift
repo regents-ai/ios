@@ -25,8 +25,14 @@ struct CloakControlDeckSheet: View {
     @State private var pendingConfirmAction: DangerousDesktopAction?
 
     private enum DangerousDesktopAction: Identifiable {
-        case lockLocalOnly, pauseApps, disconnectDesktop
-        var id: Int { hashValue }
+        case lockLocalOnly, pauseApps, disconnectDesktop(UUID?)
+        var id: String {
+            switch self {
+            case .lockLocalOnly: "lockLocalOnly"
+            case .pauseApps: "pauseApps"
+            case .disconnectDesktop(let id): "disconnect-\(id?.uuidString ?? "active")"
+            }
+        }
         var title: String {
             switch self {
             case .lockLocalOnly: "Lock Desktop to Local Only?"
@@ -67,6 +73,7 @@ struct CloakControlDeckSheet: View {
                     Toggle("Review before sending to cloud", isOn: $prefs.reviewBeforeCloudSend).regentAccentTint().disabled(!preferences.allowedConnections.allowsRemoteAI)
                 }
                 cloakHandoffSection
+                privyMachineDirectorySection
                 queuedHandoffSection
                 if let current = chat.activeThread { compareRepliesSection(current) }
                 RegentSection {
@@ -103,7 +110,7 @@ struct CloakControlDeckSheet: View {
                     switch action {
                     case .lockLocalOnly: runHandoff { _ = try await cloak.lockDesktopToLocalOnly() }
                     case .pauseApps: runHandoff { _ = try await cloak.setAppsPaused(true) }
-                    case .disconnectDesktop: runHandoff { try await cloak.disconnect() }
+                    case .disconnectDesktop(let id): runHandoff { try await cloak.disconnect(id: id) }
                     }
                 }
                 Button("Cancel", role: .cancel) { pendingConfirmAction = nil }
@@ -112,6 +119,9 @@ struct CloakControlDeckSheet: View {
             }
             .task(id: scenePhase) {
                 guard scenePhase == .active, preferences.allowsLiveActions else { return }
+                if wallet.isSignedIn, preferences.allowedConnections != .localOnly {
+                    await wallet.refreshMachineDirectory()
+                }
                 while !Task.isCancelled {
                     if !handoffBusy {
                         await cloak.syncCloak(chat: chat)
@@ -186,13 +196,70 @@ struct CloakControlDeckSheet: View {
     }
 
     @ViewBuilder private var cloakHandoffSection: some View {
-        RegentSection("Cloak Desktop · Companion") {
+        RegentSection("Cloak Desktops · \(cloak.pairedMacs.count)/\(CloakPairedDesktopRoster.maxPairedDesktops)") {
+            if !cloak.pairedMacs.isEmpty {
+                ForEach(cloak.pairedMacs) { desktop in
+                    let isSelected = desktop.id == cloak.pairedEndpoint?.id
+                    HStack(spacing: RegentSpacing.sm) {
+                        Button {
+                            commandCount += 1
+                            runHandoff { await cloak.selectDesktop(desktop.id) }
+                        } label: {
+                            HStack(spacing: RegentSpacing.sm) {
+                                Image(systemName: (desktop.platform ?? .unknown).systemSymbol)
+                                    .foregroundStyle(isSelected ? chapter.key : Color.regentTextMuted)
+                                    .frame(width: 22)
+                                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                    HStack(spacing: RegentSpacing.xs) {
+                                        Text(desktop.deviceName)
+                                            .font(.regentSemiBold(14, relativeTo: .subheadline))
+                                            .foregroundStyle(.regentText)
+                                        if isSelected && cloak.controlStatus?.activeAtKeyboard == true {
+                                            Text("At Keyboard")
+                                                .font(.regentMono(10, relativeTo: .caption2))
+                                                .foregroundStyle(Color.regentSuccess)
+                                                .padding(.horizontal, RegentSpacing.xs)
+                                                .padding(.vertical, 2)
+                                                .background(Color.regentTintFill(.regentSuccess), in: Capsule())
+                                        }
+                                    }
+                                    let statusText = desktop.confirmed
+                                        ? "\((desktop.platform ?? .unknown).shortLabel) · \((isSelected ? cloak.activeRoute : (desktop.lastResolvedRoute ?? .offline)).shortLabel)"
+                                        : "Awaiting approval"
+                                    let hostText = desktop.tailscaleOrigin?.host ?? desktop.lanOrigin?.host
+                                    Text([statusText, hostText].compactMap { $0 }.joined(separator: " · "))
+                                        .font(.regentMono(11, relativeTo: .caption2))
+                                        .foregroundStyle(Color.regentTextMuted)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: RegentSpacing.xs)
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(.regentAccent)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(handoffBusy)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("Disconnect", role: .destructive) {
+                            pendingConfirmAction = .disconnectDesktop(desktop.id)
+                        }
+                    }
+                }
+            }
+
             if let mac = cloak.pairedEndpoint {
-                LabeledContent(mac.deviceName, value: mac.confirmed ? "\(cloak.pairedPlatform.shortLabel) · \(cloak.activeRoute.shortLabel)" : "Awaiting approval")
-                if let host = mac.tailscaleOrigin?.host ?? mac.lanOrigin?.host { Text(verbatim: host).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted) }
-                if !mac.confirmed { Text("Approve this iPhone in Cloak Desktop."); Button("Discard invitation", role: .destructive) { cloak.discardPendingPairing() } }
-                Button("Refresh desktop status") { Task { await cloak.syncCloak(chat: chat); await cloak.refreshCompanionState() } }
-                Button("Disconnect desktop", role: .destructive) { pendingConfirmAction = .disconnectDesktop }.disabled(cloak.exchangingCloak || handoffBusy)
+                if !mac.confirmed {
+                    Text("Approve this iPhone in Cloak Desktop.")
+                        .font(.regentBody(13, relativeTo: .footnote))
+                        .foregroundStyle(Color.regentTextMuted)
+                    Button("Discard invitation", role: .destructive) { cloak.discardPendingPairing() }
+                }
+                Button("Refresh active desktop") { Task { await cloak.syncCloak(chat: chat); await cloak.refreshCompanionState(force: true) } }
+                Button("Disconnect \(mac.deviceName)", role: .destructive) { pendingConfirmAction = .disconnectDesktop(mac.id) }.disabled(cloak.exchangingCloak || handoffBusy)
                 if mac.confirmed {
                     if let activeThread = chat.activeThread {
                         Button {
@@ -249,19 +316,146 @@ struct CloakControlDeckSheet: View {
                 }
             } else {
                 Text("Connect both devices to Wi-Fi or Tailscale. Scan or paste the pairing invitation from Cloak Desktop (macOS, Windows, or Linux).").font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
-                Button("Scan Pairing QR", systemImage: "qrcode.viewfinder") { dismiss(); router.present(.qrScanner) }
-                Button("3-Step Desktop & Web Guide", systemImage: "laptopcomputer.and.iphone") { dismiss(); router.present(.trioSetup) }
+            }
+
+            if cloak.pairedMacs.count < CloakPairedDesktopRoster.maxPairedDesktops {
+                Button(cloak.pairedMacs.isEmpty ? "Scan Pairing QR" : "Pair Another Desktop (Scan QR)", systemImage: "qrcode.viewfinder") { dismiss(); router.present(.qrScanner) }
+                if cloak.pairedMacs.isEmpty {
+                    Button("3-Step Desktop & Web Guide", systemImage: "laptopcomputer.and.iphone") { dismiss(); router.present(.trioSetup) }
+                }
                 PasteButton(payloadType: String.self) { strings in
                     guard let raw = strings.first?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { handoffError = "Paste a pairing invitation from Cloak."; return }
                     do { try cloak.reviewPairingInput(raw) } catch { handoffError = error.localizedDescription }
                 }
-                if let invite = cloak.pendingInvite {
-                    Text(invite.tailscaleOrigin?.absoluteString ?? invite.lanOrigin?.absoluteString ?? invite.deviceName).font(.regentMono(12, relativeTo: .caption)).textSelection(.enabled)
-                    Button("Pair with \(invite.deviceName)") { runHandoff { await cloak.pair(invite: invite, router: router) } }
-                }
+            }
+            if let invite = cloak.pendingInvite {
+                Text(invite.tailscaleOrigin?.absoluteString ?? invite.lanOrigin?.absoluteString ?? invite.deviceName).font(.regentMono(12, relativeTo: .caption)).textSelection(.enabled)
+                Button("Pair with \(invite.deviceName)") { runHandoff { await cloak.pair(invite: invite, router: router) } }
             }
             if let delivered = cloak.lastCloakDelivery { Text(delivered).foregroundStyle(Color.regentTextMuted) }
             if let notice = cloak.notice { Text(notice).foregroundStyle(Color.regentTextMuted) }
+        }
+    }
+
+    @ViewBuilder private var privyMachineDirectorySection: some View {
+        if wallet.isSignedIn && preferences.allowedConnections != .localOnly {
+            let directory = wallet.machineDirectory
+            RegentSection {
+                if let directory {
+                    if directory.desktopActiveAtKeyboard {
+                        Label("Active at Cloak Desktop keyboard · phone alerts paused", systemImage: "keyboard")
+                            .font(.regentMono(11, relativeTo: .caption2))
+                            .foregroundStyle(Color.regentSuccess)
+                    }
+
+                    ForEach(directory.cloakDesktops) { desktop in
+                        RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                            HStack(spacing: RegentSpacing.sm) {
+                                Image(systemName: desktop.resolvedPlatform.systemSymbol)
+                                    .foregroundStyle(desktop.activeAtKeyboard ? Color.regentSuccess : chapter.key)
+                                    .frame(width: 20)
+                                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                    Text(desktop.label).font(.regentSemiBold(14, relativeTo: .subheadline)).foregroundStyle(.regentText)
+                                    Text([desktop.resolvedPlatform.shortLabel, desktop.activeAtKeyboard ? "Active at keyboard" : "Linked via Privy", desktop.validatedTailscaleURL?.host].compactMap { $0 }.joined(separator: " · "))
+                                        .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).lineLimit(1)
+                                }
+                            }
+                        } trailing: {
+                            let isMinting = wallet.wakingMachineIDs.contains(desktop.deviceId)
+                            Button {
+                                commandCount += 1
+                                runHandoff {
+                                    let pass = try await wallet.openMachinePass(machineId: desktop.deviceId, targetKind: .cloakDesktop, backgroundPoll: false)
+                                    router.showToast("Signed pass ready for \(desktop.label) (\(pass.ttlSeconds)s).")
+                                }
+                            } label: {
+                                if isMinting {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Text(wallet.lastMintedPasses[desktop.deviceId] != nil ? "Ready" : "Connect")
+                                        .font(.regentSemiBold(12, relativeTo: .caption))
+                                        .foregroundStyle(chapter.key)
+                                        .padding(.horizontal, RegentSpacing.sm).frame(minHeight: 32)
+                                        .background(Color.regentTintFill(chapter.key), in: Capsule())
+                                }
+                            }
+                            .buttonStyle(RegentPressScaleButtonStyle())
+                            .disabled(isMinting || handoffBusy || !preferences.allowsLiveActions)
+                        }
+                    }
+
+                    ForEach(directory.cloudSprites) { sprite in
+                        let isWaking = wallet.wakingMachineIDs.contains(sprite.id)
+                        let hasPass = wallet.lastMintedPasses[sprite.id] != nil
+                        RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                            HStack(spacing: RegentSpacing.sm) {
+                                Image(systemName: sprite.isAwake ? "cloud.bolt.fill" : "moon.zzz.fill")
+                                    .foregroundStyle(sprite.isAwake ? Color.regentSuccess : Color.regentTextMuted)
+                                    .frame(width: 20)
+                                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                    Text(sprite.displayName).font(.regentSemiBold(14, relativeTo: .subheadline)).foregroundStyle(.regentText)
+                                    Text("Fly Sprite · \(isWaking ? "Waking…" : sprite.statusLabel)\(sprite.wakeOnOpenOnly && !sprite.isAwake ? " · Never woken in background" : "")")
+                                        .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        } trailing: {
+                            Button {
+                                commandCount += 1
+                                runHandoff {
+                                    let pass = try await wallet.openMachinePass(
+                                        machineId: sprite.id,
+                                        targetKind: .cloudSprite,
+                                        currentStatus: sprite.status,
+                                        backgroundPoll: false
+                                    )
+                                    router.showToast(sprite.isAwake ? "Connected to \(sprite.displayName)." : "Waking \(sprite.displayName) · pass valid \(pass.ttlSeconds)s.")
+                                }
+                            } label: {
+                                HStack(spacing: RegentSpacing.xxs) {
+                                    if isWaking { ProgressView().controlSize(.small) }
+                                    Text(isWaking ? "Waking…" : (sprite.isAwake || hasPass ? "Open" : "Tap to Wake"))
+                                        .font(.regentSemiBold(12, relativeTo: .caption))
+                                }
+                                .foregroundStyle(sprite.isAwake ? Color.regentSuccess : chapter.key)
+                                .padding(.horizontal, RegentSpacing.sm).frame(minHeight: 32)
+                                .background(Color.regentTintFill(sprite.isAwake ? Color.regentSuccess : chapter.key), in: Capsule())
+                            }
+                            .buttonStyle(RegentPressScaleButtonStyle())
+                            .disabled(isWaking || handoffBusy || !preferences.allowsLiveActions)
+                        }
+                    }
+
+                    if directory.cloakDesktops.isEmpty && directory.cloudSprites.isEmpty {
+                        Text("No Privy-linked desktops or Fly Sprites found yet.")
+                            .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
+                    }
+                } else if wallet.isRefreshingDirectory {
+                    HStack(spacing: RegentSpacing.compact) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading Privy machine directory…").font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
+                    }
+                } else {
+                    Text("View Privy-linked Cloak Desktops and Fly Sprites without waking sleeping machines.")
+                        .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted)
+                }
+
+                Button {
+                    Task { await wallet.refreshMachineDirectory() }
+                } label: {
+                    HStack {
+                        Label("Refresh Privy Directory", systemImage: "arrow.clockwise")
+                        Spacer()
+                        if wallet.isRefreshingDirectory { ProgressView().controlSize(.small) }
+                    }
+                }
+                .disabled(wallet.isRefreshingDirectory || !preferences.allowsLiveActions)
+            } header: {
+                Text("Privy Machine Directory")
+            } footer: {
+                Text("Background refreshes strictly read status without waking sleeping Fly Sprites. Tap a sleeping sprite to wake it explicitly.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

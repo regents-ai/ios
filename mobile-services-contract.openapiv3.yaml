@@ -10,6 +10,10 @@ info:
 
     The mobile agent list, pairing, staking, and Nous Portal routes are product-local
     routes documented in `api-contract.openapiv3.yaml`, not shared Regent services.
+
+    This contract also records the shared `regents.sh` Trio bridge routes consumed by
+    `regents-mobile-server` for unified Privy account identity, PKCE/Ed25519 device-link
+    approval, never-wake machine directory & signed machine passes, and unified inbox.
 x-regent-capability:
   status: beta
   owner: ios
@@ -96,6 +100,229 @@ paths:
           description: Order request allowance exceeded.
         '503':
           description: The service is unavailable.
+  /api/v1/mobile/account:
+    get:
+      operationId: getSharedMobileAccount
+      summary: Read unified Regents account handle, Keyfleet badge, linked wallets, and active linked Cloak devices.
+      security:
+        - PrivyAccess: []
+          PrivyIdentity: []
+      responses:
+        '200':
+          description: Unified account summary from regents.sh.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account]
+                properties:
+                  account:
+                    type: object
+                    additionalProperties: true
+        '401':
+          description: Verified Privy access and identity tokens are required.
+        '404':
+          description: No Regents account exists for this sign-in yet.
+  /api/v1/cloak/device-link/{challengeId}:
+    get:
+      operationId: getSharedCloakDeviceLink
+      summary: Inspect a pending or owned Cloak Desktop / Web device-link challenge by linkId or shortCode.
+      parameters:
+        - name: challengeId
+          in: path
+          required: true
+          schema:
+            type: string
+      security:
+        - PrivyAccess: []
+          PrivyIdentity: []
+      responses:
+        '200':
+          description: Device-link challenge details.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge]
+                properties:
+                  challenge:
+                    type: object
+                    additionalProperties: true
+        '404':
+          description: Challenge not found.
+  /api/v1/cloak/device-link/{challengeId}/decision:
+    post:
+      operationId: decideSharedCloakDeviceLink
+      summary: Approve (with mandatory mobile biometricVerified) or deny a Cloak Desktop / Web device-link challenge.
+      parameters:
+        - name: challengeId
+          in: path
+          required: true
+          schema:
+            type: string
+      security:
+        - PrivyAccess: []
+          PrivyIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, biometricVerified]
+              properties:
+                decision: { type: string, enum: [approve, deny] }
+                biometricVerified: { type: boolean }
+                deviceName: { type: string }
+      responses:
+        '200':
+          description: Decision persisted and linked device registered when approved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge, linkedDevice]
+                properties:
+                  challenge: { type: object, additionalProperties: true }
+                  linkedDevice: { type: object, nullable: true, additionalProperties: true }
+        '403':
+          description: Biometric verification required.
+        '409':
+          description: Challenge already used.
+        '410':
+          description: Challenge expired.
+  /api/v1/cloak/directory:
+    get:
+      operationId: getSharedCloakDirectory
+      summary: Read-only unified directory of Cloak Desktops, Fly Cloud Sprites (never-wake), and SIWA agents.
+      security:
+        - PrivyAccess: []
+          PrivyIdentity: []
+      responses:
+        '200':
+          description: Unified machine and agent directory.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [privyUserId, desktopActiveAtKeyboard, cloakDesktops, cloudSprites, siwaAgents]
+                properties:
+                  privyUserId: { type: string }
+                  desktopActiveAtKeyboard: { type: boolean }
+                  cloakDesktops: { type: array, items: { type: object, additionalProperties: true } }
+                  cloudSprites: { type: array, items: { type: object, additionalProperties: true } }
+                  siwaAgents: { type: array, items: { type: object, additionalProperties: true } }
+  /api/v1/cloak/directory/machines/{machineId}/pass:
+    post:
+      operationId: mintSharedCloakMachinePass
+      summary: Mint a 300s HMAC-SHA256 signed machine pass, refusing background polls on sleeping Cloud Sprites with 409 machine_asleep.
+      parameters:
+        - name: machineId
+          in: path
+          required: true
+          schema:
+            type: string
+      security:
+        - PrivyAccess: []
+          PrivyIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetKind]
+              properties:
+                targetKind: { type: string, enum: [cloak_desktop, cloud_sprite] }
+                backgroundPoll: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Signed machine pass.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [passToken, machineId, targetKind, status, expiresAtUnix, ttlSeconds]
+                properties:
+                  passToken: { type: string }
+                  machineId: { type: string }
+                  targetKind: { type: string }
+                  endpointUrl: { type: string, nullable: true }
+                  status: { type: string }
+                  expiresAtUnix: { type: integer }
+                  ttlSeconds: { type: integer }
+        '404':
+          description: Machine not found for this account.
+        '409':
+          description: Sleeping cloud sprite refused background poll wake (machine_asleep).
+  /api/v1/cloak/inbox:
+    get:
+      operationId: listSharedCloakInbox
+      summary: List Cloak biometric approvals and Keyfleet/Techtree routine updates with desktop keyboard presence.
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, approved, rejected, acknowledged, expired]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      security:
+        - PrivyAccess: []
+          PrivyIdentity: []
+      responses:
+        '200':
+          description: Shared Trio inbox items and keyboard presence flag.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [desktopActiveAtKeyboard, items]
+                properties:
+                  desktopActiveAtKeyboard: { type: boolean }
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+  /api/v1/cloak/inbox/{id}/ack:
+    post:
+      operationId: ackSharedCloakInboxItem
+      summary: Atomically acknowledge, approve, or reject an owned inbox item.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      security:
+        - PrivyAccess: []
+          PrivyIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [approved, rejected, acknowledged] }
+      responses:
+        '200':
+          description: Updated inbox item.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item]
+                properties:
+                  item: { type: object, additionalProperties: true }
+        '404':
+          description: Inbox item not found.
+        '409':
+          description: Inbox item already decided.
+        '410':
+          description: Inbox item expired.
 components:
   securitySchemes:
     PrivyAccess:

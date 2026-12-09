@@ -7,6 +7,7 @@ public enum CloakCompanionProtocol {
     public static let bonjourServiceType = "_cloak-handoff._tcp"
     public static let defaultLANPort: UInt16 = 17654
     public static let signatureHeaderName = "X-Cloak-Signature"
+    public static let keyIDHeaderName = "X-Cloak-Key-Id"
     public static let signaturePrefix = "hmac-sha256="
     public static let signatureKeyDomain = "cloak-companion-sig-v1:"
     public static let expectedVaultFormat = "regents-cloak-wallet-vault"
@@ -270,9 +271,96 @@ public struct CloakResolvedEndpoint: Sendable, Equatable, Hashable {
     public init(origin: URL, route: CloakTransportRoute, source: Source) { self.origin = origin; self.route = route; self.source = source }
 }
 
+/// Persisted multi-desktop roster supporting up to 8 simultaneously paired Cloak Desktops
+/// with deterministic active-desktop selection and transparent migration from single-endpoint storage.
+public struct CloakPairedDesktopRoster: Codable, Sendable, Equatable {
+    public static let maxPairedDesktops = 8
+
+    public private(set) var desktops: [CloakPairedMacEndpoint]
+    public private(set) var activeDesktopID: UUID?
+
+    public init(desktops: [CloakPairedMacEndpoint] = [], activeDesktopID: UUID? = nil) {
+        let capped = Array(desktops.prefix(Self.maxPairedDesktops))
+        self.desktops = capped
+        if let activeDesktopID, capped.contains(where: { $0.id == activeDesktopID }) {
+            self.activeDesktopID = activeDesktopID
+        } else {
+            self.activeDesktopID = capped.first?.id
+        }
+    }
+
+    public static func migrating(legacySingle endpoint: CloakPairedMacEndpoint) -> Self {
+        Self(desktops: [endpoint], activeDesktopID: endpoint.id)
+    }
+
+    public var activeDesktop: CloakPairedMacEndpoint? {
+        if let activeDesktopID, let match = desktops.first(where: { $0.id == activeDesktopID }) {
+            return match
+        }
+        return desktops.first
+    }
+
+    public var isFull: Bool { desktops.count >= Self.maxPairedDesktops }
+
+    public func canPair(fingerprint: String?) -> Bool {
+        if !isFull { return true }
+        guard let norm = fingerprint?.trimmedOrNil?.lowercased() else { return false }
+        return desktops.contains { $0.fingerprint?.trimmedOrNil?.lowercased() == norm }
+    }
+
+    @discardableResult
+    public mutating func upsert(_ endpoint: CloakPairedMacEndpoint, activate: Bool = true) throws -> CloakPairedMacEndpoint {
+        let incomingFP = endpoint.fingerprint?.trimmedOrNil?.lowercased()
+        if let existingIndex = desktops.firstIndex(where: { candidate in
+            candidate.id == endpoint.id ||
+                (incomingFP != nil && candidate.fingerprint?.trimmedOrNil?.lowercased() == incomingFP)
+        }) {
+            desktops[existingIndex] = endpoint
+            if activate || activeDesktopID == nil {
+                activeDesktopID = endpoint.id
+            }
+            return endpoint
+        }
+
+        guard desktops.count < Self.maxPairedDesktops else {
+            throw CloakCompanionValidationError.invalidPairingPayload(
+                "You can pair up to \(Self.maxPairedDesktops) Cloak Desktops. Disconnect one to add another."
+            )
+        }
+        desktops.append(endpoint)
+        if activate || activeDesktopID == nil {
+            activeDesktopID = endpoint.id
+        }
+        return endpoint
+    }
+
+    @discardableResult
+    public mutating func select(id: UUID) -> CloakPairedMacEndpoint? {
+        guard let found = desktops.first(where: { $0.id == id }) else { return nil }
+        activeDesktopID = found.id
+        return found
+    }
+
+    @discardableResult
+    public mutating func remove(id: UUID) -> CloakPairedMacEndpoint? {
+        guard let idx = desktops.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = desktops.remove(at: idx)
+        if activeDesktopID == id {
+            activeDesktopID = desktops.first?.id
+        }
+        return removed
+    }
+}
+
 // MARK: - Response HMAC-SHA256 Verification
 
 public enum CloakCompanionSignatureVerifier {
+    /// Returns the first 16 lowercase hex characters of SHA-256(bearerToken), matching
+    /// Cloak Desktop `handoff/companion.go` `serveProbe` (`X-Cloak-Key-Id` / `d.Hash` prefix).
+    public static func keyID(for bearerToken: String) -> String {
+        String(SHA256.hexDigest(of: bearerToken).prefix(16))
+    }
+
     public static func deriveSigningKey(bearerToken: String) -> SymmetricKey {
         SymmetricKey(data: Data(SHA256.hash(data: Data((CloakCompanionProtocol.signatureKeyDomain + SHA256.hexDigest(of: bearerToken)).utf8))))
     }
@@ -515,6 +603,7 @@ public struct CloakLocalWalletsSummary: Codable, Sendable, Equatable {
 public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
     case arcBridge = "arc_bridge", shieldedWithdrawal = "shielded_withdrawal", spendCapOverride = "spend_cap_override", walletTransfer = "wallet_transfer"
     case railgunShielded = "railgun_shielded", privacyPoolsV2 = "privacy_pools_v2", zkapiCredential = "zkapi_credential", pqFrameTx = "pq_frame_tx"
+    case secretTripwire = "secret_tripwire", permissionCenter = "permission_center"
 
     public var label: String {
         switch self {
@@ -526,6 +615,8 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
         case .privacyPoolsV2: "Privacy Pools v2"
         case .zkapiCredential: "zkAPI Anon Credential"
         case .pqFrameTx: "Post-Quantum Frame"
+        case .secretTripwire: "Secret Tripwire"
+        case .permissionCenter: "Permission Center"
         }
     }
 
@@ -539,13 +630,15 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
         case .privacyPoolsV2: "drop.halffull"
         case .zkapiCredential: "key.viewfinder"
         case .pqFrameTx: "atom"
+        case .secretTripwire: "exclamationmark.shield.fill"
+        case .permissionCenter: "hand.raised.square.on.square.fill"
         }
     }
 
     public var isPrivateMoneyRail: Bool {
         switch self {
         case .shieldedWithdrawal, .railgunShielded, .privacyPoolsV2, .zkapiCredential, .pqFrameTx: true
-        case .arcBridge, .spendCapOverride, .walletTransfer: false
+        case .arcBridge, .spendCapOverride, .walletTransfer, .secretTripwire, .permissionCenter: false
         }
     }
 }
@@ -890,17 +983,40 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     public let securityProfile: CloakSecurityProfile
     public let appsPaused: Bool
     public let connectedAppCount: Int
+    public let activeAtKeyboard: Bool
+    public let idleSeconds: Int?
     public let earn: CloakEarnStatus
     public let updatedAt: String
 
     public init(
         version: Int = 1, platform: CloakDesktopPlatform = .macos, deviceName: String,
         securityProfile: CloakSecurityProfile, appsPaused: Bool, connectedAppCount: Int,
+        activeAtKeyboard: Bool = false, idleSeconds: Int? = nil,
         earn: CloakEarnStatus, updatedAt: String
     ) {
         self.version = version; self.platform = platform; self.deviceName = deviceName
         self.securityProfile = securityProfile; self.appsPaused = appsPaused
-        self.connectedAppCount = connectedAppCount; self.earn = earn; self.updatedAt = updatedAt
+        self.connectedAppCount = connectedAppCount; self.activeAtKeyboard = activeAtKeyboard
+        self.idleSeconds = idleSeconds; self.earn = earn; self.updatedAt = updatedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case version, platform, deviceName, securityProfile, appsPaused, connectedAppCount
+        case activeAtKeyboard, idleSeconds, earn, updatedAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        platform = try c.decodeIfPresent(CloakDesktopPlatform.self, forKey: .platform) ?? .unknown
+        deviceName = try c.decode(String.self, forKey: .deviceName)
+        securityProfile = try c.decode(CloakSecurityProfile.self, forKey: .securityProfile)
+        appsPaused = try c.decode(Bool.self, forKey: .appsPaused)
+        connectedAppCount = try c.decode(Int.self, forKey: .connectedAppCount)
+        activeAtKeyboard = try c.decodeIfPresent(Bool.self, forKey: .activeAtKeyboard) ?? false
+        idleSeconds = try c.decodeIfPresent(Int.self, forKey: .idleSeconds)
+        earn = try c.decode(CloakEarnStatus.self, forKey: .earn)
+        updatedAt = try c.decode(String.self, forKey: .updatedAt)
     }
 
     public func validateRedaction() throws {

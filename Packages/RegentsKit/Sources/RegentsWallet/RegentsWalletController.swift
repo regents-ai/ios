@@ -182,6 +182,14 @@ public actor RegentsWalletController {
         return try await user.getAccessToken()
     }
 
+    public func privyIdentityToken() async -> String? {
+        let user: any PrivyUser
+        if let existing = activeUser { user = existing }
+        else if let fetched = await ensurePrivy().getUser() { activeUser = fetched; user = fetched }
+        else { return nil }
+        return user.identityToken
+    }
+
     public func writingOrderTokens(for userID: String) async throws -> (access: String, identity: String) {
         if let user = activeUser, user.id == userID {
             let access = try await user.getAccessToken()

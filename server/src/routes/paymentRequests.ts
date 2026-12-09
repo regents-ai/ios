@@ -97,6 +97,7 @@ function guarded(handler: Handler): Handler {
 export function createPaymentRequestRoutes(input: {
   kv: MobileAgentsKv;
   notifyUser: NotifyUser;
+  isDesktopActiveAtKeyboard?: (userId: string) => Promise<boolean> | boolean;
   now?: () => number;
   readReceipt?: TransferReceiptReader;
   spendPolicies?: SpendPolicyStore;
@@ -137,8 +138,20 @@ export function createPaymentRequestRoutes(input: {
     }
 
     await Promise.all(
-      result.requests.map((request) =>
-        input
+      result.requests.map(async (request) => {
+        let desktopActive = false;
+        if (input.isDesktopActiveAtKeyboard) {
+          try {
+            desktopActive = (await input.isDesktopActiveAtKeyboard(request.userId)) === true;
+          } catch {
+            desktopActive = false;
+          }
+        }
+        if (desktopActive) {
+          console.log('ℹ️ [PAYMENT REQUESTS] Push suppressed while Cloak Desktop keyboard is active.');
+          return;
+        }
+        await input
           .notifyUser(request.userId, {
             title: 'New payment request',
             body: 'Open Regents to review and approve.',
@@ -150,8 +163,8 @@ export function createPaymentRequestRoutes(input: {
               requestId: request.id,
               name: error instanceof Error ? error.name : typeof error,
             });
-          }),
-      ),
+          });
+      }),
     );
 
     return res.status(201).json({

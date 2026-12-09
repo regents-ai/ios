@@ -998,6 +998,146 @@ struct CloakCompanionTests {
         let decodedMsg = try RegentsJSON.decode(ChatMessage.self, from: encodedMsg)
         #expect(decodedMsg.darkbloomYielded == true)
     }
+
+    @Test("Trio unification: secret_tripwire & permission_center approvals, keyboard presence status, multi-desktop roster (max 8), and X-Cloak-Key-Id")
+    func trioApprovalKindsPresenceRosterAndKeyID() throws {
+        // 1. CloakRemoteApprovalKind decodes secret_tripwire and permission_center
+        let approvalsJSON = """
+        {
+          "approvals": [
+            {
+              "id": "\(UUID().uuidString)",
+              "kind": "secret_tripwire",
+              "title": "Secret Tripwire",
+              "summary": "Blocked outbound API key in CloakDoor.",
+              "amountMicroUSD": 0,
+              "formattedAmount": "$0.00",
+              "sourceRail": "cloakdoor",
+              "reason": "Secret tripwire rule matched",
+              "deviceName": "Sean Mac Studio",
+              "status": "pending",
+              "createdAt": "2026-12-09T15:00:00Z",
+              "expiresAt": "2026-12-09T15:05:00Z",
+              "challengeNonce": "nonce-st-1"
+            },
+            {
+              "id": "\(UUID().uuidString)",
+              "kind": "permission_center",
+              "title": "Permission Center",
+              "summary": "Allow workspace file access.",
+              "amountMicroUSD": 0,
+              "formattedAmount": "$0.00",
+              "sourceRail": "permission_center",
+              "reason": "Interactive capability request",
+              "deviceName": "Sean Mac Studio",
+              "status": "pending",
+              "createdAt": "2026-12-09T15:00:00Z",
+              "expiresAt": "2026-12-09T15:05:00Z",
+              "challengeNonce": "nonce-pc-2"
+            }
+          ]
+        }
+        """
+        let decodedApprovals = try JSONDecoder().decode(CloakPendingApprovalsResponse.self, from: Data(approvalsJSON.utf8))
+        #expect(decodedApprovals.approvals.count == 2)
+        #expect(decodedApprovals.approvals[0].kind == .secretTripwire)
+        #expect(decodedApprovals.approvals[0].kind.label == "Secret Tripwire")
+        #expect(!decodedApprovals.approvals[0].kind.isPrivateMoneyRail)
+        #expect(decodedApprovals.approvals[1].kind == .permissionCenter)
+        #expect(decodedApprovals.approvals[1].kind.label == "Permission Center")
+        #expect(!decodedApprovals.approvals[1].kind.isPrivateMoneyRail)
+
+        // 2. CloakRemoteControlStatus decodes activeAtKeyboard & idleSeconds (and defaults safely when omitted)
+        let presenceJSON = """
+        {
+          "version": 1,
+          "platform": "macos",
+          "deviceName": "Sean Mac Studio",
+          "securityProfile": "localOnly",
+          "appsPaused": false,
+          "connectedAppCount": 2,
+          "activeAtKeyboard": true,
+          "idleSeconds": 4,
+          "earn": { "providers": [] },
+          "updatedAt": "2026-12-09T15:00:00Z"
+        }
+        """
+        let presenceStatus = try JSONDecoder().decode(CloakRemoteControlStatus.self, from: Data(presenceJSON.utf8))
+        #expect(presenceStatus.activeAtKeyboard == true)
+        #expect(presenceStatus.idleSeconds == 4)
+
+        let legacyControlJSON = """
+        {
+          "version": 1,
+          "platform": "linux",
+          "deviceName": "GPU Box",
+          "securityProfile": "privateCloud",
+          "appsPaused": true,
+          "connectedAppCount": 0,
+          "earn": { "providers": [] },
+          "updatedAt": "2026-12-09T15:00:00Z"
+        }
+        """
+        let legacyStatus = try JSONDecoder().decode(CloakRemoteControlStatus.self, from: Data(legacyControlJSON.utf8))
+        #expect(legacyStatus.activeAtKeyboard == false)
+        #expect(legacyStatus.idleSeconds == nil)
+
+        // 3. Multi-desktop roster: legacy migration, up to 8 desktops, switching, fingerprint re-pair at cap, removal
+        let first = CloakPairedMacEndpoint(
+            deviceName: "Mac Studio", fingerprint: "0000000000000001",
+            lanOrigin: URL(string: "http://192.168.1.10:17654"), token: "tok-1", confirmed: true, platform: .macos
+        )
+        var roster = CloakPairedDesktopRoster.migrating(legacySingle: first)
+        #expect(roster.desktops.count == 1)
+        #expect(roster.activeDesktop?.id == first.id)
+
+        for idx in 2...CloakPairedDesktopRoster.maxPairedDesktops {
+            let fp = String(format: "%016x", idx)
+            let ep = CloakPairedMacEndpoint(
+                deviceName: "Desktop \(idx)", fingerprint: fp,
+                lanOrigin: URL(string: "http://192.168.1.\(10 + idx):17654"), token: "tok-\(idx)", confirmed: true
+            )
+            try roster.upsert(ep, activate: true)
+        }
+        #expect(roster.desktops.count == 8)
+        #expect(roster.isFull)
+        #expect(!roster.canPair(fingerprint: "ffffffffffffffff"))
+        #expect(roster.canPair(fingerprint: "0000000000000001"))
+
+        // 9th distinct desktop is rejected
+        let ninth = CloakPairedMacEndpoint(
+            deviceName: "Desktop 9", fingerprint: "ffffffffffffffff",
+            lanOrigin: URL(string: "http://192.168.1.99:17654"), token: "tok-9", confirmed: true
+        )
+        #expect(throws: CloakCompanionValidationError.self) {
+            try roster.upsert(ninth)
+        }
+
+        // Re-pairing an existing fingerprint at capacity replaces in place without exceeding 8
+        let repairedFirst = CloakPairedMacEndpoint(
+            deviceName: "Mac Studio Updated", fingerprint: "0000000000000001",
+            lanOrigin: URL(string: "http://192.168.1.110:17654"), token: "tok-1-new", confirmed: true, platform: .macos
+        )
+        try roster.upsert(repairedFirst, activate: true)
+        #expect(roster.desktops.count == 8)
+        #expect(roster.activeDesktop?.deviceName == "Mac Studio Updated")
+
+        // Switching and removing active desktop promotes the next remaining desktop
+        let secondID = roster.desktops[1].id
+        roster.select(id: secondID)
+        #expect(roster.activeDesktopID == secondID)
+        roster.remove(id: secondID)
+        #expect(roster.desktops.count == 7)
+        #expect(roster.activeDesktopID == roster.desktops.first?.id)
+
+        // 4. X-Cloak-Key-Id is the first 16 lowercase hex chars of SHA-256(bearerToken)
+        let bearerToken = "test-companion-bearer-token"
+        let fullSHA256 = SHA256.hash(data: Data(bearerToken.utf8)).map { String(format: "%02x", $0) }.joined()
+        let keyID = CloakCompanionSignatureVerifier.keyID(for: bearerToken)
+        #expect(keyID.count == 16)
+        #expect(keyID == String(fullSHA256.prefix(16)))
+        #expect(keyID == keyID.lowercased())
+    }
 }
 
 private final class MockCloakSSEURLProtocol: URLProtocol, @unchecked Sendable {

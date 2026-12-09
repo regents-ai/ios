@@ -146,7 +146,7 @@ struct RootTabView: View {
             Tab("Wallet", systemImage: "creditcard", value: AppTab.wallet) { WalletTabView().environment(\.regentChapter, .lime) }
             Tab("Agents", systemImage: "cpu", value: AppTab.agents) { AgentsTabView().environment(\.regentChapter, .coral) }
             Tab("Requests", systemImage: "bell.badge", value: AppTab.requests) { RequestsTabView().environment(\.regentChapter, .lilac) }
-                .badge(wallet.waitingPaymentRequestCount)
+                .badge(wallet.waitingPaymentRequestCount + wallet.pendingNonPaymentInboxCount + cloak.pendingApprovals.count { $0.status == .pending && !$0.isExpired() })
         }
         .regentFastSheet(item: $routerBindable.activeModal) { modalContent(for: $0).regentFastNavigation() }
         .alert("Notice", isPresented: Binding(get: { router.errorMessage != nil }, set: { if !$0 { router.errorMessage = nil } })) {

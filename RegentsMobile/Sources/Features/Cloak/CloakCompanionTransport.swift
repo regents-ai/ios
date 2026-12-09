@@ -40,6 +40,7 @@ private struct LegacyCloakPeerConnection: Decodable {
 }
 
 enum CloakCompanionKeychain {
+    private static let rosterService = "com.regentslabs.mobile.cloak-companion-roster.v3"
     private static let endpointService = "com.regentslabs.mobile.cloak-companion-endpoint.v2"
     private static let guardianService = "com.regentslabs.mobile.cloak-vault-guardian.v1"
     private static let approvalSigningKeyService = "com.regentslabs.mobile.cloak-approval-signing-key.v1"
@@ -70,8 +71,39 @@ enum CloakCompanionKeychain {
     }
 
     static func loadPairedEndpoint() -> CloakPairedMacEndpoint? { read(endpointService, as: CloakPairedMacEndpoint.self) }
-    static func savePairedEndpointAsync(_ endpoint: CloakPairedMacEndpoint) { writeQueue.async { try? write(endpoint, service: endpointService) } }
-    static func deletePairedEndpointAsync() { writeQueue.async { delete(service: endpointService) } }
+    static func loadPairedRoster() -> CloakPairedDesktopRoster {
+        if let saved = read(rosterService, as: CloakPairedDesktopRoster.self) {
+            return saved
+        }
+        if let single = loadPairedEndpoint() {
+            let migrated = CloakPairedDesktopRoster.migrating(legacySingle: single)
+            savePairedRosterAsync(migrated)
+            return migrated
+        }
+        return CloakPairedDesktopRoster()
+    }
+    static func savePairedRosterAsync(_ roster: CloakPairedDesktopRoster) {
+        writeQueue.async {
+            if roster.desktops.isEmpty {
+                delete(service: rosterService)
+                delete(service: endpointService)
+            } else {
+                try? write(roster, service: rosterService)
+                if let active = roster.activeDesktop {
+                    try? write(active, service: endpointService)
+                }
+            }
+        }
+    }
+    static func savePairedEndpointAsync(_ endpoint: CloakPairedMacEndpoint) {
+        savePairedRosterAsync(CloakPairedDesktopRoster.migrating(legacySingle: endpoint))
+    }
+    static func deletePairedEndpointAsync() {
+        writeQueue.async {
+            delete(service: rosterService)
+            delete(service: endpointService)
+        }
+    }
     static func saveGuardianBundle(_ bundle: CloakVaultGuardianBundle) throws {
         try bundle.verifyIntegrity(); var err: Unmanaged<CFError>?
         let ac = LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) ? SecAccessControlCreateWithFlags(kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.userPresence], &err) : nil
@@ -86,6 +118,36 @@ enum CloakCompanionKeychain {
     @concurrent static func saveGuardianBundleOffMain(_ bundle: CloakVaultGuardianBundle) async throws { try saveGuardianBundle(bundle) }
     @concurrent static func loadGuardianBundleOffMain(prompt: String? = "Verify your .cloakvault recovery guardian") async -> CloakVaultGuardianBundle? { read(guardianService, as: CloakVaultGuardianBundle.self, prompt: prompt) }
     @concurrent static func deleteGuardianBundleOffMain() async { delete(service: guardianService) }
+
+    /// Returns the Base64-encoded SubjectPublicKeyInfo (DER) representation of the device-bound
+    /// ECDSA P-256 signing key (creating and persisting it in Secure Enclave / Keychain if needed).
+    /// Sent as `publicKey` in `POST /v1/pair` so Cloak Desktop verifies every approval cryptographically.
+    static func approvalSigningPublicKeyBase64() throws -> String {
+        let storedData = readRaw(service: approvalSigningKeyService)
+        if SecureEnclave.isAvailable {
+            let key: SecureEnclave.P256.Signing.PrivateKey
+            if let storedData, let loaded = try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: storedData) {
+                key = loaded
+            } else {
+                var err: Unmanaged<CFError>?
+                let ac = SecAccessControlCreateWithFlags(kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage], &err)
+                let created = try SecureEnclave.P256.Signing.PrivateKey(accessControl: ac!)
+                try writeRaw(created.dataRepresentation, service: approvalSigningKeyService)
+                key = created
+            }
+            return key.publicKey.derRepresentation.base64EncodedString()
+        } else {
+            let key: P256.Signing.PrivateKey
+            if let storedData, let loaded = try? P256.Signing.PrivateKey(rawRepresentation: storedData) {
+                key = loaded
+            } else {
+                let created = P256.Signing.PrivateKey()
+                try writeRaw(created.rawRepresentation, service: approvalSigningKeyService)
+                key = created
+            }
+            return key.publicKey.derRepresentation.base64EncodedString()
+        }
+    }
 
     /// Signs a Cloak remote approval decision (`approvalId || challengeNonce || decision`)
     /// with a device-bound P-256 key stored in Secure Enclave (when available) or Keychain
@@ -153,7 +215,8 @@ final class CloakCompanionTransport {
         let remoteModels: [CloakMeshModel]
     }
 
-    private(set) var pairedMac: CloakPairedMacEndpoint?
+    private(set) var pairedMacs: [CloakPairedMacEndpoint] = []
+    private(set) var activeMacID: UUID?
     private(set) var discoveredMacs: [CloakDiscoveredMac] = []
     private(set) var activeRoute: CloakTransportRoute = .offline
     private(set) var walletsSummary: CloakLocalWalletsSummary?
@@ -164,6 +227,36 @@ final class CloakCompanionTransport {
     private(set) var isRefreshing = false
     private(set) var isBrowsingLAN = false
     var lastError: String?
+
+    var pairedMac: CloakPairedMacEndpoint? {
+        if let activeMacID, let match = pairedMacs.first(where: { $0.id == activeMacID }) {
+            return match
+        }
+        return pairedMacs.first
+    }
+
+    private var currentRoster: CloakPairedDesktopRoster {
+        CloakPairedDesktopRoster(desktops: pairedMacs, activeDesktopID: activeMacID)
+    }
+
+    func canPair(fingerprint: String?) -> Bool {
+        currentRoster.canPair(fingerprint: fingerprint)
+    }
+
+    private func applyRoster(_ roster: CloakPairedDesktopRoster, persist: Bool = true) {
+        pairedMacs = roster.desktops
+        activeMacID = roster.activeDesktopID
+        if persist {
+            CloakCompanionKeychain.savePairedRosterAsync(roster)
+        }
+    }
+
+    private func updateDesktopInRoster(_ updated: CloakPairedMacEndpoint, activate: Bool = false) {
+        var roster = currentRoster
+        if (try? roster.upsert(updated, activate: activate)) != nil {
+            applyRoster(roster, persist: true)
+        }
+    }
 
     @ObservationIgnored var allowedConnectionsProvider: @MainActor () -> AllowedConnectionsPolicy = { .cloudAllowed }
     @ObservationIgnored var networkPostureProvider: @MainActor () -> RegentNetworkPosture = { .onlineWiFi }
@@ -191,13 +284,16 @@ final class CloakCompanionTransport {
     func hydrate() async {
         guard !hasHydrated else { return }; hasHydrated = true
         let store = snapshotStore
-        let (saved, legacy, cached) = await Self.loadStoredAndLegacyOffMain(snapshotStore: store)
-        if let saved {
-            pairedMac = saved; activeRoute = saved.lastResolvedRoute ?? .offline
-            if let cached, cached.ownerKey == saved.id.uuidString {
-                if walletsSummary == nil { walletsSummary = cached.payload.walletsSummary }
-                if controlStatus == nil { controlStatus = cached.payload.controlStatus }
-                if remoteModels.isEmpty { remoteModels = cached.payload.remoteModels }
+        let (savedRoster, legacy, cached) = await Self.loadStoredAndLegacyOffMain(snapshotStore: store)
+        if !savedRoster.desktops.isEmpty {
+            applyRoster(savedRoster, persist: false)
+            if let active = savedRoster.activeDesktop {
+                activeRoute = active.lastResolvedRoute ?? .offline
+                if let cached, cached.ownerKey == active.id.uuidString {
+                    if walletsSummary == nil { walletsSummary = cached.payload.walletsSummary }
+                    if controlStatus == nil { controlStatus = cached.payload.controlStatus }
+                    if remoteModels.isEmpty { remoteModels = cached.payload.remoteModels }
+                }
             }
         } else if let legacy {
             let migrated = CloakPairedMacEndpoint(
@@ -206,7 +302,8 @@ final class CloakCompanionTransport {
                 tailscaleOrigin: CloakEndpointValidator.validatedTailscaleOrigin(legacy.origin.absoluteString),
                 token: legacy.token, invitation: legacy.invitation, confirmed: legacy.confirmed
             )
-            pairedMac = migrated; CloakCompanionKeychain.savePairedEndpointAsync(migrated)
+            applyRoster(CloakPairedDesktopRoster.migrating(legacySingle: migrated), persist: true)
+            activeRoute = migrated.lastResolvedRoute ?? .offline
         }
         if legacy != nil { Task.detached(priority: .utility) { PrivateCloudKeychain.delete(.cloakPeer) } }
     }
@@ -221,8 +318,8 @@ final class CloakCompanionTransport {
     @concurrent
     private static func loadStoredAndLegacyOffMain(
         snapshotStore: RegentDiskSnapshotStore<CompanionCacheSnapshot>
-    ) async -> (CloakPairedMacEndpoint?, LegacyCloakPeerConnection?, RegentCachedSnapshot<CompanionCacheSnapshot>?) {
-        (CloakCompanionKeychain.loadPairedEndpoint(),
+    ) async -> (CloakPairedDesktopRoster, LegacyCloakPeerConnection?, RegentCachedSnapshot<CompanionCacheSnapshot>?) {
+        (CloakCompanionKeychain.loadPairedRoster(),
          PrivateCloudKeychain.loadData(for: .cloakPeer).flatMap { try? RegentsJSON.decode(LegacyCloakPeerConnection.self, from: $0) },
          snapshotStore.load())
     }
@@ -273,27 +370,30 @@ final class CloakCompanionTransport {
 
     private func upsertDiscoveredMac(_ mac: CloakDiscoveredMac) {
         if let idx = discoveredMacs.firstIndex(where: { $0.id == mac.id }) { discoveredMacs[idx] = mac } else { discoveredMacs.append(mac) }
-        guard let paired = pairedMac, paired.confirmed, let fp = paired.fingerprint,
-              fp.lowercased() == mac.txt.fingerprint.lowercased() else { return }
+        guard let paired = pairedMacs.first(where: {
+            $0.confirmed && $0.fingerprint?.lowercased() == mac.txt.fingerprint.lowercased()
+        }), let fp = paired.fingerprint else { return }
         if paired.lanOrigin != mac.lanOrigin {
-            Task { await verifyAndAdoptCandidateEndpoint(origin: mac.lanOrigin, isTailscale: false, serviceName: mac.serviceName, platform: mac.txt.platform, expectedFingerprint: fp) }
+            Task { await verifyAndAdoptCandidateEndpoint(desktopID: paired.id, origin: mac.lanOrigin, isTailscale: false, serviceName: mac.serviceName, platform: mac.txt.platform, expectedFingerprint: fp) }
         }
         if allowedConnectionsProvider() != .localOnly, let ts = mac.txt.tailscaleOrigin, paired.tailscaleOrigin != ts {
-            Task { await verifyAndAdoptCandidateEndpoint(origin: ts, isTailscale: true, serviceName: mac.serviceName, platform: mac.txt.platform, expectedFingerprint: fp) }
+            Task { await verifyAndAdoptCandidateEndpoint(desktopID: paired.id, origin: ts, isTailscale: true, serviceName: mac.serviceName, platform: mac.txt.platform, expectedFingerprint: fp) }
         }
     }
 
     /// Probes an unauthenticated Bonjour-advertised candidate endpoint using an HMAC-SHA256
     /// challenge-response WITHOUT transmitting the paired bearer token, preventing silent
     /// endpoint hijacking or bearer-token exfiltration to spoofed mDNS responders.
+    /// Sends `X-Cloak-Key-Id` (first 16 hex chars of SHA256(token)) so multi-device Cloak Desktops
+    /// select the exact paired device's HMAC signing key.
     private func verifyAndAdoptCandidateEndpoint(
-        origin: URL, isTailscale: Bool, serviceName: String, platform: CloakDesktopPlatform?, expectedFingerprint: String
+        desktopID: UUID, origin: URL, isTailscale: Bool, serviceName: String, platform: CloakDesktopPlatform?, expectedFingerprint: String
     ) async {
-        let probeKey = origin.absoluteString.lowercased()
+        let probeKey = "\(desktopID.uuidString)::\(origin.absoluteString.lowercased())"
         guard !activeProbeOrigins.contains(probeKey) else { return }
         activeProbeOrigins.insert(probeKey)
         defer { activeProbeOrigins.remove(probeKey) }
-        guard let paired = pairedMac, paired.confirmed,
+        guard let paired = pairedMacs.first(where: { $0.id == desktopID }), paired.confirmed,
               paired.fingerprint?.lowercased() == expectedFingerprint.lowercased() else { return }
         if isTailscale && allowedConnectionsProvider() == .localOnly { return }
 
@@ -306,6 +406,7 @@ final class CloakCompanionTransport {
         req.httpMethod = "GET"
         req.timeoutInterval = isTailscale ? 6.0 : 3.0
         req.setValue(nonce, forHTTPHeaderField: "X-Cloak-Challenge")
+        req.setValue(CloakCompanionSignatureVerifier.keyID(for: paired.token), forHTTPHeaderField: CloakCompanionProtocol.keyIDHeaderName)
         do {
             let (data, response) = try await session.data(for: req)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
@@ -321,13 +422,12 @@ final class CloakCompanionTransport {
             guard let decoded = try? RegentsJSON.decode(ProbeResponse.self, from: data),
                   decoded.nonce == nonce,
                   decoded.fingerprint == nil || decoded.fingerprint?.lowercased() == expectedFingerprint.lowercased() else { return }
-            guard var current = pairedMac, current.id == paired.id,
+            guard var current = pairedMacs.first(where: { $0.id == desktopID }),
                   current.fingerprint?.lowercased() == expectedFingerprint.lowercased() else { return }
             if isTailscale { current.tailscaleOrigin = origin } else { current.lanOrigin = origin }
             current.bonjourServiceName = serviceName
             if let platform { current.platform = platform }
-            pairedMac = current
-            CloakCompanionKeychain.savePairedEndpointAsync(current)
+            updateDesktopInRoster(current, activate: false)
         } catch {
             Self.logger.debug("Bonjour endpoint probe failed for \(probeKey, privacy: .public)")
         }
@@ -359,27 +459,56 @@ final class CloakCompanionTransport {
     // MARK: - Pairing & Lifecycle
 
     func pair(with invite: CloakPairingInvite) async throws {
+        guard canPair(fingerprint: invite.fingerprint) else {
+            throw CloakCompanionTransportError.conflict(
+                "You can pair up to \(CloakPairedDesktopRoster.maxPairedDesktops) Cloak Desktops. Disconnect one to add another."
+            )
+        }
         let token = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         let endpoint = CloakPairedMacEndpoint(
             deviceName: invite.deviceName, fingerprint: invite.fingerprint, bonjourServiceName: invite.bonjourServiceName,
             lanOrigin: invite.lanOrigin, tailscaleOrigin: invite.tailscaleOrigin, token: token, invitation: invite.invite, platform: invite.platform
         )
-        pairedMac = endpoint; CloakCompanionKeychain.savePairedEndpointAsync(endpoint)
+        var roster = currentRoster
+        try roster.upsert(endpoint, activate: true)
+        applyRoster(roster, persist: true)
+        clearTransientActiveState()
         try await confirmDeviceStatus()
+    }
+
+    func selectDesktop(_ id: UUID) {
+        guard activeMacID != id else { return }
+        var roster = currentRoster
+        guard let selected = roster.select(id: id) else { return }
+        applyRoster(roster, persist: true)
+        clearTransientActiveState()
+        activeRoute = selected.lastResolvedRoute ?? .offline
     }
 
     func confirmDeviceStatus() async throws {
         guard var mac = pairedMac else { throw CloakCompanionTransportError.notPaired }
         var (status, data, _, route) = try await performRequest(mac: mac, method: "GET", path: "device")
         if status == 401, let invite = mac.invitation {
-            let body = try RegentsJSON.encode(["name": UIDevice.current.name, "token": mac.token])
+            struct PairBody: Encodable {
+                let name: String
+                let token: String
+                let publicKey: String?
+                let deviceKind: String
+            }
+            let publicKey = try? CloakCompanionKeychain.approvalSigningPublicKeyBase64()
+            let body = try RegentsJSON.encode(PairBody(
+                name: UIDevice.current.name,
+                token: mac.token,
+                publicKey: publicKey,
+                deviceKind: "phone"
+            ))
             let (reg, _, _, _) = try await performRequest(mac: mac, method: "POST", path: "pair", body: body, authorizationOverride: invite)
             guard reg == 200 || reg == 202 else { throw CloakCompanionTransportError.unauthorized }
             (status, data, _, route) = try await performRequest(mac: mac, method: "GET", path: "device")
         }
         guard status == 200 || status == 202 else {
-            if status == 401 { disconnectLocally(); throw CloakCompanionTransportError.unauthorized }
+            if status == 401 { disconnectLocally(id: mac.id); throw CloakCompanionTransportError.unauthorized }
             throw CloakCompanionTransportError.serverError(status, nil)
         }
         struct DevicePayload: Decodable { let name: String; let platform: String? }
@@ -389,21 +518,43 @@ final class CloakCompanionTransport {
         }
         mac.confirmed = (status == 200); if mac.confirmed { mac.invitation = nil }
         mac.lastResolvedRoute = route; mac.lastSeenAt = Date()
-        pairedMac = mac; activeRoute = route; CloakCompanionKeychain.savePairedEndpointAsync(mac)
+        updateDesktopInRoster(mac, activate: true)
+        activeRoute = route
     }
 
-    func disconnect() async throws {
-        guard let mac = pairedMac else { return }
+    func disconnect(id: UUID? = nil) async throws {
+        let targetID = id ?? pairedMac?.id
+        guard let targetID, let mac = pairedMacs.first(where: { $0.id == targetID }) else { return }
         let (status, _, _, _) = try await performRequest(mac: mac, method: "DELETE", path: "device")
         guard status == 204 || status == 200 || status == 401 else { throw CloakCompanionTransportError.serverError(status, "Reconnect to revoke this pairing in Cloak.") }
-        disconnectLocally()
+        disconnectLocally(id: targetID)
     }
 
-    func disconnectLocally() {
-        let store = snapshotStore
-        Task.detached(priority: .utility) { store.clear() }
+    func disconnectLocally(id: UUID? = nil) {
+        let targetID = id ?? pairedMac?.id
+        let wasActive = (targetID == nil || targetID == pairedMac?.id)
+        if let targetID {
+            var roster = currentRoster
+            _ = roster.remove(id: targetID)
+            applyRoster(roster, persist: true)
+        } else {
+            applyRoster(CloakPairedDesktopRoster(), persist: true)
+        }
+        if wasActive {
+            let store = snapshotStore
+            Task.detached(priority: .utility) { store.clear() }
+            clearTransientActiveState()
+            activeRoute = pairedMac?.lastResolvedRoute ?? .offline
+        }
+    }
+
+    private func clearTransientActiveState() {
         lastCompanionRefreshAt = .distantPast
-        CloakCompanionKeychain.deletePairedEndpointAsync(); pairedMac = nil; walletsSummary = nil; controlStatus = nil; pendingApprovals = []; remoteModels = []; activeRoute = .offline
+        walletsSummary = nil
+        controlStatus = nil
+        pendingApprovals = []
+        remoteModels = []
+        activeRoute = .offline
     }
 
     // MARK: - Companion & Screenshot Endpoints
@@ -467,7 +618,8 @@ final class CloakCompanionTransport {
     private func applyControlStatus(_ status: CloakRemoteControlStatus) {
         controlStatus = status
         if var mac = pairedMac, mac.platform != status.platform {
-            mac.platform = status.platform; pairedMac = mac; CloakCompanionKeychain.savePairedEndpointAsync(mac)
+            mac.platform = status.platform
+            updateDesktopInRoster(mac, activate: false)
         }
     }
 
@@ -704,7 +856,8 @@ final class CloakCompanionTransport {
     private func recordActiveRoute(_ route: CloakTransportRoute) {
         activeRoute = route
         if var mac = pairedMac, mac.lastResolvedRoute != route {
-            mac.lastResolvedRoute = route; mac.lastSeenAt = Date(); pairedMac = mac; CloakCompanionKeychain.savePairedEndpointAsync(mac)
+            mac.lastResolvedRoute = route; mac.lastSeenAt = Date()
+            updateDesktopInRoster(mac, activate: false)
         }
     }
 
@@ -726,11 +879,12 @@ final class CloakCompanionTransport {
     #if DEBUG
     func seedPreviewCompanion(deviceName: String = "Sean’s Mac Studio", platform: CloakDesktopPlatform = .macos, summary: CloakLocalWalletsSummary, approvals: [CloakRemoteApprovalRequest] = [], control: CloakRemoteControlStatus? = nil) {
         hasHydrated = true
-        pairedMac = CloakPairedMacEndpoint(
+        let previewMac = CloakPairedMacEndpoint(
             id: UUID(uuidString: "C10AC000-0000-0000-0000-000000000001") ?? UUID(), deviceName: deviceName, fingerprint: "a1b2c3d4e5f60718",
             bonjourServiceName: "SeanMacStudio._cloak-handoff._tcp", lanOrigin: URL(string: "http://192.168.1.42:17654"),
             tailscaleOrigin: URL(string: "https://sean-mac-studio.tail1234.ts.net:8443"), token: "preview-device-token", invitation: nil, confirmed: true, lastResolvedRoute: .lan, platform: platform
         )
+        applyRoster(CloakPairedDesktopRoster(desktops: [previewMac], activeDesktopID: previewMac.id), persist: false)
         activeRoute = .lan; walletsSummary = summary; pendingApprovals = approvals
         remoteModels = [
             CloakMeshModel(id: "qwen3.5-27b-q4", name: "Qwen 3.5 27B", family: "qwen", sizeBytes: 17_400_000_000, loaded: true, pinned: true, capabilities: ["tools", "reasoning"], quant: "Q4_K_M"),
