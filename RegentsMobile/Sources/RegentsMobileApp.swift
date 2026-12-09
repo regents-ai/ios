@@ -58,7 +58,12 @@ struct RegentsMobileApp: App {
                 .environment(model.cloak).environment(appDelegate.memoryTerminations)
                 .preferredColorScheme(preferredScheme).tint(Color.regentChrome)
                 .task {
-                    guard model.allowsLiveActions else { return }
+                    guard model.allowsLiveActions else {
+                        #if DEBUG
+                        await PreviewDebugSnapshotter.captureAfterDelay()
+                        #endif
+                        return
+                    }
                     await FirstFrameCommitGate.waitForNextFrame()
                     CapabilityCache.shared.warmUp()
                     appDelegate.attach(model: model); RegentsAppRouteRelay.shared.attach(model: model)
@@ -125,6 +130,12 @@ struct RootTabView: View {
         switch router.selectedTab { case .chat, .requests: .lilac; case .wallet: .lime; case .agents: .coral }
     }
 
+    private var requestsBadgeText: String? {
+        let count = wallet.waitingPaymentRequestCount
+        guard count > 0 else { return nil }
+        return count > 99 ? "99+" : "\(count)"
+    }
+
     var body: some View {
         @Bindable var routerBindable = router
         TabView(selection: $routerBindable.selectedTab) {
@@ -146,12 +157,20 @@ struct RootTabView: View {
             Tab("Wallet", systemImage: "creditcard", value: AppTab.wallet) { WalletTabView().environment(\.regentChapter, .lime) }
             Tab("Agents", systemImage: "cpu", value: AppTab.agents) { AgentsTabView().environment(\.regentChapter, .coral) }
             Tab("Requests", systemImage: "bell.badge", value: AppTab.requests) { RequestsTabView().environment(\.regentChapter, .lilac) }
-                .badge(wallet.waitingPaymentRequestCount)
+                .badge(requestsBadgeText.map(Text.init))
         }
         .regentFastSheet(item: $routerBindable.activeModal) { modalContent(for: $0).regentFastNavigation() }
         .alert("Notice", isPresented: Binding(get: { router.errorMessage != nil }, set: { if !$0 { router.errorMessage = nil } })) {
             Button("OK", role: .cancel) { router.errorMessage = nil }
         } message: { Text(router.errorMessage ?? "") }
+        .overlay(alignment: .bottom) {
+            #if DEBUG
+            if router.previewMode != nil && !UIPreviewMode.hideBreakToggle {
+                PreviewBreakToggleBar()
+                    .padding(.bottom, 6)
+            }
+            #endif
+        }
         .overlay(alignment: .top) {
             ZStack {
                 if let toast = router.statusMessage {

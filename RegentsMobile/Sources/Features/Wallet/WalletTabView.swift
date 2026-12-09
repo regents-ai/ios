@@ -105,14 +105,17 @@ struct WalletTabView: View {
             YukonTelemetryGraphic(motif: .steppedCurve(curveSeries), height: 34)
 
             VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
-                HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
+                let balanceLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: RegentSpacing.xxxs))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: RegentSpacing.xs))
+                balanceLayout {
                     Text(balanceText)
                         .font(.regentNumeral(44, relativeTo: .largeTitle))
                         .tracking(-1.0)
                         .monospacedDigit()
                         .foregroundStyle(Color.yukonOnMineral)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.45)
+                        .minimumScaleFactor(0.28)
                     Text("USDC")
                         .font(.regentMono(14, relativeTo: .subheadline))
                         .foregroundStyle(Color.yukonOnMineralMuted)
@@ -123,16 +126,18 @@ struct WalletTabView: View {
 
                 Rectangle().fill(Color.yukonMineralRule).frame(height: 1).padding(.top, RegentSpacing.xxs)
 
-                HStack(alignment: .firstTextBaseline) {
+                RegentAdaptiveRow(alignment: .firstTextBaseline, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xxxs) {
                     Text("Gasless paymaster · owner-signed")
                         .font(.regentBody(12, relativeTo: .caption))
                         .foregroundStyle(Color.yukonOnMineralMuted)
-                        .lineLimit(1)
-                    Spacer(minLength: RegentSpacing.xs)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                } trailing: {
                     Text(wallet.session?.smartAccountAddress?.shortDisplay ?? "base.org")
                         .font(.regentMono(11, relativeTo: .caption2))
                         .foregroundStyle(Color.yukonOnMineralSubtle)
                         .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
         }

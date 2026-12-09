@@ -10,10 +10,8 @@ struct RequestsTabView: View {
     private var resolvedRequests: [MobilePaymentRequest] { wallet.paymentRequests.filter { $0.status != .waiting } }
 
     private var waitingTotalUSDC: String {
-        let totalMicro = waitingRequests.reduce(UInt64(0)) { acc, req in
-            acc + (BaseUSDC.parse(req.amount, allowZero: true)?.microUnits ?? 0)
-        }
-        return BaseUSDC(microUnits: totalMicro).formattedUSD
+        let amounts = waitingRequests.compactMap { BaseUSDC.parse($0.amount, allowZero: true) }
+        return BaseUSDC.sum(amounts).formattedUSD
     }
 
     var body: some View {
@@ -95,20 +93,23 @@ struct RequestsTabView: View {
                     .monospacedDigit()
                     .foregroundStyle(Color.yukonOnMineral)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.5)
+                    .minimumScaleFactor(0.4)
                 Text("USDC")
                     .font(.regentMono(13, relativeTo: .subheadline))
                     .foregroundStyle(Color.yukonOnMineralMuted)
+                    .fixedSize()
             }
             Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
-            HStack {
+            RegentAdaptiveRow(alignment: .firstTextBaseline, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xxxs) {
                 Text(waitingRequests.count == 1 ? "1 request awaiting \(RegentBiometricGate.hardwareLabel)" : "\(waitingRequests.count) requests awaiting \(RegentBiometricGate.hardwareLabel)")
                     .font(.regentBody(12, relativeTo: .caption))
                     .foregroundStyle(Color.yukonOnMineralMuted)
-                Spacer(minLength: RegentSpacing.xs)
+                    .fixedSize(horizontal: false, vertical: true)
+            } trailing: {
                 Text("slide-to-sign")
                     .font(.regentMono(11, relativeTo: .caption2))
                     .foregroundStyle(Color.yukonOnMineralSubtle)
+                    .fixedSize()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -148,33 +149,54 @@ private struct PaymentRequestRow: View, Equatable {
     @Environment(\.dynamicTypeSize) private var typeSize
     private var statusColor: Color { switch request.status { case .waiting: .yukonSpark; case .paid: .regentSuccess; case .declined: .regentTextMuted } }
 
+    private var formattedAmount: String { "\(BaseUSDC.formatUSD(request.amount)) USDC" }
+
     var body: some View {
-        RegentAdaptiveRow(alignment: .top, horizontalSpacing: RegentSpacing.md, verticalSpacing: RegentSpacing.sm) {
-            VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
-                Text(request.agentName)
-                    .font(.regentSemiBold(16, relativeTo: .headline))
-                    .foregroundStyle(Color.regentChrome)
-                    .lineLimit(2)
-                if !request.note.isEmpty {
-                    Text(request.note)
-                        .font(.regentBody(13, relativeTo: .subheadline))
-                        .foregroundStyle(Color.regentTextMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        } trailing: {
-            VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: RegentSpacing.xs) {
-                Text("$\(request.amount) USDC")
-                    .font(.regentNumeral(request.status == .waiting ? 19 : 16, relativeTo: .headline))
-                    .foregroundStyle(Color.regentChrome)
-                    .monospacedDigit()
-                    .contentTransition(reduceMotion ? .identity : .numericText())
+        let shouldStack = typeSize.isAccessibilitySize || formattedAmount.count > 15
+        let statusView = HStack(spacing: RegentSpacing.xs) {
+            Circle().fill(statusColor).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(request.status.label)
+                .font(.regentMono(11, relativeTo: .caption2))
+                .foregroundStyle(request.status == .waiting ? Color.regentWarning : Color.regentTextMuted)
+        }
+        let amountText = Text(formattedAmount)
+            .font(.regentNumeral(request.status == .waiting ? 19 : 16, relativeTo: .headline))
+            .foregroundStyle(Color.regentChrome)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .contentTransition(reduceMotion ? .identity : .numericText())
+        let details = VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
+            Text(request.agentName)
+                .font(.regentSemiBold(16, relativeTo: .headline))
+                .foregroundStyle(Color.regentChrome)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            if !request.note.isEmpty {
+                Text(request.note)
+                    .font(.regentBody(13, relativeTo: .subheadline))
+                    .foregroundStyle(Color.regentTextMuted)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: RegentSpacing.xs) {
-                    Circle().fill(statusColor).frame(width: 6, height: 6).accessibilityHidden(true)
-                    Text(request.status.label)
-                        .font(.regentMono(11, relativeTo: .caption2))
-                        .foregroundStyle(request.status == .waiting ? Color.regentWarning : Color.regentTextMuted)
+            }
+        }
+
+        Group {
+            if shouldStack {
+                VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                    details.frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.sm) {
+                        amountText
+                        Spacer(minLength: RegentSpacing.xs)
+                        statusView.fixedSize()
+                    }
+                }
+            } else {
+                HStack(alignment: .top, spacing: RegentSpacing.md) {
+                    details.frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .trailing, spacing: RegentSpacing.xs) {
+                        amountText.fixedSize()
+                        statusView.fixedSize()
+                    }
                 }
             }
         }

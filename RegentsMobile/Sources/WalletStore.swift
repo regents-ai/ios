@@ -529,8 +529,18 @@ final class WalletStore {
     }
 
     #if DEBUG
-    func seedPreviewWallet(session: SignedInWalletSession, portfolio: BasePortfolio, accountSummary: RegentsAccountSummary, spendPolicies: [RegentSpendPolicy], unifiedActivity: [UnifiedActivityItem], paymentRequests: [MobilePaymentRequest]) {
-        self.session = session; self.portfolio = portfolio; self.accountSummary = accountSummary; self.spendPolicies = spendPolicies; self.unifiedActivity = unifiedActivity; self.paymentRequests = paymentRequests
+    func seedPreviewWallet(
+        session: SignedInWalletSession?,
+        portfolio: BasePortfolio?,
+        accountSummary: RegentsAccountSummary?,
+        spendPolicies: [RegentSpendPolicy],
+        unifiedActivity: [UnifiedActivityItem],
+        paymentRequests: [MobilePaymentRequest],
+        requestsLoadState: RequestsLoadState = .loaded
+    ) {
+        self.session = session; self.portfolio = portfolio; self.accountSummary = accountSummary
+        self.spendPolicies = spendPolicies; self.unifiedActivity = unifiedActivity; self.paymentRequests = paymentRequests
+        self.requestsLoadState = requestsLoadState
     }
     #endif
 }

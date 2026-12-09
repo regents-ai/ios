@@ -520,15 +520,32 @@ struct ToolApprovalCard: View {
                     .padding(.horizontal, RegentSpacing.compact).padding(.vertical, RegentSpacing.xxs).background(Color.regentTintFill(statusColor), in: Capsule())
             }
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                RegentAdaptiveRow { Text("To").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted) } trailing: {
-                    Text(approval.recipientName).font(.regentDisplay(17, relativeTo: .headline)).foregroundStyle(.regentText).lineLimit(1).truncationMode(.tail)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.sm) {
+                        Text("To").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted).fixedSize()
+                        Spacer(minLength: RegentSpacing.xs)
+                        Text(approval.recipientName).font(.regentDisplay(17, relativeTo: .headline)).foregroundStyle(.regentText).lineLimit(1).fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                        Text("To").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted)
+                        Text(approval.recipientName).font(.regentDisplay(17, relativeTo: .headline)).foregroundStyle(.regentText).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Text(approval.recipientAddress).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 RegentDivider(tone: .rule)
-                RegentAdaptiveRow { Text("Amount").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted) } trailing: {
-                    Text("$\(approval.amountUSDC) USDC").monospacedDigit().font(.regentDisplay(17, relativeTo: .headline)).foregroundStyle(.regentText)
+                let formattedAmount = "\(BaseUSDC.formatUSD(approval.amountUSDC)) USDC"
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.sm) {
+                        Text("Amount").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted).fixedSize()
+                        Spacer(minLength: RegentSpacing.xs)
+                        Text(formattedAmount).monospacedDigit().font(.regentDisplay(17, relativeTo: .headline)).foregroundStyle(.regentText).lineLimit(1).fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                        Text("Amount").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted)
+                        Text(formattedAmount).monospacedDigit().font(.regentDisplay(17, relativeTo: .headline)).foregroundStyle(.regentText).lineLimit(1).minimumScaleFactor(0.65)
+                    }
                 }
-                if !approval.note.isEmpty { Text(approval.note).font(.regentBody(13)).foregroundStyle(Color.regentTextMuted) }
+                if !approval.note.isEmpty { Text(approval.note).font(.regentBody(13)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true) }
             }
             if let txHash = approval.txHash { Text("Tx: \(txHash)").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
             if approval.state == .awaitingUser {
@@ -555,8 +572,14 @@ private struct MetricsCaptionView: View {
                 if let gen = metrics.generatedTokens, gen > 0 { Text("\(gen) tok") }
                 if let peak = metrics.peakMemoryGB, peak > 0 { Text(String(format: "Peak %.2f GB", peak)) }
                 if let cost = metrics.costUSD, cost > 0 { Text(cost.formatted(.currency(code: "USD"))) }
-            }.font(.regentMono(11, relativeTo: .caption2)).monospacedDigit().foregroundStyle(Color.regentTextMuted)
+            }.font(.regentMono(11, relativeTo: .caption2)).monospacedDigit().foregroundStyle(Color.regentTextMuted).padding(.trailing, RegentSpacing.lg)
         }
+        .mask(
+            LinearGradient(
+                stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.90), .init(color: .clear, location: 1)],
+                startPoint: .leading, endPoint: .trailing
+            )
+        )
     }
 }
 
@@ -698,6 +721,7 @@ private struct EmptyChatWelcomeView: View {
                                     Image(systemName: "arrow.up.right")
                                         .font(.regentIconMicroBold)
                                         .foregroundStyle(Color.yukonOnMineralMuted)
+                                        .flipsForRightToLeftLayoutDirection(true)
                                 }
                             }
                             .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)

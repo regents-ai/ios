@@ -138,7 +138,7 @@ struct ConnectedVaultsDrawer: View {
                                 }
                             }
                         }
-                        railRow("Shielded", subtitle: "\(s.shielded.network) · \(s.shielded.torPosture.label) · \(s.shielded.noteCount) notes",
+                        railRow("Shielded", subtitle: "\(s.shielded.network) · \(s.shielded.torPosture.label) · \(s.shielded.noteCount == 1 ? "1 note" : "\(s.shielded.noteCount) notes")",
                                 amount: preferences.hideBalances ? "••••" : (s.shielded.shieldedBalanceText ?? s.shielded.status.displayLabel),
                                 dotTone: s.shielded.isAvailable ? .regentSuccess : .regentTextMuted) { EmptyView() }
                     }

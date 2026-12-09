@@ -84,7 +84,7 @@ struct ChatTabView: View {
                                 .fill(chat.activeThread?.route.privacyBoundary.leavesDevice == true ? Color.yukonSpark : Color.regentSuccess)
                                 .frame(width: 6, height: 6)
                             VStack(spacing: 0) {
-                                Text(modelTitle).lineLimit(1).minimumScaleFactor(0.8)
+                                Text(modelTitle).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.8)
                                 if let localEffort, !typeSize.isAccessibilitySize {
                                     Text(localEffort.label).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
                                 }
@@ -198,7 +198,7 @@ struct ThreadListSheet: View {
                     HStack(spacing: RegentSpacing.compact) {
                         Text(thread.route.shortProviderName).font(.regentMono(11, relativeTo: .caption2))
                             .foregroundStyle(thread.route.privacyBoundary.leavesDevice ? chapter.key : Color.regentSuccess)
-                        Text("\(msgCount) msgs").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                        Text(msgCount == 1 ? "1 msg" : "\(msgCount) msgs").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
                         if thread.toolsEnabled { Text("Tools").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(.regentAccent) }
                     }
                 }

@@ -21,12 +21,12 @@ struct AgentsTabView: View {
     @State private var agentToRename: MobileAgent?
     @State private var renameDraft = ""
 
+    static let maxAgentNameLength = 60
+
     private var totalAgentsUSDCDisplay: String {
         if preferences.hideBalances { return "••••" }
-        let micro = agentsStore.agents.reduce(UInt64(0)) { acc, agent in
-            acc + (agent.usdcBalance.flatMap { BaseUSDC.parse($0, allowZero: true)?.microUnits } ?? 0)
-        }
-        return BaseUSDC(microUnits: micro).formattedUSD
+        let amounts = agentsStore.agents.compactMap { $0.usdcBalance.flatMap { BaseUSDC.parse($0, allowZero: true) } }
+        return BaseUSDC.sum(amounts).formattedUSD
     }
 
     var body: some View {
@@ -140,10 +140,17 @@ struct AgentsTabView: View {
             .navigationDestination(isPresented: $showingScreenshotSearch) { ScreenshotSearchView().regentFastNavigation() }
             .onChange(of: router.shouldOpenScreenshotSearch, initial: true) { _, open in guard open else { return }; router.shouldOpenScreenshotSearch = false; showingScreenshotSearch = true }
             .alert("Rename Agent", isPresented: Binding(get: { agentToRename != nil }, set: { if !$0 { agentToRename = nil } })) {
-                TextField("Agent name", text: $renameDraft); Button("Cancel", role: .cancel) { agentToRename = nil }
+                TextField("Agent name (max 60 chars)", text: Binding(
+                    get: { renameDraft },
+                    set: { renameDraft = String($0.prefix(Self.maxAgentNameLength)) }
+                ))
+                Button("Cancel", role: .cancel) { agentToRename = nil }
                 Button("Save") {
-                    guard let target = agentToRename else { return }; let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines); agentToRename = nil
-                    guard !trimmed.isEmpty else { return }; Task { try? await agentsStore.renameAgent(id: target.id, name: trimmed) }
+                    guard let target = agentToRename else { return }
+                    let trimmed = String(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxAgentNameLength))
+                    agentToRename = nil
+                    guard !trimmed.isEmpty else { return }
+                    Task { try? await agentsStore.renameAgent(id: target.id, name: trimmed) }
                 }
             }
         }
@@ -180,6 +187,7 @@ struct AgentsTabView: View {
                         Image(systemName: "arrow.up.right")
                             .font(.regentIconMicroBold)
                             .foregroundStyle(Color.yukonOnMineralMuted)
+                            .flipsForRightToLeftLayoutDirection(true)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
@@ -212,6 +220,7 @@ struct AgentsTabView: View {
                         Image(systemName: "arrow.up.right")
                             .font(.regentIconMicroBold)
                             .foregroundStyle(Color.yukonOnMineralMuted)
+                            .flipsForRightToLeftLayoutDirection(true)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
@@ -232,35 +241,65 @@ struct AgentsTabView: View {
                 Spacer(minLength: RegentSpacing.xs)
                 YukonTelemetryGraphic(motif: .matrixGrid(active: min(9, max(3, count * 2 + 1)), spark: min(3, max(1, count))), size: CGSize(width: 30, height: 24))
             }
-            HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.sm) {
+            let countView = HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.sm) {
                 Text("\(count)")
                     .font(.regentNumeral(34, relativeTo: .largeTitle))
                     .tracking(-0.8)
                     .monospacedDigit()
                     .foregroundStyle(Color.yukonOnMineral)
+                    .fixedSize()
                 Text(count == 1 ? "active agent" : "active agents")
                     .font(.regentMedium(15, relativeTo: .callout))
                     .foregroundStyle(Color.yukonOnMineralMuted)
-                Spacer(minLength: RegentSpacing.xs)
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text(totalAgentsUSDCDisplay)
-                        .font(.regentNumeral(18, relativeTo: .headline))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.yukonOnMineral)
-                    Text("total USDC")
-                        .font(.regentMono(10, relativeTo: .caption2))
-                        .foregroundStyle(Color.yukonOnMineralSubtle)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            let totalTrailing = VStack(alignment: .trailing, spacing: 1) {
+                Text(totalAgentsUSDCDisplay)
+                    .font(.regentNumeral(18, relativeTo: .headline))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.yukonOnMineral)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text("total USDC")
+                    .font(.regentMono(10, relativeTo: .caption2))
+                    .foregroundStyle(Color.yukonOnMineralSubtle)
+                    .fixedSize()
+            }
+            let totalLeading = HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
+                Text(totalAgentsUSDCDisplay)
+                    .font(.regentNumeral(20, relativeTo: .headline))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.yukonOnMineral)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                Text("total USDC")
+                    .font(.regentMono(10, relativeTo: .caption2))
+                    .foregroundStyle(Color.yukonOnMineralSubtle)
+                    .fixedSize()
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.sm) {
+                    countView
+                    Spacer(minLength: RegentSpacing.xs)
+                    totalTrailing.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                    countView
+                    totalLeading
                 }
             }
             Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
-            HStack {
+            RegentAdaptiveRow(alignment: .firstTextBaseline, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xxxs) {
                 Text("Owner-guarded Base spend limits")
                     .font(.regentBody(12, relativeTo: .caption))
                     .foregroundStyle(Color.yukonOnMineralMuted)
-                Spacer(minLength: RegentSpacing.xs)
+                    .fixedSize(horizontal: false, vertical: true)
+            } trailing: {
                 Text("siwa.regents.sh")
                     .font(.regentMono(11, relativeTo: .caption2))
                     .foregroundStyle(Color.yukonOnMineralSubtle)
+                    .fixedSize()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -349,32 +388,64 @@ private struct AgentRowView: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion; @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.regentChapter) private var chapter; @State private var copies = 0
 
+    private var formattedBalance: String {
+        hideBalances ? "••••" : (agent.usdcBalance.map { BaseUSDC.formatUSD($0) } ?? "—")
+    }
+
     var body: some View {
-        let stacked = typeSize.isAccessibilitySize
-        HStack(spacing: RegentSpacing.content) {
-            RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.content, verticalSpacing: RegentSpacing.xxs) {
-                HStack(spacing: RegentSpacing.content) {
-                    if !stacked { rankLabel }
+        let stacked = typeSize.isAccessibilitySize || formattedBalance.count > 10
+        HStack(alignment: .top, spacing: RegentSpacing.compact) {
+            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                HStack(alignment: .top, spacing: RegentSpacing.content) {
+                    if !typeSize.isAccessibilitySize { rankLabel.padding(.top, 3) }
                     VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
-                        if stacked { rankLabel }
-                        Text(agent.name).font(.regentDisplay(17, relativeTo: .headline)).foregroundStyle(.regentText).lineLimit(2)
+                        if typeSize.isAccessibilitySize { rankLabel }
+                        Text(agent.name)
+                            .font(.regentDisplay(17, relativeTo: .headline))
+                            .foregroundStyle(.regentText)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: RegentSpacing.xs) {
-                            Text(agent.trust.label).font(.regentMedium(13, relativeTo: .footnote)).foregroundStyle(agent.trust == .paired ? Color.regentSuccess : Color.regentTextMuted)
-                            Text(EVMAddress(agent.walletAddress)?.shortDisplay ?? agent.walletAddress).font(.regentMono(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted).lineLimit(1)
+                            Text(agent.trust.label)
+                                .font(.regentMedium(13, relativeTo: .footnote))
+                                .foregroundStyle(agent.trust == .paired ? Color.regentSuccess : Color.regentTextMuted)
+                                .fixedSize()
+                            Text(EVMAddress(agent.walletAddress)?.shortDisplay ?? agent.walletAddress)
+                                .font(.regentMono(12, relativeTo: .caption))
+                                .foregroundStyle(Color.regentTextMuted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
                         if let policy = spendPolicy {
                             Text(policy.isPaused ? "Guardrail · Paused" : "Guardrail · \(policy.dailyAutoApproveLimitUSDC.formattedUSD)/day")
-                                .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(policy.isPaused ? Color.regentWarning : Color.regentTextMuted)
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(policy.isPaused ? Color.regentWarning : Color.regentTextMuted)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if stacked {
+                            HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
+                                balanceNumeral
+                                Text("USDC").font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize()
+                            }
+                            .padding(.top, RegentSpacing.xxxs)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(hideBalances ? "Balance hidden" : (agent.usdcBalance.map { "\($0) USDC" } ?? "Balance unavailable"))
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if !stacked {
+                        VStack(alignment: .trailing, spacing: 0) {
+                            balanceNumeral
+                            Text("USDC").font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                        }
+                        .fixedSize()
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(hideBalances ? "Balance hidden" : (agent.usdcBalance.map { "\($0) USDC" } ?? "Balance unavailable"))
+                    }
                 }
-            } trailing: {
-                VStack(alignment: stacked ? .leading : .trailing, spacing: 0) {
-                    Text(hideBalances ? "••••" : (agent.usdcBalance.map { "$\($0)" } ?? "—")).font(.regentNumeral(17, relativeTo: .headline)).foregroundStyle(.regentText)
-                        .monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText()).animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: agent.usdcBalance)
-                    Text("USDC").font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
-                }.accessibilityElement(children: .ignore).accessibilityLabel(hideBalances ? "Balance hidden" : (agent.usdcBalance.map { "\($0) USDC" } ?? "Balance unavailable"))
-            }.accessibilityElement(children: .combine)
+            }
+            .accessibilityElement(children: .combine)
             Menu { actions } label: { Image(systemName: "ellipsis").font(.regentIconAction).foregroundStyle(Color.regentChrome).frame(minWidth: 44, minHeight: 44) }
                 .accessibilityLabel("Actions for \(agent.name)")
         }.regentCard(padding: RegentSpacing.content).contentShape(Rectangle()).contextMenu { actions }
@@ -382,12 +453,24 @@ private struct AgentRowView: View, Equatable {
             .sensoryFeedback(.success, trigger: copies)
     }
 
+    private var balanceNumeral: some View {
+        Text(formattedBalance)
+            .font(.regentNumeral(17, relativeTo: .headline))
+            .foregroundStyle(.regentText)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .contentTransition(reduceMotion ? .identity : .numericText())
+            .animation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion), value: agent.usdcBalance)
+    }
+
     private var rankLabel: some View {
         Text(rank, format: .number.precision(.integerLength(2)))
             .font(.regentMono(12, relativeTo: .caption))
             .foregroundStyle(Color.regentTextMuted)
             .monospacedDigit()
-            .frame(width: 24, alignment: .leading)
+            .frame(minWidth: 24, alignment: .leading)
+            .fixedSize()
             .accessibilityHidden(true)
     }
 
@@ -458,7 +541,10 @@ private struct PairAgentSheet: View {
                     }
                 } else {
                     RegentSection("Agent Identity") {
-                        TextField("Agent Name (e.g. Muse Alpha)", text: $name)
+                        TextField("Agent Name (e.g. Muse Alpha)", text: Binding(
+                            get: { name },
+                            set: { name = String($0.prefix(AgentsTabView.maxAgentNameLength)) }
+                        ))
                         Picker("Kind", selection: $kind) { ForEach(AgentKind.allCases) { Label($0.displayName, systemImage: $0.systemSymbol).tag($0) } }
                     }
                     RegentSection {
@@ -514,7 +600,10 @@ private struct AddAgentAddressSheet: View {
         NavigationStack {
             Form {
                 RegentSection("Address-Only Agent") {
-                    TextField("Name", text: $name)
+                    TextField("Name", text: Binding(
+                        get: { name },
+                        set: { name = String($0.prefix(AgentsTabView.maxAgentNameLength)) }
+                    ))
                     Picker("Kind", selection: $kind) { ForEach(AgentKind.allCases) { Text($0.displayName).tag($0) } }
                     TextField("0x… Base Wallet Address", text: $addressText).font(.regentMono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
                 }

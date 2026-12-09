@@ -100,7 +100,12 @@ public struct BaseUSDC: Hashable, Comparable, Codable, Sendable, CustomStringCon
         return "\(dollars).\(frac)"
     }
 
-    public var formattedUSD: String { "$\(decimalString)" }
+    public var formattedUSD: String {
+        "$\(decimalValue.formatted(.number.precision(.fractionLength(2...6))))"
+    }
+    public static func formatUSD(_ raw: String) -> String {
+        parse(raw, allowZero: true)?.formattedUSD ?? "$\(raw)"
+    }
     public var rawUnitsString: String { String(microUnits) }
     public var description: String { "\(decimalString) USDC" }
     public static func < (lhs: BaseUSDC, rhs: BaseUSDC) -> Bool { lhs.microUnits < rhs.microUnits }

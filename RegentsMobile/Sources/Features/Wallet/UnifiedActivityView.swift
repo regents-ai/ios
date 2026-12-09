@@ -42,7 +42,16 @@ struct UnifiedActivityView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: RegentSpacing.md) {
-                ScrollView(.horizontal, showsIndicators: false) { RegentPillPicker(Filter.allCases, selection: $selectedFilter, equalWidth: false) { $0.label } }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    RegentPillPicker(Filter.allCases, selection: $selectedFilter, equalWidth: false) { $0.label }
+                        .padding(.trailing, RegentSpacing.lg)
+                }
+                .mask(
+                    LinearGradient(
+                        stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.90), .init(color: .clear, location: 1)],
+                        startPoint: .leading, endPoint: .trailing
+                    )
+                )
                 if isLoading && items.isEmpty {
                     HStack(spacing: RegentSpacing.sm) {
                         ProgressView().regentAccentTint()
@@ -92,9 +101,13 @@ private struct UnifiedActivityRow: View, Equatable {
     @Environment(\.dynamicTypeSize) private var typeSize
     private var statusColor: Color { switch item.status { case .complete: .regentSuccess; case .pending: .regentWarning; case .failed, .declined, .expired: .regentError } }
     private var accentTone: Color { item.status == .complete ? (item.direction == .in ? .regentSuccess : chapter.key) : statusColor }
+    private static func singleLine(_ text: String) -> String {
+        text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
     private var metaLine: String {
         var parts = [item.kind.label]
-        if let s = item.subtitle, !s.isEmpty { parts.append(s) } else if let c = item.counterparty, !c.isEmpty { parts.append(c) }
+        if let s = item.subtitle.map(Self.singleLine), !s.isEmpty { parts.append(s) }
+        else if let c = item.counterparty.map(Self.singleLine), !c.isEmpty { parts.append(c) }
         if let d = item.parsedDate { parts.append(d.formatted(.dateTime.month(.abbreviated).day().hour().minute())) }
         return parts.joined(separator: " · ")
     }
@@ -115,6 +128,7 @@ private struct UnifiedActivityRow: View, Equatable {
                     VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: RegentSpacing.xxxs) {
                         Text(hideBalances ? "••••" : item.formattedSignedAmount).font(.regentSemiBold(15, relativeTo: .callout))
                             .foregroundStyle(item.direction == .in && item.status == .complete ? Color.regentSuccess : Color.regentChrome).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.7)
                         Text(item.status.label).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(statusColor)
                     }
                 }.padding(.vertical, RegentSpacing.sm).contentShape(Rectangle())

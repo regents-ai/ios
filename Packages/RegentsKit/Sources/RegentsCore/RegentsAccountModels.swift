@@ -331,7 +331,10 @@ public struct UnifiedActivityItem: Codable, Sendable, Equatable, Identifiable {
         self.counterparty = counterparty; self.txHash = txHash; self.baseScanUrl = baseScanUrl; self.timestamp = timestamp
     }
 
-    public var parsedDate: Date? { RegentsTimestamp.parse(timestamp) }
+    public var parsedDate: Date? {
+        guard let date = RegentsTimestamp.parse(timestamp), date.timeIntervalSince1970 > 86_400 else { return nil }
+        return date
+    }
     public var parsedAmount: BaseUSDC? { amountMicroUSDC.map(BaseUSDC.init(microUnits:)) ?? BaseUSDC.parse(amountUSDC, allowZero: true) }
     public var formattedSignedAmount: String { "\(direction.signPrefix)\(parsedAmount?.formattedUSD ?? "$\(amountUSDC)")" }
 

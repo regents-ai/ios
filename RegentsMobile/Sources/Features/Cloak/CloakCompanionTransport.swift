@@ -724,7 +724,18 @@ final class CloakCompanionTransport {
     }
 
     #if DEBUG
-    func seedPreviewCompanion(deviceName: String = "Sean’s Mac Studio", platform: CloakDesktopPlatform = .macos, summary: CloakLocalWalletsSummary, approvals: [CloakRemoteApprovalRequest] = [], control: CloakRemoteControlStatus? = nil) {
+    func seedPreviewUnpaired() {
+        hasHydrated = true; pairedMac = nil; activeRoute = .offline; walletsSummary = nil; pendingApprovals = []; remoteModels = []; controlStatus = nil
+    }
+
+    func seedPreviewCompanion(
+        deviceName: String = "Sean’s Mac Studio",
+        platform: CloakDesktopPlatform = .macos,
+        summary: CloakLocalWalletsSummary,
+        approvals: [CloakRemoteApprovalRequest] = [],
+        control: CloakRemoteControlStatus? = nil,
+        remoteModels customModels: [CloakMeshModel]? = nil
+    ) {
         hasHydrated = true
         pairedMac = CloakPairedMacEndpoint(
             id: UUID(uuidString: "C10AC000-0000-0000-0000-000000000001") ?? UUID(), deviceName: deviceName, fingerprint: "a1b2c3d4e5f60718",
@@ -732,7 +743,7 @@ final class CloakCompanionTransport {
             tailscaleOrigin: URL(string: "https://sean-mac-studio.tail1234.ts.net:8443"), token: "preview-device-token", invitation: nil, confirmed: true, lastResolvedRoute: .lan, platform: platform
         )
         activeRoute = .lan; walletsSummary = summary; pendingApprovals = approvals
-        remoteModels = [
+        remoteModels = customModels ?? [
             CloakMeshModel(id: "qwen3.5-27b-q4", name: "Qwen 3.5 27B", family: "qwen", sizeBytes: 17_400_000_000, loaded: true, pinned: true, capabilities: ["tools", "reasoning"], quant: "Q4_K_M"),
             CloakMeshModel(id: "llama3.3-70b-q4", name: "Llama 3.3 70B", family: "llama", sizeBytes: 42_500_000_000, loaded: false, pinned: false, capabilities: ["tools"], quant: "Q4_K_M"),
         ]

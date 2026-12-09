@@ -43,6 +43,9 @@ enum RootModal: Identifiable, Hashable {
 final class NavigationRouter {
     #if DEBUG
     let previewMode = UIPreviewMode.current
+    var previewDataPreset = PreviewDataPreset.initial {
+        didSet { UserDefaults.standard.set(previewDataPreset.rawValue, forKey: PreviewDataPreset.defaultsKey) }
+    }
     var pendingPreviewSheet: UIPreviewMode?
     #endif
     var allowsLiveActions: Bool {

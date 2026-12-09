@@ -163,14 +163,15 @@ struct RegentTransferSheet: View {
                         Spacer(minLength: RegentSpacing.xs)
                         YukonTelemetryGraphic(motif: .signalBars([0.92, 0.70, 0.44]), size: CGSize(width: 28, height: 22))
                     }
+                    let formattedAmount = BaseUSDC.formatUSD(request.amount)
                     HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
-                        Text("$\(request.amount)")
+                        Text(formattedAmount)
                             .font(.regentNumeral(44, relativeTo: .largeTitle))
                             .tracking(-0.8)
                             .monospacedDigit()
                             .contentTransition(reduceMotion ? .identity : .numericText())
                             .lineLimit(1)
-                            .minimumScaleFactor(0.4)
+                            .minimumScaleFactor(0.32)
                         Text("USDC")
                             .font(.regentMono(14, relativeTo: .subheadline))
                             .foregroundStyle(Color.yukonOnMineralMuted)
@@ -203,13 +204,13 @@ struct RegentTransferSheet: View {
                     }
                     VStack(spacing: RegentSpacing.sm) {
                         RegentSlideToSignControl(
-                            label: "Slide to Pay $\(request.amount) USDC",
+                            label: "Slide to Pay \(BaseUSDC.formatUSD(request.amount)) USDC",
                             biometricEnabled: preferences.requireBiometricForSigning || (policyDecision?.requiresFaceID ?? false),
                             isDisabled: isWorking || isPolicyBlocked || !router.allowsLiveActions,
                             phase: slidePhase
                         ) {
                             Task {
-                                await executeAuthorizedTransfer(reason: "Sign and pay $\(request.amount) USDC to \(request.agentName)") { verified in
+                                await executeAuthorizedTransfer(reason: "Sign and pay \(BaseUSDC.formatUSD(request.amount)) USDC to \(request.agentName)") { verified in
                                     _ = try await wallet.payPaymentRequest(
                                         request,
                                         biometricAlreadyVerified: verified,
@@ -230,7 +231,7 @@ struct RegentTransferSheet: View {
         case .directSend: enteredAmount.map { "Slide to send \($0.formattedUSD)" } ?? "Slide to send USDC"
         case .veniceTopUp: enteredAmount.map { "Slide to sign \($0.formattedUSD)" } ?? "Slide to sign top-up"
         case .cloakRefill: enteredAmount.map { "Slide to refill \($0.formattedUSD)" } ?? "Slide to refill"
-        case .paymentRequest(let r): "Slide to Pay $\(r.amount) USDC"
+        case .paymentRequest(let r): "Slide to Pay \(BaseUSDC.formatUSD(r.amount)) USDC"
         }
     }
     private var slideDisabled: Bool {

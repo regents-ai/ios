@@ -162,7 +162,7 @@ struct SettingsView: View {
     @ViewBuilder private var checkpointActionControls: some View {
         switch chat.modelInstallState {
         case .installed(let totalBytes, let fileCount):
-            LabeledContent("Installed", value: "\(ByteFormatters.formatBytes(totalBytes)) (\(fileCount) files)").monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
+            LabeledContent("Installed", value: "\(ByteFormatters.formatBytes(totalBytes)) (\(fileCount == 1 ? "1 file" : "\(fileCount) files"))").monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
             InklingWarmUpControl()
             if chat.engineSnapshot.phase.hasLoadedWeights { Button("Eject From RAM") { Task { await chat.ejectLocalModel() } } }
             Button("Verify SHA-256 Integrity") { Task { await chat.verifyInstalledCheckpoint() } }

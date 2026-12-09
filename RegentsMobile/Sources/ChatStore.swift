@@ -111,9 +111,14 @@ final class ChatStore {
     @ObservationIgnored var onModelStateChanged: (@MainActor (InklingModelInstallState) -> Void)?
     @ObservationIgnored var onRequestCloudReview: (@MainActor () -> Void)?
 
+    #if DEBUG
+    private var previewVeniceCreditOverride: Decimal?? = nil
+    #endif
+
     var isStreaming: Bool { streamingThreadID != nil }
     var veniceCreditUSD: Decimal? {
         #if DEBUG
+        if let override = previewVeniceCreditOverride { return override }
         if !preferences.allowsLiveActions, wallet?.isSignedIn == true { return Decimal(1840) / 100 }
         #endif
         return veniceBalance?.usd
@@ -766,8 +771,17 @@ final class ChatStore {
         Task { [weak self] in guard let self else { return }; await actor.enqueue(store: store, snapshot: snapshot) { [weak self] error in logger.error("Failed to persist encrypted chat store: \(error.localizedDescription, privacy: .public)"); Task { @MainActor [weak self] in self?.state.hasUnsavedHistoryChanges = true } } }
     }
     #if DEBUG
-    func seedPreviewChat(threads: [ChatThread], selectedThreadID: UUID, modelInstallState: InklingModelInstallState, engineSnapshot: InklingRuntimeSnapshot, telemetryHistory: [RuntimeTelemetryPoint], veniceModels: [VeniceModel], boundlessModels: [BoundlessModel], localMemory: LocalMemoryStore.Contents? = nil) {
-        self.threads = threads; self.selectedThreadID = selectedThreadID; self.modelInstallState = modelInstallState; self.engineSnapshot = engineSnapshot; self.telemetryHistory = telemetryHistory; self.veniceModels = veniceModels; self.boundlessModels = boundlessModels; if let localMemory { self.localMemory = localMemory }
+    func seedPreviewChat(
+        threads: [ChatThread], selectedThreadID: UUID, modelInstallState: InklingModelInstallState,
+        engineSnapshot: InklingRuntimeSnapshot, telemetryHistory: [RuntimeTelemetryPoint],
+        veniceModels: [VeniceModel], boundlessModels: [BoundlessModel],
+        localMemory: LocalMemoryStore.Contents? = nil, veniceCreditOverride: Decimal?? = nil
+    ) {
+        self.threads = threads; self.selectedThreadID = selectedThreadID; self.modelInstallState = modelInstallState
+        self.engineSnapshot = engineSnapshot; self.telemetryHistory = telemetryHistory
+        self.veniceModels = veniceModels; self.boundlessModels = boundlessModels
+        self.localMemory = localMemory ?? LocalMemoryStore.Contents()
+        self.previewVeniceCreditOverride = veniceCreditOverride
     }
     #endif
 }

@@ -30,6 +30,11 @@ struct RegentsCoreTests {
         #expect(BaseUSDC(microUnits: 5_000_000).formattedUSD == "$5.00")
         #expect(BaseUSDC(microUnits: 125_000).decimalString == "0.125")
         #expect(BaseUSDC(microUnits: 1).decimalString == "0.000001")
+        #expect(BaseUSDC.formatUSD("0.000001") == "$0.000001")
+        let grouped = BaseUSDC.formatUSD("12345678.901234")
+        #expect(grouped.hasPrefix("$"))
+        #expect(grouped.contains("901234"))
+        #expect(grouped.count > "$12345678.901234".count)
     }
 
     @Test("EVMAddress validates 20-byte hex format")

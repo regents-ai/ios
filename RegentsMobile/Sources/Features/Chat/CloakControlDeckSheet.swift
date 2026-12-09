@@ -138,7 +138,12 @@ struct CloakControlDeckSheet: View {
                     }
                 } trailing: {
                     HStack(spacing: RegentSpacing.xs) {
-                        Circle().fill(snap.thermalLabel == "Nominal" ? Color.yukonSpark : Color.white).frame(width: 6, height: 6)
+                        let dotColor: Color = switch snap.thermalLabel {
+                        case "Nominal": Color(red: 0.25, green: 0.85, blue: 0.62)
+                        case "Fair", "Warm": Color.yukonSpark
+                        default: Color(red: 1.0, green: 0.36, blue: 0.44)
+                        }
+                        Circle().fill(dotColor).frame(width: 6, height: 6)
                         Text(snap.thermalLabel)
                             .font(.regentMono(10, relativeTo: .caption2))
                             .foregroundStyle(Color.yukonOnMineral)
@@ -271,7 +276,8 @@ struct CloakControlDeckSheet: View {
                 RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
                     VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                         Text("CloakDoor Connected Apps").font(.regentSemiBold(14, relativeTo: .subheadline)).foregroundStyle(.regentText)
-                        Text(control.appsPaused ? "Paused · \(control.connectedAppCount) apps blocked" : "Running · \(control.connectedAppCount) apps · \(control.securityProfile.label)")
+                        let appsCountLabel = control.connectedAppCount == 1 ? "1 app" : "\(control.connectedAppCount) apps"
+                        Text(control.appsPaused ? "Paused · \(appsCountLabel) blocked" : "Running · \(appsCountLabel) · \(control.securityProfile.label)")
                             .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(control.appsPaused ? Color.regentWarning : Color.regentTextMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -453,7 +459,7 @@ struct CloakControlDeckSheet: View {
             Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
             telemetryStat("Decode", value: snap.lastTokensPerSecond.map { String(format: "%.1f tok/s", $0) } ?? "—")
             Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
-            telemetryStat("Expert Hit", value: snap.coldExpertHitRate.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
+            telemetryStat("Expert Hit", value: snap.coldExpertHitRate.map { String(format: "%.0f%%", min(max($0, 0), 1) * 100) } ?? "—")
         }
     }
     private func telemetryStat(_ title: String, value: String) -> some View {
@@ -469,7 +475,7 @@ struct CloakControlDeckSheet: View {
 
     @ViewBuilder private var checkpointSummaryRow: some View {
         switch chat.modelInstallState {
-        case .installed(let b, let c): Label("\(ByteFormatters.formatBytes(b)) · \(c) files installed", systemImage: "checkmark.circle.fill").font(.regentMedium(13)).foregroundStyle(Color.regentSuccess)
+        case .installed(let b, let c): Label("\(ByteFormatters.formatBytes(b)) · \(c == 1 ? "1 file" : "\(c) files") installed", systemImage: "checkmark.circle.fill").font(.regentMedium(13)).foregroundStyle(Color.regentSuccess)
         case .downloading(let p): VStack(alignment: .leading, spacing: RegentSpacing.xs) { ProgressView(value: p.fractionCompleted).regentAccentTint(); RegentAdaptiveRow { Text("\(ByteFormatters.formatBytes(p.downloadedBytes)) / \(ByteFormatters.formatBytes(p.totalBytes))").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) } trailing: { Button("Pause") { Task { await chat.modelManager.pauseDownload() } } } }
         case .verifying(let f, let d, let t): HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Verifying \(d)/\(t): \(f)").font(.regentMono(11, relativeTo: .caption2)).fixedSize(horizontal: false, vertical: true) }
         case .paused(let b, _): RegentAdaptiveRow { Text("Paused (\(ByteFormatters.formatBytes(b)) saved)").font(.regentBody(13)).foregroundStyle(Color.regentWarning) } trailing: { Button("Resume") { Task { await chat.modelManager.startDownload() } } }

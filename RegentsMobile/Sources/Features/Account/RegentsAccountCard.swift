@@ -40,29 +40,56 @@ struct RegentsAccountCard: View {
     }
 
     private var headerRow: some View {
-        RegentAdaptiveRow(alignment: .top, horizontalSpacing: RegentSpacing.cardInset, verticalSpacing: RegentSpacing.compact) {
-            HStack(spacing: RegentSpacing.cardInset) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous).fill(Color.white.opacity(0.14)).frame(width: 40, height: 40)
-                    RegentEmblem().fill(Color.yukonOnMineral).frame(width: 20, height: 12)
-                }.accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                    Text(summary?.formattedHandle ?? "Regents Account").font(.regentDisplay(compact ? 17 : 20, relativeTo: .headline))
-                        .foregroundStyle(Color.yukonOnMineral).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    if let name = summary?.displayName, !name.isEmpty, name != summary?.formattedHandle {
-                        Text(name).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.yukonOnMineralMuted).lineLimit(1)
-                    } else if summary == nil {
-                        Text("Unified identity across iPhone, Desktop & Web").font(.regentBody(12, relativeTo: .caption))
-                            .foregroundStyle(Color.yukonOnMineralMuted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    }
+        let avatar = ZStack {
+            RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous).fill(Color.white.opacity(0.14)).frame(width: 40, height: 40)
+            RegentEmblem().fill(Color.yukonOnMineral).frame(width: 20, height: 12)
+        }.accessibilityHidden(true)
+
+        let identitySingleLine = HStack(spacing: RegentSpacing.cardInset) {
+            avatar
+            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                Text(summary?.formattedHandle ?? "Regents Account").font(.regentDisplay(compact ? 17 : 20, relativeTo: .headline))
+                    .foregroundStyle(Color.yukonOnMineral).lineLimit(1).fixedSize()
+                if let name = summary?.displayName, !name.isEmpty, name != summary?.formattedHandle {
+                    Text(name).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.yukonOnMineralMuted).lineLimit(1)
+                } else if summary == nil {
+                    Text("Unified identity across iPhone, Desktop & Web").font(.regentBody(12, relativeTo: .caption))
+                        .foregroundStyle(Color.yukonOnMineralMuted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
             }
-        } trailing: {
-            if let summary {
-                keyfleetPill(badge: summary.keyfleetKey)
-            } else {
-                YukonTelemetryGraphic(motif: .matrixGrid(active: 5, spark: 1), size: CGSize(width: 26, height: 24))
+        }
+
+        let identityFull = HStack(alignment: .top, spacing: RegentSpacing.cardInset) {
+            avatar
+            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                Text(summary?.formattedHandle ?? "Regents Account").font(.regentDisplay(compact ? 17 : 20, relativeTo: .headline))
+                    .foregroundStyle(Color.yukonOnMineral).lineLimit(2).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
+                if let name = summary?.displayName, !name.isEmpty, name != summary?.formattedHandle {
+                    Text(name).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.yukonOnMineralMuted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                } else if summary == nil {
+                    Text("Unified identity across iPhone, Desktop & Web").font(.regentBody(12, relativeTo: .caption))
+                        .foregroundStyle(Color.yukonOnMineralMuted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
             }
+        }
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: RegentSpacing.cardInset) {
+                identitySingleLine
+                Spacer(minLength: RegentSpacing.xs)
+                if let summary {
+                    keyfleetPill(badge: summary.keyfleetKey).fixedSize()
+                } else {
+                    YukonTelemetryGraphic(motif: .matrixGrid(active: 5, spark: 1), size: CGSize(width: 26, height: 24))
+                }
+            }
+            VStack(alignment: .leading, spacing: RegentSpacing.compact) {
+                identityFull
+                if let summary {
+                    keyfleetPill(badge: summary.keyfleetKey)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

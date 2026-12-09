@@ -222,6 +222,17 @@ struct RegentsAccountModelsTests {
         #expect(validItem.baseScanURL?.absoluteString == "https://basescan.org/tx/\(validHash)")
         #expect(validItem.formattedSignedAmount == "−$12.50")
 
+        let epochItem = UnifiedActivityItem(
+            id: "act_epoch",
+            kind: .refill,
+            title: "Epoch Zero",
+            status: .failed,
+            direction: .out,
+            amountUSDC: "1.00",
+            timestamp: "1970-01-01T00:00:00Z"
+        )
+        #expect(epochItem.parsedDate == nil)
+
         // Evil URL is rejected; falls back to nil when txHash is also invalid
         let evilItem = UnifiedActivityItem(
             id: "act_2",

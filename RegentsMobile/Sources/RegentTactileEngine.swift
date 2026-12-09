@@ -127,11 +127,12 @@ struct RegentSlideToSignControl: View {
                     switch phase {
                     case .confirmed: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.regentSuccess); Text("Confirmed on Base").foregroundStyle(Color.regentSuccess)
                     case .signing: Text("Authorizing signature…").foregroundStyle(Color.regentChrome)
-                    case .ready: Text(label).foregroundStyle(Color.regentChrome).lineLimit(1).minimumScaleFactor(0.8); Image(systemName: "chevron.right.2").font(.regentIconSmallBold).foregroundStyle(.regentAccent)
+                    case .ready: Text(label).foregroundStyle(Color.regentChrome).lineLimit(1).minimumScaleFactor(0.62); Image(systemName: "chevron.right.2").font(.regentIconSmallBold).foregroundStyle(.regentAccent)
                     }
                 }
                 .font(.regentDisplay(14, relativeTo: .callout)).frame(maxWidth: .infinity)
-                .padding(.leading, phase == .ready ? thumbSize : RegentSpacing.md).padding(.trailing, phase == .ready ? RegentSpacing.md : thumbSize)
+                .padding(.leading, phase == .ready ? (thumbSize + trackInset + RegentSpacing.sm) : RegentSpacing.md)
+                .padding(.trailing, phase == .ready ? RegentSpacing.md : (thumbSize + trackInset + RegentSpacing.sm))
                 .opacity(phase == .ready ? max(RegentOpacity.fadedLabel, 1.0 - progress * 1.15) : 1.0).allowsHitTesting(false)
 
                 Circle().fill(phase == .confirmed ? Color.regentSuccess : Color.regentChrome).frame(width: thumbSize, height: thumbSize)
