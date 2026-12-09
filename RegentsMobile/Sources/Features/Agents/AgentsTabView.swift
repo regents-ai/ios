@@ -29,9 +29,86 @@ struct AgentsTabView: View {
         return BaseUSDC.sum(amounts).formattedUSD
     }
 
+    private func sectionLabel(for section: AgentsSection) -> String {
+        switch section {
+        case .agents:
+            return "Agents"
+        case .requests:
+            let waiting = wallet.waitingPaymentRequestCount
+            guard waiting > 0 else { return "Requests" }
+            return waiting > 99 ? "Requests (99+)" : "Requests (\(waiting))"
+        }
+    }
+
     var body: some View {
+        @Bindable var routerBindable = router
         NavigationStack {
-            List {
+            VStack(spacing: 0) {
+                RegentPillPicker(
+                    AgentsSection.allCases,
+                    selection: $routerBindable.selectedAgentsSection,
+                    equalWidth: true,
+                    symbol: { $0.symbol }
+                ) { sectionLabel(for: $0) }
+                .padding(.horizontal, RegentSpacing.md)
+                .padding(.top, RegentSpacing.xxs)
+                .padding(.bottom, RegentSpacing.xs)
+                .background(Color.regentBg)
+
+                if router.selectedAgentsSection == .requests {
+                    AgentRequestsContentView()
+                } else {
+                    agentsListView
+                }
+            }
+            .regentFastNavigation()
+            .navigationTitle("Agents").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    RegentHelpButton(topic: router.selectedAgentsSection == .requests ? .requests : .agents)
+                }
+                if wallet.isSignedIn {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Button("Pair Agent", systemImage: "qrcode.viewfinder") { activeSheet = .pair }
+                            Button("Add Address Only", systemImage: "plus.circle") { activeSheet = .addAddress }
+                        } label: { Image(systemName: "plus") }.accessibilityLabel("Add or pair agent")
+                    }
+                }
+            }
+            .regentFastSheet(item: $activeSheet) { sheet in
+                switch sheet {
+                case .pair: PairAgentSheet()
+                case .addAddress: AddAgentAddressSheet()
+                }
+            }
+            .navigationDestination(isPresented: $showingScreenshotSearch) { ScreenshotSearchView().regentFastNavigation() }
+            .onChange(of: router.shouldOpenScreenshotSearch, initial: true) { _, open in guard open else { return }; router.shouldOpenScreenshotSearch = false; showingScreenshotSearch = true }
+            .task(id: router.deepLinkedPaymentRequestID) {
+                guard let newID = router.deepLinkedPaymentRequestID else { return }
+                router.selectedAgentsSection = .requests
+                await FirstFrameCommitGate.waitForNextFrame()
+                if let found = wallet.paymentRequests.first(where: { $0.id == newID }) { router.present(.paymentRequest(found)); router.deepLinkedPaymentRequestID = nil }
+            }
+            .alert("Rename Agent", isPresented: Binding(get: { agentToRename != nil }, set: { if !$0 { agentToRename = nil } })) {
+                TextField("Agent name (max 60 chars)", text: Binding(
+                    get: { renameDraft },
+                    set: { renameDraft = String($0.prefix(Self.maxAgentNameLength)) }
+                ))
+                Button("Cancel", role: .cancel) { agentToRename = nil }
+                Button("Save") {
+                    guard let target = agentToRename else { return }
+                    let trimmed = String(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxAgentNameLength))
+                    agentToRename = nil
+                    guard !trimmed.isEmpty else { return }
+                    Task { try? await agentsStore.renameAgent(id: target.id, name: trimmed) }
+                }
+            }
+        }
+    }
+
+    private var agentsListView: some View {
+        List {
                 if !model.networkMonitor.posture.isOnline || model.networkMonitor.posture.isConstrained {
                     RegentConnectionBanner(posture: model.networkMonitor.posture, lastSyncedAt: wallet.lastSyncedAt)
                         .listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -104,7 +181,7 @@ struct AgentsTabView: View {
                     .listSectionSeparator(.hidden)
                 }
             }
-            .listStyle(.plain).regentGroupedList(.glows).regentFastNavigation()
+            .listStyle(.plain).regentGroupedList(.glows)
             .refreshable {
                 guard wallet.isSignedIn, router.allowsLiveActions else { return }
                 guard model.networkMonitor.posture.isOnline else {
@@ -117,43 +194,6 @@ struct AgentsTabView: View {
                     await agentsStore.refreshAgents(); await wallet.refreshSpendPolicies()
                 }
             }
-            .navigationTitle("Agents").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    RegentHelpButton(topic: .agents)
-                }
-                if wallet.isSignedIn {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            Button("Pair Agent (SIWA Code)", systemImage: "qrcode.viewfinder") { activeSheet = .pair }
-                            Button("Add Address Only", systemImage: "plus.circle") { activeSheet = .addAddress }
-                        } label: { Image(systemName: "plus") }.accessibilityLabel("Add or pair agent")
-                    }
-                }
-            }
-            .regentFastSheet(item: $activeSheet) { sheet in
-                switch sheet {
-                case .pair: PairAgentSheet()
-                case .addAddress: AddAgentAddressSheet()
-                }
-            }
-            .navigationDestination(isPresented: $showingScreenshotSearch) { ScreenshotSearchView().regentFastNavigation() }
-            .onChange(of: router.shouldOpenScreenshotSearch, initial: true) { _, open in guard open else { return }; router.shouldOpenScreenshotSearch = false; showingScreenshotSearch = true }
-            .alert("Rename Agent", isPresented: Binding(get: { agentToRename != nil }, set: { if !$0 { agentToRename = nil } })) {
-                TextField("Agent name (max 60 chars)", text: Binding(
-                    get: { renameDraft },
-                    set: { renameDraft = String($0.prefix(Self.maxAgentNameLength)) }
-                ))
-                Button("Cancel", role: .cancel) { agentToRename = nil }
-                Button("Save") {
-                    guard let target = agentToRename else { return }
-                    let trimmed = String(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxAgentNameLength))
-                    agentToRename = nil
-                    guard !trimmed.isEmpty else { return }
-                    Task { try? await agentsStore.renameAgent(id: target.id, name: trimmed) }
-                }
-            }
-        }
     }
 
     private var desktopAndFoldersBento: some View {

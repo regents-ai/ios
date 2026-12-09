@@ -607,13 +607,21 @@ enum PreviewFixtures {
         wallet: WalletStore, onAppLock: () -> Void
     ) {
         switch mode {
-        case .wallet, .agents, .requests:
-            router.selectedTab = AppTab(rawValue: mode.rawValue) ?? .wallet
+        case .wallet:
+            router.selectedTab = .wallet
+        case .agents:
+            router.selectedTab = .agents
+            router.selectedAgentsSection = .agents
+        case .requests:
+            router.selectedTab = .agents
+            router.selectedAgentsSection = .requests
         case .requestDetail:
-            router.selectedTab = .requests
+            router.selectedTab = .agents
+            router.selectedAgentsSection = .requests
             router.deepLinkedPaymentRequestID = wallet.paymentRequests.first?.id
         case .writingTraining, .writingTrainingOutsideUS:
             router.selectedTab = .agents
+            router.selectedAgentsSection = .agents
         case .settings, .inspector, .modelPicker, .signin, .extensionsShowcase, .commandPalette, .threadList, .accountCard,
              .v3UniversalQR, .v3ExpressFunding, .v3Shortfall, .v3SpendPolicy, .v3UnifiedActivity, .v3QRSignIn, .v3CloakApproval, .v3VaultGuardian, .controlDeck:
             router.pendingPreviewSheet = mode

@@ -3,7 +3,12 @@ import Observation
 import RegentsCore
 import UIKit
 
-enum AppTab: String, CaseIterable, Identifiable { case chat, wallet, agents, requests; var id: String { rawValue } }
+enum AppTab: String, CaseIterable, Identifiable { case chat, wallet, agents; var id: String { rawValue } }
+enum AgentsSection: String, CaseIterable, Identifiable {
+    case agents, requests
+    var id: String { rawValue }
+    var symbol: String { self == .agents ? "cpu" : "bell.badge" }
+}
 typealias RootTab = AppTab
 struct StatusToast: Equatable, Identifiable { let id = UUID(); let message: String; let isError: Bool }
 
@@ -55,6 +60,7 @@ final class NavigationRouter {
         return true
     }
     var selectedTab: AppTab = .chat
+    var selectedAgentsSection: AgentsSection = .agents
     var activeModal: RootModal?
     var walletPath: [UUID] = []
     var deepLinkedPaymentRequestID: String?
@@ -80,16 +86,16 @@ final class NavigationRouter {
         case .newPrivateChat:
             selectedTab = .chat; if !RegentsAppRouteRelay.canReuseActiveThreadForPrivateChat(chat.activeThread) { _ = chat.createNewThread(route: .onDeviceInkling(effort: .medium)) }
         case .wallet: selectedTab = .wallet
-        case .requests: selectedTab = .requests; Task { await wallet.refreshPaymentRequests() }
-        case .pairedScreenshots: selectedTab = .agents; shouldOpenScreenshotSearch = true
+        case .requests: selectedTab = .agents; selectedAgentsSection = .requests; Task { await wallet.refreshPaymentRequests() }
+        case .pairedScreenshots: selectedTab = .agents; selectedAgentsSection = .agents; shouldOpenScreenshotSearch = true
         }
     }
 
     func handleIncomingURL(_ url: URL, chat: ChatStore, wallet: WalletStore, cloak: CloakCompanionStore) {
         guard let route = RegentsDeepLinkRoute.parse(url) else { return }
         switch route {
-        case .requests(let id): selectedTab = .requests; if let id { deepLinkedPaymentRequestID = id; Task { await wallet.refreshPaymentRequests() } }
-        case .agents(let ss): selectedTab = .agents; if ss { shouldOpenScreenshotSearch = true }
+        case .requests(let id): selectedTab = .agents; selectedAgentsSection = .requests; if let id { deepLinkedPaymentRequestID = id; Task { await wallet.refreshPaymentRequests() } }
+        case .agents(let ss): selectedTab = .agents; selectedAgentsSection = .agents; if ss { shouldOpenScreenshotSearch = true }
         case .wallet(let rampID, let send):
             selectedTab = .wallet; if let rampID { openRampReceipt(id: rampID) }
             if send { present(wallet.isSignedIn ? .sendUSDC(initialRecipient: nil) : .signIn) }
@@ -115,7 +121,7 @@ final class NavigationRouter {
                 if let legacy = c.legacyCloakPairURL { do { try cloak.reviewPairingURL(legacy) } catch { cloak.notice = error.localizedDescription } }
                 present(.controlDeck)
             }
-        case .agentPairing(let a): selectedTab = .agents; pendingAgentPairingCodeFromQR = a.code; showToast("Agent pairing code ready: \(a.code)")
+        case .agentPairing(let a): selectedTab = .agents; selectedAgentsSection = .agents; pendingAgentPairingCodeFromQR = a.code; showToast("Agent pairing code ready: \(a.code)")
         case .basePayment(let p): pendingScannedPaymentQR = p; selectedTab = .wallet; present(wallet.isSignedIn ? .sendUSDC(initialRecipient: nil, initialPaymentQR: p) : .signIn)
         }
     }

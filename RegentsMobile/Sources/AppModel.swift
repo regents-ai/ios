@@ -209,7 +209,8 @@ final class AppModel {
 
     func handleNotificationRoute(requestID: String, declineImmediately: Bool) async {
         if isAppLocked { pendingNotificationRoute = (requestID, declineImmediately); return }
-        router.selectedTab = .requests
+        router.selectedTab = .agents
+        router.selectedAgentsSection = .requests
         if declineImmediately { try? await wallet.declinePaymentRequest(id: requestID) }
         else { router.deepLinkedPaymentRequestID = requestID; await wallet.refreshPaymentRequests() }
     }

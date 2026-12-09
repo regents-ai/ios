@@ -97,9 +97,9 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         case .wallet:
             "Your gasless Base Smart Account for USDC transfers, Coinbase funding, and connected Cloak vaults."
         case .agents:
-            "Pair AI agents via one-time SIWA codes, track Base balances, set spend limits, and search paired desktop folders."
+            "Pair AI agents, review Base USDC payment requests, track balances, set spend limits, and search paired desktop folders."
         case .requests:
-            "Every agent payment request waits here for your explicit human review and Face ID Slide-to-Sign."
+            "Every agent payment request waits here inside Agents for your explicit human review and Face ID Slide-to-Sign."
         case .controlDeck:
             "Inspect on-device RAM/GPU telemetry, manage Inkling weights, and control your paired Cloak Desktop."
         case .settings:

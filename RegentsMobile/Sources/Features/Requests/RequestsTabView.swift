@@ -2,6 +2,20 @@ import RegentsCore
 import SwiftUI
 
 struct RequestsTabView: View {
+    var body: some View {
+        NavigationStack {
+            AgentRequestsContentView()
+                .navigationTitle("Requests").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        RegentHelpButton(topic: .requests)
+                    }
+                }
+        }
+    }
+}
+
+struct AgentRequestsContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(NavigationRouter.self) private var router
     @Environment(WalletStore.self) private var wallet
@@ -15,65 +29,57 @@ struct RequestsTabView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if !wallet.isSignedIn {
-                    emptyScrollState(title: "Payment requests", detail: "Sign in to review Base USDC requests. Each payment needs your signature.", actionTitle: "Sign In") { router.present(.signIn) }
-                } else if wallet.paymentRequests.isEmpty && !model.networkMonitor.posture.isOnline {
-                    emptyScrollState(title: "You’re offline", detail: "Reconnect to check for new Base USDC payment requests from your paired agents.", actionTitle: "Open Chat") { router.selectedTab = .chat }
-                } else if wallet.paymentRequests.isEmpty && wallet.requestsLoadState == .loaded {
-                    emptyScrollState(title: "You’re all caught up", detail: "When a paired agent requests USDC, you’ll see the amount and recipient here.", actionTitle: "View Agents") { router.selectedTab = .agents }
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: RegentSpacing.md) {
-                            if !model.networkMonitor.posture.isOnline || model.networkMonitor.posture.isConstrained {
-                                RegentConnectionBanner(posture: model.networkMonitor.posture, lastSyncedAt: wallet.lastSyncedAt)
-                            }
-                            if case .failed(let message) = wallet.requestsLoadState {
-                                RegentEmptyState(title: "Couldn’t load requests", detail: message, actionTitle: "Retry") { Task { await wallet.refreshPaymentRequests() } }
-                            } else if wallet.paymentRequests.isEmpty {
-                                ProgressView("Loading requests…").frame(maxWidth: .infinity).padding(.vertical, RegentSpacing.lg)
-                            }
-                            if !waitingRequests.isEmpty {
-                                pendingSummaryHero
-                            }
-                            requestSection("Waiting for your signature", items: waitingRequests)
-                            requestSection("History", items: resolvedRequests)
+        Group {
+            if !wallet.isSignedIn {
+                emptyScrollState(title: "Payment requests", detail: "Sign in to review Base USDC requests. Each payment needs your signature.", actionTitle: "Sign In") { router.present(.signIn) }
+            } else if wallet.paymentRequests.isEmpty && !model.networkMonitor.posture.isOnline {
+                emptyScrollState(title: "You’re offline", detail: "Reconnect to check for new Base USDC payment requests from your paired agents.", actionTitle: "Open Chat") { router.selectedTab = .chat }
+            } else if wallet.paymentRequests.isEmpty && wallet.requestsLoadState == .loaded {
+                emptyScrollState(title: "You’re all caught up", detail: "When a paired agent requests USDC, you’ll see the amount and recipient here.", actionTitle: "View Agents") { router.selectedAgentsSection = .agents }
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: RegentSpacing.md) {
+                        if !model.networkMonitor.posture.isOnline || model.networkMonitor.posture.isConstrained {
+                            RegentConnectionBanner(posture: model.networkMonitor.posture, lastSyncedAt: wallet.lastSyncedAt)
                         }
-                        .padding(.horizontal, RegentSpacing.md)
-                        .padding(.top, RegentSpacing.xs)
-                        .padding(.bottom, RegentSpacing.bottomClearance)
+                        if case .failed(let message) = wallet.requestsLoadState {
+                            RegentEmptyState(title: "Couldn’t load requests", detail: message, actionTitle: "Retry") { Task { await wallet.refreshPaymentRequests() } }
+                        } else if wallet.paymentRequests.isEmpty {
+                            ProgressView("Loading requests…").frame(maxWidth: .infinity).padding(.vertical, RegentSpacing.lg)
+                        }
+                        if !waitingRequests.isEmpty {
+                            pendingSummaryHero
+                        }
+                        requestSection("Waiting for your signature", items: waitingRequests)
+                        requestSection("History", items: resolvedRequests)
                     }
-                    .regentBackdrop(.glows)
-                    .refreshable {
-                        guard router.allowsLiveActions else { return }
-                        guard model.networkMonitor.posture.isOnline else {
-                            router.showToast("You’re offline. Showing saved requests.")
-                            return
-                        }
-                        if wallet.needsLiveSessionRestore {
-                            await wallet.restoreSessionIfConfigured()
-                        } else {
-                            await wallet.refreshPaymentRequests()
-                        }
+                    .padding(.horizontal, RegentSpacing.md)
+                    .padding(.top, RegentSpacing.xs)
+                    .padding(.bottom, RegentSpacing.bottomClearance)
+                }
+                .regentBackdrop(.glows)
+                .refreshable {
+                    guard router.allowsLiveActions else { return }
+                    guard model.networkMonitor.posture.isOnline else {
+                        router.showToast("You’re offline. Showing saved requests.")
+                        return
+                    }
+                    if wallet.needsLiveSessionRestore {
+                        await wallet.restoreSessionIfConfigured()
+                    } else {
+                        await wallet.refreshPaymentRequests()
                     }
                 }
             }
-            .navigationTitle("Requests").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    RegentHelpButton(topic: .requests)
-                }
-            }
-            .task(id: router.deepLinkedPaymentRequestID) {
-                guard let newID = router.deepLinkedPaymentRequestID else { return }
-                await FirstFrameCommitGate.waitForNextFrame()
-                if let found = wallet.paymentRequests.first(where: { $0.id == newID }) { router.present(.paymentRequest(found)); router.deepLinkedPaymentRequestID = nil }
-            }
-            .onChange(of: wallet.paymentRequests) { _, updated in
-                guard let targetID = router.deepLinkedPaymentRequestID, let found = updated.first(where: { $0.id == targetID }) else { return }
-                router.present(.paymentRequest(found)); router.deepLinkedPaymentRequestID = nil
-            }
+        }
+        .task(id: router.deepLinkedPaymentRequestID) {
+            guard let newID = router.deepLinkedPaymentRequestID else { return }
+            await FirstFrameCommitGate.waitForNextFrame()
+            if let found = wallet.paymentRequests.first(where: { $0.id == newID }) { router.present(.paymentRequest(found)); router.deepLinkedPaymentRequestID = nil }
+        }
+        .onChange(of: wallet.paymentRequests) { _, updated in
+            guard let targetID = router.deepLinkedPaymentRequestID, let found = updated.first(where: { $0.id == targetID }) else { return }
+            router.present(.paymentRequest(found)); router.deepLinkedPaymentRequestID = nil
         }
     }
 
