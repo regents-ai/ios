@@ -613,6 +613,105 @@ struct CloakCompanionTests {
         #expect(String(data: lockData, encoding: .utf8)?.contains("\"securityProfile\":\"localOnly\"") == true)
     }
 
+    @Test("CloakRemoteControlStatus decodes optional Taskmarket contract, aggregates earnings, clamps progress, and enforces redaction")
+    func taskmarketContractAndRedaction() throws {
+        let json = """
+        {
+          "version": 1,
+          "platform": "macos",
+          "deviceName": "Sean's Mac Studio",
+          "securityProfile": "privateCloud",
+          "appsPaused": false,
+          "connectedAppCount": 2,
+          "earn": {
+            "providers": [
+              {
+                "id": "darkbloom",
+                "name": "Darkbloom",
+                "status": "serving",
+                "canControl": true,
+                "activeModel": "Qwen 3.8 27B",
+                "pausedByQoS": false,
+                "requestsServed": 48,
+                "earnedMicroUSD": 3400000,
+                "formattedEarnedUSD": "$3.40",
+                "settlement": "0% Regents cut · EigenLayer",
+                "detail": "Serving idle compute"
+              }
+            ]
+          },
+          "taskmarket": {
+            "status": "running",
+            "canControl": true,
+            "workerEnabled": true,
+            "autoAccept": false,
+            "pausedByQoS": false,
+            "activeTaskCount": 1,
+            "queuedTaskCount": 3,
+            "completedTaskCount": 14,
+            "totalEarnedMicroUSD": 42500000,
+            "formattedEarnedUSD": "$42.50",
+            "pendingEscrowMicroUSD": 12000000,
+            "formattedPendingUSD": "$12.00",
+            "settlement": "Base USDC · x402",
+            "activeModel": "Qwen 3.8 27B",
+            "detail": "Listening for Base USDC tasks",
+            "activeTasks": [
+              {
+                "id": "tm_9f8e7d6c",
+                "title": "Summarize benchmark logs & verify checksums",
+                "requester": "daydreams-ops",
+                "status": "running",
+                "rewardMicroUSD": 2500000,
+                "formattedRewardUSD": "$2.50",
+                "progress": 1.42,
+                "canCancel": true,
+                "canAccept": false,
+                "createdAt": "1970-01-01T00:00:00Z",
+                "expiresAt": "2026-12-09T20:10:00Z",
+                "txHash": null,
+                "detail": "Running locally via Cloak worker"
+              }
+            ]
+          },
+          "updatedAt": "2026-12-09T19:55:00Z"
+        }
+        """
+        let status = try JSONDecoder().decode(CloakRemoteControlStatus.self, from: Data(json.utf8))
+        try status.validateRedaction()
+        #expect(status.combinedEarnedUSDC.microUnits == 45_900_000)
+        #expect(status.combinedEarnedUSDC.formattedUSD == "$45.90")
+        let tm = try #require(status.taskmarket)
+        #expect(tm.isRunning)
+        #expect(tm.displayEarnedUSD == "$42.50")
+        #expect(tm.displayPendingUSD == "$12.00")
+        #expect(tm.activeTasks.count == 1)
+        #expect(tm.activeTasks[0].clampedProgress == 1.0)
+        #expect(tm.activeTasks[0].parsedCreatedDate == nil)
+        #expect(tm.activeTasks[0].parsedExpiresDate != nil)
+
+        // Control request wire format matches Taskmarket companion contract
+        let workerData = try JSONEncoder().encode(CloakControlTaskmarketRequest(action: "start", autoAccept: true))
+        let taskActionData = try JSONEncoder().encode(CloakControlTaskmarketTaskActionRequest(action: "accept"))
+        #expect(String(data: workerData, encoding: .utf8)?.contains("\"autoAccept\":true") == true)
+        #expect(String(data: taskActionData, encoding: .utf8)?.contains("\"action\":\"accept\"") == true)
+
+        // Redaction blocks local filesystem paths and secrets inside task titles/details
+        let leakyTask = CloakTaskmarketTask(
+            id: "tm_bad", title: "Inspect /Users/sean/private/keys.json", requester: "ops", status: "running",
+            createdAt: "2026-12-09T19:40:00Z"
+        )
+        let leakyStatus = CloakRemoteControlStatus(
+            deviceName: "Mac", securityProfile: .privateCloud, appsPaused: false, connectedAppCount: 1,
+            earn: .init(providers: []),
+            taskmarket: CloakTaskmarketStatus(status: "running", activeTasks: [leakyTask]),
+            updatedAt: "2026-12-09T19:55:00Z"
+        )
+        #expect(throws: CloakCompanionValidationError.self) {
+            try leakyStatus.validateRedaction()
+        }
+    }
+
     @Test("v3 hardening: guardian KDF/salt/EVM checks, wallet summary path leaks, approval P-256 signature, cancelled status, localOnly Tailscale block, and chat history cap")
     func v3SecurityAndReliabilityHardening() throws {
         // 1. CloakLocalWalletsSummary rejects Linux /home/ and Windows C:\Users\ path leaks

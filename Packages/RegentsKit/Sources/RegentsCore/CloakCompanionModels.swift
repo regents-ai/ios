@@ -854,20 +854,45 @@ public struct CloakEarnProviderStatus: Codable, Identifiable, Sendable, Equatabl
     public let activeModel: String?
     public let pausedByQoS: Bool
     public let requestsServed: Int
+    public let earnedMicroUSD: UInt64?
     public let formattedEarnedUSD: String?
     public let settlement, detail: String
 
     public init(
         id: String, name: String, status: String, canControl: Bool, activeModel: String? = nil,
-        pausedByQoS: Bool = false, requestsServed: Int = 0, formattedEarnedUSD: String? = nil,
-        settlement: String, detail: String
+        pausedByQoS: Bool = false, requestsServed: Int = 0, earnedMicroUSD: UInt64? = nil,
+        formattedEarnedUSD: String? = nil, settlement: String, detail: String
     ) {
         self.id = id; self.name = name; self.status = status; self.canControl = canControl
         self.activeModel = activeModel; self.pausedByQoS = pausedByQoS; self.requestsServed = requestsServed
-        self.formattedEarnedUSD = formattedEarnedUSD; self.settlement = settlement; self.detail = detail
+        self.earnedMicroUSD = earnedMicroUSD; self.formattedEarnedUSD = formattedEarnedUSD
+        self.settlement = settlement; self.detail = detail
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        status = try c.decode(String.self, forKey: .status)
+        canControl = try c.decodeIfPresent(Bool.self, forKey: .canControl) ?? false
+        activeModel = try c.decodeIfPresent(String.self, forKey: .activeModel)
+        pausedByQoS = try c.decodeIfPresent(Bool.self, forKey: .pausedByQoS) ?? false
+        requestsServed = try c.decodeIfPresent(Int.self, forKey: .requestsServed) ?? 0
+        earnedMicroUSD = try c.decodeIfPresent(UInt64.self, forKey: .earnedMicroUSD)
+        formattedEarnedUSD = try c.decodeIfPresent(String.self, forKey: .formattedEarnedUSD)
+        settlement = try c.decodeIfPresent(String.self, forKey: .settlement) ?? ""
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
     }
 
     public var isServing: Bool { status == "serving" || status == "starting" }
+    public var resolvedEarnedUSDC: BaseUSDC? {
+        if let earnedMicroUSD { return BaseUSDC(microUnits: earnedMicroUSD) }
+        guard let formattedEarnedUSD else { return nil }
+        return BaseUSDC.parse(formattedEarnedUSD, allowZero: true)
+    }
+    public var displayEarnedUSD: String? {
+        resolvedEarnedUSDC?.formattedUSD ?? formattedEarnedUSD
+    }
     public var statusLabel: String {
         switch status {
         case "serving": "Serving"; case "starting": "Starting"; case "stopping": "Stopping"
@@ -883,6 +908,160 @@ public struct CloakEarnStatus: Codable, Sendable, Equatable {
     public init(providers: [CloakEarnProviderStatus]) { self.providers = providers }
 }
 
+public struct CloakTaskmarketTask: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let id, title, requester, status: String
+    public let rewardMicroUSD: UInt64?
+    public let formattedRewardUSD: String?
+    public let progress: Double?
+    public let canCancel, canAccept: Bool
+    public let createdAt: String
+    public let expiresAt, txHash, detail: String?
+
+    public init(
+        id: String, title: String, requester: String, status: String,
+        rewardMicroUSD: UInt64? = nil, formattedRewardUSD: String? = nil,
+        progress: Double? = nil, canCancel: Bool = false, canAccept: Bool = false,
+        createdAt: String, expiresAt: String? = nil, txHash: String? = nil, detail: String? = nil
+    ) {
+        self.id = id; self.title = title; self.requester = requester; self.status = status
+        self.rewardMicroUSD = rewardMicroUSD; self.formattedRewardUSD = formattedRewardUSD
+        self.progress = progress; self.canCancel = canCancel; self.canAccept = canAccept
+        self.createdAt = createdAt; self.expiresAt = expiresAt; self.txHash = txHash; self.detail = detail
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        requester = try c.decodeIfPresent(String.self, forKey: .requester) ?? ""
+        status = try c.decode(String.self, forKey: .status)
+        rewardMicroUSD = try c.decodeIfPresent(UInt64.self, forKey: .rewardMicroUSD)
+        formattedRewardUSD = try c.decodeIfPresent(String.self, forKey: .formattedRewardUSD)
+        progress = try c.decodeIfPresent(Double.self, forKey: .progress)
+        canCancel = try c.decodeIfPresent(Bool.self, forKey: .canCancel) ?? false
+        canAccept = try c.decodeIfPresent(Bool.self, forKey: .canAccept) ?? false
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt)
+        txHash = try c.decodeIfPresent(String.self, forKey: .txHash)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+    }
+
+    public var clampedProgress: Double? {
+        guard let progress, progress.isFinite else { return nil }
+        return min(max(progress, 0), 1)
+    }
+
+    public var displayRewardUSD: String {
+        if let rewardMicroUSD { return BaseUSDC(microUnits: rewardMicroUSD).formattedUSD }
+        if let formattedRewardUSD { return BaseUSDC.formatUSD(formattedRewardUSD) }
+        return "$0.00"
+    }
+
+    public var parsedCreatedDate: Date? {
+        guard let d = RegentsTimestamp.parse(createdAt), d.timeIntervalSince1970 > 86_400 else { return nil }
+        return d
+    }
+
+    public var parsedExpiresDate: Date? {
+        guard let expiresAt, let d = RegentsTimestamp.parse(expiresAt), d.timeIntervalSince1970 > 86_400 else { return nil }
+        return d
+    }
+
+    public var statusLabel: String {
+        switch status {
+        case "offered": "Offered"; case "queued": "Queued"; case "running": "Running"
+        case "verifying": "Verifying"; case "completed": "Completed"; case "paid": "Paid"
+        case "failed": "Failed"; case "cancelled": "Cancelled"; case "expired": "Expired"
+        default: status.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+}
+
+public struct CloakTaskmarketStatus: Codable, Sendable, Equatable {
+    public let status: String
+    public let canControl, workerEnabled, autoAccept, pausedByQoS: Bool
+    public let activeTaskCount, queuedTaskCount, completedTaskCount: Int
+    public let totalEarnedMicroUSD: UInt64?
+    public let formattedEarnedUSD: String?
+    public let pendingEscrowMicroUSD: UInt64?
+    public let formattedPendingUSD: String?
+    public let settlement: String
+    public let activeModel: String?
+    public let detail: String
+    public let activeTasks: [CloakTaskmarketTask]
+
+    public init(
+        status: String, canControl: Bool = false, workerEnabled: Bool = false,
+        autoAccept: Bool = false, pausedByQoS: Bool = false,
+        activeTaskCount: Int = 0, queuedTaskCount: Int = 0, completedTaskCount: Int = 0,
+        totalEarnedMicroUSD: UInt64? = nil, formattedEarnedUSD: String? = nil,
+        pendingEscrowMicroUSD: UInt64? = nil, formattedPendingUSD: String? = nil,
+        settlement: String = "Base USDC · x402", activeModel: String? = nil,
+        detail: String = "", activeTasks: [CloakTaskmarketTask] = []
+    ) {
+        self.status = status; self.canControl = canControl; self.workerEnabled = workerEnabled
+        self.autoAccept = autoAccept; self.pausedByQoS = pausedByQoS
+        self.activeTaskCount = activeTaskCount; self.queuedTaskCount = queuedTaskCount
+        self.completedTaskCount = completedTaskCount
+        self.totalEarnedMicroUSD = totalEarnedMicroUSD; self.formattedEarnedUSD = formattedEarnedUSD
+        self.pendingEscrowMicroUSD = pendingEscrowMicroUSD; self.formattedPendingUSD = formattedPendingUSD
+        self.settlement = settlement; self.activeModel = activeModel; self.detail = detail
+        self.activeTasks = activeTasks
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        status = try c.decode(String.self, forKey: .status)
+        canControl = try c.decodeIfPresent(Bool.self, forKey: .canControl) ?? false
+        workerEnabled = try c.decodeIfPresent(Bool.self, forKey: .workerEnabled) ?? false
+        autoAccept = try c.decodeIfPresent(Bool.self, forKey: .autoAccept) ?? false
+        pausedByQoS = try c.decodeIfPresent(Bool.self, forKey: .pausedByQoS) ?? false
+        activeTaskCount = try c.decodeIfPresent(Int.self, forKey: .activeTaskCount) ?? 0
+        queuedTaskCount = try c.decodeIfPresent(Int.self, forKey: .queuedTaskCount) ?? 0
+        completedTaskCount = try c.decodeIfPresent(Int.self, forKey: .completedTaskCount) ?? 0
+        totalEarnedMicroUSD = try c.decodeIfPresent(UInt64.self, forKey: .totalEarnedMicroUSD)
+        formattedEarnedUSD = try c.decodeIfPresent(String.self, forKey: .formattedEarnedUSD)
+        pendingEscrowMicroUSD = try c.decodeIfPresent(UInt64.self, forKey: .pendingEscrowMicroUSD)
+        formattedPendingUSD = try c.decodeIfPresent(String.self, forKey: .formattedPendingUSD)
+        settlement = try c.decodeIfPresent(String.self, forKey: .settlement) ?? "Base USDC · x402"
+        activeModel = try c.decodeIfPresent(String.self, forKey: .activeModel)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        activeTasks = try c.decodeIfPresent([CloakTaskmarketTask].self, forKey: .activeTasks) ?? []
+    }
+
+    public var isRunning: Bool { status == "running" || status == "starting" }
+    public var isComingSoon: Bool { status == "coming_soon" }
+
+    public var resolvedEarnedUSDC: BaseUSDC? {
+        if let totalEarnedMicroUSD { return BaseUSDC(microUnits: totalEarnedMicroUSD) }
+        guard let formattedEarnedUSD else { return nil }
+        return BaseUSDC.parse(formattedEarnedUSD, allowZero: true)
+    }
+
+    public var displayEarnedUSD: String {
+        resolvedEarnedUSDC?.formattedUSD ?? formattedEarnedUSD ?? "$0.00"
+    }
+
+    public var displayPendingUSD: String {
+        if let pendingEscrowMicroUSD { return BaseUSDC(microUnits: pendingEscrowMicroUSD).formattedUSD }
+        if let formattedPendingUSD { return BaseUSDC.formatUSD(formattedPendingUSD) }
+        return "$0.00"
+    }
+
+    public var offeredTaskCount: Int {
+        activeTasks.filter { $0.status == "offered" || $0.canAccept }.count
+    }
+
+    public var statusLabel: String {
+        switch status {
+        case "running": "Running"; case "starting": "Starting"; case "stopping": "Stopping"
+        case "stopped": "Stopped"; case "paused_qos": "QoS Paused"; case "not_set_up": "Setup Needed"
+        case "coming_soon": "Coming Soon"; case "unavailable": "Unavailable"; case "error": "Attention"
+        default: status.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+}
+
 public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     public let version: Int
     public let platform: CloakDesktopPlatform
@@ -891,21 +1070,48 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     public let appsPaused: Bool
     public let connectedAppCount: Int
     public let earn: CloakEarnStatus
+    public let taskmarket: CloakTaskmarketStatus?
     public let updatedAt: String
 
     public init(
         version: Int = 1, platform: CloakDesktopPlatform = .macos, deviceName: String,
         securityProfile: CloakSecurityProfile, appsPaused: Bool, connectedAppCount: Int,
-        earn: CloakEarnStatus, updatedAt: String
+        earn: CloakEarnStatus, taskmarket: CloakTaskmarketStatus? = nil, updatedAt: String
     ) {
         self.version = version; self.platform = platform; self.deviceName = deviceName
         self.securityProfile = securityProfile; self.appsPaused = appsPaused
-        self.connectedAppCount = connectedAppCount; self.earn = earn; self.updatedAt = updatedAt
+        self.connectedAppCount = connectedAppCount; self.earn = earn
+        self.taskmarket = taskmarket; self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        platform = try c.decodeIfPresent(CloakDesktopPlatform.self, forKey: .platform) ?? .unknown
+        deviceName = try c.decode(String.self, forKey: .deviceName)
+        securityProfile = try c.decode(CloakSecurityProfile.self, forKey: .securityProfile)
+        appsPaused = try c.decodeIfPresent(Bool.self, forKey: .appsPaused) ?? false
+        connectedAppCount = try c.decodeIfPresent(Int.self, forKey: .connectedAppCount) ?? 0
+        earn = try c.decode(CloakEarnStatus.self, forKey: .earn)
+        taskmarket = try c.decodeIfPresent(CloakTaskmarketStatus.self, forKey: .taskmarket)
+        updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+    }
+
+    public var combinedEarnedUSDC: BaseUSDC {
+        var amounts = earn.providers.compactMap(\.resolvedEarnedUSDC)
+        if let tm = taskmarket?.resolvedEarnedUSDC { amounts.append(tm) }
+        return BaseUSDC.sum(amounts)
     }
 
     public func validateRedaction() throws {
         var fields = [deviceName]
         for p in earn.providers { fields.append(contentsOf: [p.name, p.activeModel ?? "", p.formattedEarnedUSD ?? "", p.settlement, p.detail]) }
+        if let tm = taskmarket {
+            fields.append(contentsOf: [tm.formattedEarnedUSD ?? "", tm.formattedPendingUSD ?? "", tm.settlement, tm.activeModel ?? "", tm.detail])
+            for t in tm.activeTasks {
+                fields.append(contentsOf: [t.title, t.requester, t.formattedRewardUSD ?? "", t.detail ?? ""])
+            }
+        }
         for field in fields {
             if let first = SecretTripwire.scan(field).first { throw CloakCompanionValidationError.redactionViolation(first.kind) }
             let lower = field.lowercased()
@@ -924,6 +1130,35 @@ public struct CloakControlAppsRequest: Codable, Sendable, Equatable {
 public struct CloakControlEarnRequest: Codable, Sendable, Equatable {
     public let provider, action: String
     public init(provider: String, action: String) { self.provider = provider; self.action = action }
+}
+
+public struct CloakControlTaskmarketRequest: Codable, Sendable, Equatable {
+    public let action: String
+    public let autoAccept: Bool?
+    public init(action: String, autoAccept: Bool? = nil) { self.action = action; self.autoAccept = autoAccept }
+}
+
+public struct CloakControlTaskmarketTaskActionRequest: Codable, Sendable, Equatable {
+    public let action: String
+    public init(action: String) { self.action = action }
+}
+
+public struct CloakTaskmarketTasksPage: Codable, Sendable, Equatable {
+    public let tasks: [CloakTaskmarketTask]
+    public let nextCursor: String?
+    public init(tasks: [CloakTaskmarketTask], nextCursor: String? = nil) { self.tasks = tasks; self.nextCursor = nextCursor }
+
+    public func validateRedaction() throws {
+        for t in tasks {
+            for field in [t.title, t.requester, t.formattedRewardUSD ?? "", t.detail ?? ""] {
+                if let first = SecretTripwire.scan(field).first { throw CloakCompanionValidationError.redactionViolation(first.kind) }
+                let lower = field.lowercased()
+                if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("c:\\users\\") || lower.contains("file://") {
+                    throw CloakCompanionValidationError.redactionViolation("Local filesystem path")
+                }
+            }
+        }
+    }
 }
 
 public struct CloakControlSecurityProfileRequest: Codable, Sendable, Equatable {

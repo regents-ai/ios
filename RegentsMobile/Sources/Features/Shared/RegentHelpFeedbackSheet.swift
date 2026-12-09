@@ -110,7 +110,7 @@ struct RegentHelpFeedbackSheet: View {
     }
 
     private var showsBalanceScreenshotHint: Bool {
-        !preferences.hideBalances && [.wallet, .agents, .requests, .connectedVaults, .activity].contains(topic)
+        !preferences.hideBalances && [.wallet, .agents, .requests, .work, .connectedVaults, .activity].contains(topic)
     }
 
     var body: some View {

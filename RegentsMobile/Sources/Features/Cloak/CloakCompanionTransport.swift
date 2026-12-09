@@ -459,6 +459,54 @@ final class CloakCompanionTransport {
         try st.validateRedaction(); applyControlStatus(st); return st
     }
 
+    func setTaskmarketWorker(action: String, autoAccept: Bool? = nil) async throws -> CloakRemoteControlStatus {
+        let st: CloakRemoteControlStatus = try await requestJSON(
+            method: "POST",
+            path: "control/taskmarket",
+            body: CloakControlTaskmarketRequest(action: action, autoAccept: autoAccept),
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to control Taskmarket remotely."
+        )
+        try st.validateRedaction(); applyControlStatus(st); return st
+    }
+
+    func performTaskmarketTaskAction(taskID: String, action: String) async throws -> CloakRemoteControlStatus {
+        let trimmedID = taskID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty,
+              trimmedID != ".",
+              trimmedID != "..",
+              !trimmedID.contains("/"),
+              !trimmedID.contains("?"),
+              !trimmedID.contains("#")
+        else {
+            throw CloakCompanionTransportError.notFound("Invalid Taskmarket job identifier.")
+        }
+        let st: CloakRemoteControlStatus = try await requestJSON(
+            method: "POST",
+            path: "control/taskmarket/tasks/\(trimmedID)/action",
+            body: CloakControlTaskmarketTaskActionRequest(action: action),
+            verifySignature: true,
+            notFoundMessage: "This Taskmarket job is no longer available on Cloak Desktop."
+        )
+        try st.validateRedaction(); applyControlStatus(st); return st
+    }
+
+    func fetchTaskmarketTasks(limit: Int = 25, cursor: String? = nil) async throws -> CloakTaskmarketTasksPage {
+        var queryItems = [URLQueryItem(name: "limit", value: String(max(1, min(100, limit))))]
+        if let cursor, !cursor.isEmpty {
+            queryItems.append(URLQueryItem(name: "cursor", value: cursor))
+        }
+        let page: CloakTaskmarketTasksPage = try await requestJSON(
+            method: "GET",
+            path: "control/taskmarket/tasks",
+            queryItems: queryItems,
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to browse Taskmarket history."
+        )
+        try page.validateRedaction()
+        return page
+    }
+
     func lockDesktopToLocalOnly() async throws -> CloakRemoteControlStatus {
         let st: CloakRemoteControlStatus = try await requestJSON(method: "POST", path: "control/security-profile", body: CloakControlSecurityProfileRequest(securityProfile: CloakSecurityProfile.localOnly.rawValue), verifySignature: true)
         try st.validateRedaction(); applyControlStatus(st); return st
@@ -626,24 +674,24 @@ final class CloakCompanionTransport {
     // MARK: - Generic JSON & LAN-First / Tailscale-Fallback Execution
 
     private func requestJSON<Body: Encodable, Response: Decodable>(
-        method: String, path: String, body: Body? = EmptyBody?.none, deviceID: UUID? = nil,
+        method: String, path: String, queryItems: [URLQueryItem] = [], body: Body? = EmptyBody?.none, deviceID: UUID? = nil,
         verifySignature: Bool = false, notFoundMessage: String? = nil, expectedStatuses: ClosedRange<Int> = 200...299,
         timeoutOverride: TimeInterval? = nil
     ) async throws -> Response {
-        let data = try await requestRaw(method: method, path: path, body: try body.map { try RegentsJSON.encode($0) }, deviceID: deviceID,
+        let data = try await requestRaw(method: method, path: path, queryItems: queryItems, body: try body.map { try RegentsJSON.encode($0) }, deviceID: deviceID,
                                         verifySignature: verifySignature, expectedStatuses: expectedStatuses, notFoundMessage: notFoundMessage,
                                         timeoutOverride: timeoutOverride)
         return try RegentsJSON.decode(Response.self, from: data)
     }
 
     private func requestRaw(
-        method: String, path: String, body: Data? = nil, deviceID: UUID? = nil, verifySignature: Bool = false,
+        method: String, path: String, queryItems: [URLQueryItem] = [], body: Data? = nil, deviceID: UUID? = nil, verifySignature: Bool = false,
         expectedStatuses: ClosedRange<Int> = 200...299, notFoundMessage: String? = nil, allow404: Bool = false,
         responseLimit: Int? = nil, timeoutOverride: TimeInterval? = nil
     ) async throws -> Data {
         try Task.checkCancellation()
         guard let mac = pairedMac, mac.confirmed, deviceID == nil || mac.id == deviceID else { throw CloakCompanionTransportError.notPaired }
-        let (status, data, response, route) = try await performRequest(mac: mac, method: method, path: path, body: body, responseLimit: responseLimit, timeoutOverride: timeoutOverride)
+        let (status, data, response, route) = try await performRequest(mac: mac, method: method, path: path, queryItems: queryItems, body: body, responseLimit: responseLimit, timeoutOverride: timeoutOverride)
         try Task.checkCancellation()
         if allow404 && status == 404 { recordActiveRoute(route); return data }
         try validateHTTPStatus(status, data: data, expectedStatuses: expectedStatuses, notFoundMessage: notFoundMessage)
@@ -654,7 +702,7 @@ final class CloakCompanionTransport {
         recordActiveRoute(route); return data
     }
 
-    private func performRequest(mac: CloakPairedMacEndpoint, method: String, path: String, body: Data? = nil,
+    private func performRequest(mac: CloakPairedMacEndpoint, method: String, path: String, queryItems: [URLQueryItem] = [], body: Data? = nil,
                                 authorizationOverride: String? = nil, responseLimit: Int? = nil,
                                 timeoutOverride: TimeInterval? = nil) async throws -> (Int, Data, HTTPURLResponse, CloakTransportRoute) {
         let posture = networkPostureProvider()
@@ -673,7 +721,12 @@ final class CloakCompanionTransport {
             throw CloakCompanionTransportError.unreachable(mac.deviceName)
         }
         for candidate in candidates {
-            var req = URLRequest(url: candidate.origin.appendingPathComponent("v1").appendingPathComponent(path))
+            var requestURL = candidate.origin.appendingPathComponent("v1").appendingPathComponent(path)
+            if !queryItems.isEmpty, var components = URLComponents(url: requestURL, resolvingAgainstBaseURL: true) {
+                components.queryItems = queryItems
+                if let built = components.url { requestURL = built }
+            }
+            var req = URLRequest(url: requestURL)
             req.httpMethod = method; req.httpBody = body
             req.timeoutInterval = timeoutOverride ?? (candidate.route == .lan ? 3.5 : (posture.isConstrained ? 12.0 : 8.0))
             req.setValue("Bearer \(authorizationOverride ?? mac.token)", forHTTPHeaderField: "Authorization")

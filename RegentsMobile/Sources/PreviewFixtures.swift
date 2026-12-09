@@ -42,7 +42,8 @@ enum PreviewDataPreset: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum UIPreviewMode: String {
-    case chatEmpty = "chat-empty", chatPopulated = "chat-populated", wallet, agents, requests, inspector, settings, signin
+    case chatEmpty = "chat-empty", chatPopulated = "chat-populated", wallet, agents, requests, work, inspector, settings, signin
+    case workComingSoon = "work-coming-soon"
     case requestDetail = "request-detail", controlDeck = "control-deck", extensionsShowcase = "extensions-showcase"
     case commandPalette = "command-palette", appLock = "app-lock", modelPicker = "model-picker"
     case threadList = "thread-list", accountCard = "account-card"
@@ -293,7 +294,7 @@ enum PreviewFixtures {
             ],
             paymentRequests: [req(treasury, 45, "Compute refill — Venice TEE batch", .waiting, 480), req(research, 12, "Research summary", .paid, 86_400), req(keeper, 8, "Additional monitoring", .declined, 172_800)]
         )
-        seedDemoCompanion(cloak: cloak, now: now)
+        seedDemoCompanion(cloak: cloak, now: now, includeTaskmarket: mode != .workComingSoon)
         if applyNavigation { routeForPreview(mode: mode, router: router, preferences: preferences, wallet: wallet, onAppLock: onAppLock) }
     }
 
@@ -442,12 +443,39 @@ enum PreviewFixtures {
             expiresAt: RegentsTimestamp.format(now.addingTimeInterval(270)),
             challengeNonce: "9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f"
         )
+        let worstTM = CloakTaskmarketStatus(
+            status: "running", canControl: true, workerEnabled: true, autoAccept: false, pausedByQoS: false,
+            activeTaskCount: 1, queuedTaskCount: 4, completedTaskCount: 1_284,
+            totalEarnedMicroUSD: 12_345_678_901_234, formattedEarnedUSD: "$12,345,678.901234",
+            pendingEscrowMicroUSD: 999_999_990_000, formattedPendingUSD: "$999,999.99",
+            settlement: "Base USDC · x402 · Enterprise Escrow", activeModel: longModelID,
+            detail: "Listening for Base USDC tasks · Paramètres de confidentialité et de sécurité",
+            activeTasks: [
+                CloakTaskmarketTask(
+                    id: "tm_w1", title: "Audit bartholomew.fitzgerald@northwind-industries-holdings.example.com benchmark proofs for Đặng Thị Ngọc Hân",
+                    requester: "konstantin-oberhauser-wettstein-labs", status: "running",
+                    rewardMicroUSD: 12_345_678_901_234, formattedRewardUSD: "$12,345,678.901234",
+                    progress: 1.42, canCancel: true, canAccept: false,
+                    createdAt: "1970-01-01T00:00:00Z", expiresAt: RegentsTimestamp.format(now.addingTimeInterval(1800)),
+                    detail: "Running locally on Apple Silicon MLX · Benachrichtigungseinstellungen"
+                ),
+                CloakTaskmarketTask(
+                    id: "tm_w2", title: "نور الهدى عبد الرحمن · Verify zero-knowledge proof transcript & sign attestation",
+                    requester: "daydreams-treasury", status: "offered",
+                    rewardMicroUSD: 1, formattedRewardUSD: "$0.000001",
+                    progress: nil, canCancel: false, canAccept: true,
+                    createdAt: RegentsTimestamp.format(now.addingTimeInterval(-60)), expiresAt: RegentsTimestamp.format(now.addingTimeInterval(600)),
+                    detail: "<b>Literal</b> &amp; **md** · Awaiting human approval"
+                )
+            ]
+        )
         let control = CloakRemoteControlStatus(
             platform: .macos, deviceName: longDevice, securityProfile: .privateCloud, appsPaused: false, connectedAppCount: 1,
             earn: .init(providers: [
-                .init(id: "darkbloom", name: "Darkbloom Enterprise Compute Pool · Northwind", status: "serving", canControl: true, activeModel: longModelID, requestsServed: 1_048_576, formattedEarnedUSD: "$123,456.78", settlement: "0% Regents cut · EigenLayer AVS Settlement", detail: "Serving idle compute"),
+                .init(id: "darkbloom", name: "Darkbloom Enterprise Compute Pool · Northwind", status: "serving", canControl: true, activeModel: longModelID, requestsServed: 1_048_576, earnedMicroUSD: 123_456_780_000, formattedEarnedUSD: "$123,456.78", settlement: "0% Regents cut · EigenLayer AVS Settlement", detail: "Serving idle compute"),
                 .init(id: "antseed", name: "Antseed · Benachrichtigungseinstellungen", status: "coming_soon", canControl: false, settlement: "P2P USDC on Base Mainnet", detail: "Peer-to-peer AI inference marketplace")
             ]),
+            taskmarket: mode == .workComingSoon ? nil : worstTM,
             updatedAt: summary.generatedAt
         )
         let models = [
@@ -582,13 +610,13 @@ enum PreviewFixtures {
             accountSummary: RegentsAccountSummary(handle: "ops", displayName: "Operations", privyUserId: "did:privy:huge", keyfleetKey: KeyfleetKeyBadge(id: "kf_h", label: "Keyfleet #1000", verified: true, fingerprint: "0x9a8b7c6d"), primarySmartAccount: addr, linkedWallets: [], pairedDevices: [], source: .regentsBridge),
             spendPolicies: [], unifiedActivity: hugeActivity, paymentRequests: hugeRequests
         )
-        seedDemoCompanion(cloak: cloak, now: now)
+        seedDemoCompanion(cloak: cloak, now: now, includeTaskmarket: mode != .workComingSoon)
         if applyNavigation { routeForPreview(mode: mode, router: router, preferences: preferences, wallet: wallet, onAppLock: onAppLock) }
     }
 
     // MARK: - Helpers
 
-    private static func seedDemoCompanion(cloak: CloakCompanionStore, now: Date) {
+    private static func seedDemoCompanion(cloak: CloakCompanionStore, now: Date, includeTaskmarket: Bool = true) {
         let summary = CloakLocalWalletsSummary(generatedAt: RegentsTimestamp.format(now), deviceName: "Sean’s Mac Studio", securityProfile: .privateCloud, totalSpendableMicroUSD: 68_400_000, formattedTotalUSD: "$68.40", isLowBalance: false,
             boundless: .init(status: .ready, depositAddress: "0xB001000000000000000000000000000000001234", walletBalanceMicroUSD: 14_200_000, activeDepositMicroUSD: 5_000_000, totalMicroUSD: 19_200_000, canRefill: true),
             surplus: .init(status: .ready, depositAddress: "0x5002000000000000000000000000000000005678", walletBalanceMicroUSD: 28_500_000, apiCreditMicroUSD: 0, totalMicroUSD: 28_500_000, canRefill: true),
@@ -599,7 +627,44 @@ enum PreviewFixtures {
             summary: "Bridge 150.00 USDC from Cloak Desktop’s Arc Gateway wallet to your Base Smart Account.", amountMicroUSD: 150_000_000, formattedAmount: "$150.00 USDC",
             sourceRail: "arc", destinationRail: "base", destinationAddress: "0x71C9000000000000000000000000000000004F2A", reason: "Exceeds $50 desktop auto-approve limit",
             deviceName: "Sean’s Mac Studio", status: .pending, createdAt: RegentsTimestamp.format(now.addingTimeInterval(-30)), expiresAt: RegentsTimestamp.format(now.addingTimeInterval(270)), challengeNonce: "preview-nonce-9f8e7d6c5b4a")
-        cloak.transport.seedPreviewCompanion(summary: summary, approvals: [approval])
+        let taskmarket: CloakTaskmarketStatus? = includeTaskmarket ? CloakTaskmarketStatus(
+            status: "running", canControl: true, workerEnabled: true, autoAccept: false, pausedByQoS: false,
+            activeTaskCount: 1, queuedTaskCount: 2, completedTaskCount: 14,
+            totalEarnedMicroUSD: 42_500_000, formattedEarnedUSD: "$42.50",
+            pendingEscrowMicroUSD: 12_000_000, formattedPendingUSD: "$12.00",
+            settlement: "Base USDC · x402", activeModel: "Qwen 3.8 27B",
+            detail: "Listening for Base USDC jobs on paired laptop",
+            activeTasks: [
+                CloakTaskmarketTask(
+                    id: "tm_1", title: "Summarize benchmark logs & verify SHA-256 checksums",
+                    requester: "daydreams-ops", status: "running",
+                    rewardMicroUSD: 2_500_000, formattedRewardUSD: "$2.50",
+                    progress: 0.65, canCancel: true, canAccept: false,
+                    createdAt: RegentsTimestamp.format(now.addingTimeInterval(-420)),
+                    expiresAt: RegentsTimestamp.format(now.addingTimeInterval(1_380)),
+                    detail: "Running locally via Cloak worker"
+                ),
+                CloakTaskmarketTask(
+                    id: "tm_2", title: "Verify ERC-20 calldata & generate unit test patch",
+                    requester: "base-bounties", status: "offered",
+                    rewardMicroUSD: 9_500_000, formattedRewardUSD: "$9.50",
+                    progress: nil, canCancel: false, canAccept: true,
+                    createdAt: RegentsTimestamp.format(now.addingTimeInterval(-120)),
+                    expiresAt: RegentsTimestamp.format(now.addingTimeInterval(900)),
+                    detail: "Escrowed on Base · Tap Accept to run locally"
+                )
+            ]
+        ) : nil
+        let control = CloakRemoteControlStatus(
+            platform: .macos, deviceName: "Sean’s Mac Studio", securityProfile: .privateCloud, appsPaused: false, connectedAppCount: 2,
+            earn: .init(providers: [
+                .init(id: "darkbloom", name: "Darkbloom", status: "serving", canControl: true, activeModel: "Qwen 3.8 27B", requestsServed: 48, earnedMicroUSD: 3_400_000, formattedEarnedUSD: "$3.40", settlement: "0% Regents cut · EigenLayer", detail: "Serving idle compute"),
+                .init(id: "antseed", name: "Antseed", status: "coming_soon", canControl: false, settlement: "P2P USDC on Base", detail: "Peer-to-peer AI inference marketplace")
+            ]),
+            taskmarket: taskmarket,
+            updatedAt: summary.generatedAt
+        )
+        cloak.transport.seedPreviewCompanion(summary: summary, approvals: [approval], control: control)
     }
 
     private static func routeForPreview(
@@ -609,6 +674,8 @@ enum PreviewFixtures {
         switch mode {
         case .wallet:
             router.selectedTab = .wallet
+        case .work, .workComingSoon:
+            router.selectedTab = .work
         case .agents:
             router.selectedTab = .agents
             router.selectedAgentsSection = .agents

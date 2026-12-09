@@ -24,6 +24,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
     case wallet
     case agents
     case requests
+    case work
     case controlDeck
     case settings
     case modelPicker
@@ -48,6 +49,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         case .wallet: "iOS · Base Wallet"
         case .agents: "iOS · Agents"
         case .requests: "iOS · Requests"
+        case .work: "iOS · Work"
         case .controlDeck: "iOS · Control Deck"
         case .settings: "iOS · Settings"
         case .modelPicker: "iOS · Model Picker"
@@ -71,6 +73,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         case .wallet: "Base Wallet"
         case .agents: "Agents"
         case .requests: "Requests"
+        case .work: "Work"
         case .controlDeck: "Control Deck"
         case .settings: "Settings"
         case .modelPicker: "Models"
@@ -100,6 +103,8 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
             "Pair AI agents, review Base USDC payment requests, track balances, set spend limits, and search paired desktop folders."
         case .requests:
             "Every agent payment request waits here inside Agents for your explicit human review and Face ID Slide-to-Sign."
+        case .work:
+            "Remotely monitor and control Darkbloom, Antseed, Taskmarket, and CloakDoor guardrails on your paired laptop."
         case .controlDeck:
             "Inspect on-device RAM/GPU telemetry, manage Inkling weights, and control your paired Cloak Desktop."
         case .settings:
@@ -158,6 +163,12 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
                 .init(id: "req-hitl", symbol: "hand.raised", title: "Human-in-the-Loop Co-Signing", detail: "Paired agents can propose Base USDC payments, but funds never move until you inspect the recipient and Slide-to-Sign."),
                 .init(id: "req-verify", symbol: "checkmark.shield", title: "Calldata Verification", detail: "Regents verifies Base chain ID, official USDC contract, recipient, and exact micro-USDC amount on-device before signing."),
                 .init(id: "req-decline", symbol: "xmark.circle", title: "Instant Decline", detail: "Tap any waiting request to review the agent's note and decline it with one tap if anything looks unexpected."),
+            ]
+        case .work:
+            [
+                .init(id: "work-earn", symbol: "bolt.shield", title: "Darkbloom & Antseed Serving", detail: "Start or stop idle compute serving on your paired laptop over encrypted Wi-Fi or Tailscale without weakening desktop QoS guardrails."),
+                .init(id: "work-taskmarket", symbol: "briefcase", title: "Taskmarket Remote Cockpit", detail: "Track active Base USDC agent jobs, accept or decline offers, toggle auto-accept, and pause your laptop worker remotely."),
+                .init(id: "work-lock", symbol: "lock.fill", title: "One-Way Local-Only Kill Switch", detail: "Locking your laptop to Local Only halts cloud AI, serving, and remote tasks immediately until re-enabled directly on the machine."),
             ]
         case .controlDeck:
             [
@@ -240,7 +251,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         switch self {
         case .chat, .modelPicker, .controlDeck:
             "Airplane Mode: On-Device Inkling runs with zero internet once downloaded; LAN Cloak works on local Wi-Fi without internet."
-        case .wallet, .agents, .requests, .activity, .connectedVaults, .accountCard:
+        case .wallet, .agents, .requests, .work, .activity, .connectedVaults, .accountCard:
             "Airplane Mode: Your last synced balances, Receive QR, agents, and request history stay readable locally; reconnect to sign or send."
         case .vaultGuardian, .settings:
             "Airplane Mode: Keychain recovery shards, encrypted chat histories, and local privacy locks work 100% offline."

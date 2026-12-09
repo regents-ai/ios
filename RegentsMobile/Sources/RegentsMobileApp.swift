@@ -108,7 +108,8 @@ struct RegentsMobileApp: App {
                 Button("Chat") { guard !model.isAppLocked else { return }; model.router.selectedTab = .chat }.keyboardShortcut("1", modifiers: .command).disabled(model.isAppLocked)
                 Button("Base Wallet") { guard !model.isAppLocked else { return }; model.router.selectedTab = .wallet }.keyboardShortcut("2", modifiers: .command).disabled(model.isAppLocked)
                 Button("Agents") { guard !model.isAppLocked else { return }; model.router.selectedTab = .agents; model.router.selectedAgentsSection = .agents }.keyboardShortcut("3", modifiers: .command).disabled(model.isAppLocked)
-                Button("Requests") { guard !model.isAppLocked else { return }; model.router.selectedTab = .agents; model.router.selectedAgentsSection = .requests }.keyboardShortcut("4", modifiers: .command).disabled(model.isAppLocked)
+                Button("Work") { guard !model.isAppLocked else { return }; model.router.selectedTab = .work }.keyboardShortcut("4", modifiers: .command).disabled(model.isAppLocked)
+                Button("Agent Requests") { guard !model.isAppLocked else { return }; model.router.selectedTab = .agents; model.router.selectedAgentsSection = .requests }.keyboardShortcut("5", modifiers: .command).disabled(model.isAppLocked)
                 Divider()
                 Button(model.universalPrivacy.isPrivacyModeEnabled ? "Disable Privacy Mode" : "Enable Privacy Mode") { guard !model.isAppLocked else { return }; model.universalPrivacy.isPrivacyModeEnabled.toggle() }.keyboardShortcut("h", modifiers: [.command, .shift]).disabled(model.isAppLocked)
                 Button("Settings") { guard !model.isAppLocked else { return }; var tx = Transaction(); tx.disablesAnimations = true; withTransaction(tx) { model.router.present(.settings) } }.keyboardShortcut(",", modifiers: .command).disabled(model.isAppLocked)
@@ -127,11 +128,17 @@ struct RootTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var activeChapter: RegentChapter {
-        switch router.selectedTab { case .chat: .lilac; case .wallet: .lime; case .agents: .coral }
+        switch router.selectedTab { case .chat: .lilac; case .wallet, .work: .lime; case .agents: .coral }
     }
 
     private var requestsBadgeText: String? {
         let count = wallet.waitingPaymentRequestCount
+        guard count > 0 else { return nil }
+        return count > 99 ? "99+" : "\(count)"
+    }
+
+    private var workBadgeText: String? {
+        let count = cloak.pendingApprovals.count + (cloak.controlStatus?.taskmarket?.offeredTaskCount ?? 0)
         guard count > 0 else { return nil }
         return count > 99 ? "99+" : "\(count)"
     }
@@ -157,6 +164,8 @@ struct RootTabView: View {
             Tab("Wallet", systemImage: "creditcard", value: AppTab.wallet) { WalletTabView().environment(\.regentChapter, .lime) }
             Tab("Agents", systemImage: "cpu", value: AppTab.agents) { AgentsTabView().environment(\.regentChapter, .coral) }
                 .badge(requestsBadgeText.map(Text.init))
+            Tab("Work", systemImage: "briefcase", value: AppTab.work) { WorkTabView().environment(\.regentChapter, .lime) }
+                .badge(workBadgeText.map(Text.init))
         }
         .regentFastSheet(item: $routerBindable.activeModal) { modalContent(for: $0).regentFastNavigation() }
         .alert("Notice", isPresented: Binding(get: { router.errorMessage != nil }, set: { if !$0 { router.errorMessage = nil } })) {

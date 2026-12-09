@@ -3,7 +3,7 @@ import Observation
 import RegentsCore
 import UIKit
 
-enum AppTab: String, CaseIterable, Identifiable { case chat, wallet, agents; var id: String { rawValue } }
+enum AppTab: String, CaseIterable, Identifiable { case chat, wallet, agents, work; var id: String { rawValue } }
 enum AgentsSection: String, CaseIterable, Identifiable {
     case agents, requests
     var id: String { rawValue }
