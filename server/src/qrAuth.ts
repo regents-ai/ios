@@ -182,6 +182,7 @@ export type QrAuthStore = {
   getChallengeForUser(challengeId: string, userId: string): Promise<GetQrChallengeResult>;
   decideChallenge(userId: string, input: ApproveQrChallengeInput): Promise<DecideQrChallengeResult>;
   listLinkedDevices(userId: string): Promise<LinkedDeviceRecord[]>;
+  recordLinkedDevice(userId: string, device: LinkedDeviceRecord): Promise<void>;
 };
 
 export function createQrAuthStore(options?: {
@@ -431,5 +432,6 @@ export function createQrAuthStore(options?: {
     getChallengeForUser,
     decideChallenge,
     listLinkedDevices,
+    recordLinkedDevice: addLinkedDevice,
   };
 }

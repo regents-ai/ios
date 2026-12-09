@@ -241,3 +241,120 @@ test('QR auth rejects client-supplied challengeId, untrusted origins, and races 
   const kinds = [r1.kind, r2.kind].sort();
   assert.deepEqual(kinds, ['already_used', 'decided']);
 });
+
+test('QR auth falls back to regents.sh bridge when challenge is not in local store and records linked device', async () => {
+  const store = createQrAuthStore({ fileStore: memoryQrFileStore() });
+  const calls: Array<{ url: string; method: string; headers: Record<string, string>; body?: string }> = [];
+
+  const request = routeRequester(
+    createQrAuthRoutes({
+      store,
+      bridgeBaseUrl: 'https://regents.sh',
+      bridgeFetch: async (url, init) => {
+        calls.push({ url, method: init.method, headers: init.headers, ...(init.body ? { body: init.body } : {}) });
+        if (init.method === 'GET' && url.endsWith('/api/v1/mobile/qr-auth/qr_web_login_999')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              challenge: {
+                challengeId: 'qr_web_login_999',
+                target: 'regents_web',
+                origin: 'https://regents.sh',
+                deviceName: 'Chrome on macOS',
+                locationHint: null,
+                expiresAt: '2026-12-09T20:05:00.000Z',
+                status: 'pending',
+                approvedAt: null,
+              },
+            }),
+          };
+        }
+        if (init.method === 'POST' && url.endsWith('/api/v1/mobile/qr-auth/approve')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              challenge: {
+                challengeId: 'qr_web_login_999',
+                target: 'regents_web',
+                origin: 'https://regents.sh',
+                deviceName: 'Chrome on macOS',
+                locationHint: null,
+                expiresAt: '2026-12-09T20:05:00.000Z',
+                status: 'approved',
+                approvedAt: '2026-12-09T20:01:00.000Z',
+              },
+              linkedDevice: {
+                id: 'dev_qr_web_login_999',
+                name: 'Chrome on macOS',
+                kind: 'web',
+                lastSeenAt: '2026-12-09T20:01:00.000Z',
+                pairedAt: '2026-12-09T20:01:00.000Z',
+              },
+            }),
+          };
+        }
+        return {
+          ok: false,
+          status: 410,
+          json: async () => ({ error: { code: 'challenge_expired', message: 'Expired' } }),
+        };
+      },
+    }),
+  );
+
+  const fetched = await request({
+    method: 'GET',
+    url: '/mobile/qr-auth/qr_web_login_999',
+    userId: 'did:privy:alice',
+    headers: { authorization: 'Bearer test-privy-jwt' },
+  });
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.body.challenge.challengeId, 'qr_web_login_999');
+  assert.equal(calls[0]?.headers.Authorization, 'Bearer test-privy-jwt');
+  assert.equal(calls[0]?.headers['X-Privy-User-Id'], 'did:privy:alice');
+
+  // Approving without biometric fails closed locally before calling upstream
+  const noBio = await request({
+    method: 'POST',
+    url: '/mobile/qr-auth/approve',
+    userId: 'did:privy:alice',
+    headers: { authorization: 'Bearer test-privy-jwt' },
+    body: { challengeId: 'qr_web_login_999', decision: 'approve', biometricVerified: false },
+  });
+  assert.equal(noBio.status, 403);
+  assert.equal(noBio.body.error.code, 'BiometricVerificationRequired');
+  assert.equal(calls.length, 1);
+
+  // Approving with biometric forwards to regents.sh and records linked device locally
+  const approved = await request({
+    method: 'POST',
+    url: '/mobile/qr-auth/approve',
+    userId: 'did:privy:alice',
+    headers: { authorization: 'Bearer test-privy-jwt' },
+    body: {
+      challengeId: 'qr_web_login_999',
+      decision: 'approve',
+      deviceName: 'Sean iPhone',
+      biometricVerified: true,
+    },
+  });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.challenge.status, 'approved');
+  assert.equal(approved.body.linkedDevice.name, 'Chrome on macOS');
+
+  const devices = await store.listLinkedDevices('did:privy:alice');
+  assert.equal(devices.length, 1);
+  assert.equal(devices[0]?.name, 'Chrome on macOS');
+
+  // Upstream 410 maps cleanly to QrChallengeExpired
+  const expired = await request({
+    method: 'GET',
+    url: '/mobile/qr-auth/qr_expired_000',
+    userId: 'did:privy:alice',
+    headers: { authorization: 'Bearer test-privy-jwt' },
+  });
+  assert.equal(expired.status, 410);
+  assert.equal(expired.body.error.code, 'QrChallengeExpired');
+});

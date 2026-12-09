@@ -258,10 +258,13 @@ const spendPolicyStore = createSpendPolicyStore({ redis: useDatabase ? database 
 const qrAuthStore = createQrAuthStore({ redis: useDatabase ? database : null });
 const refillStore = createRefillStore({ redis: useDatabase ? database : null });
 
+const regentsBridgeUrl =
+  process.env.REGENTS_BRIDGE_URL ?? process.env.REGENTS_WEB_BASE_URL ?? 'https://regents.sh';
+
 app.use(createMobileAgentRoutes({ kv: mobileAgentsKv }));
 app.use(createSpendPolicyRoutes({ store: spendPolicyStore }));
-app.use(createQrAuthRoutes({ store: qrAuthStore }));
-app.use(createMobileAccountRoutes({ kv: mobileAgentsKv, qrAuthStore }));
+app.use(createQrAuthRoutes({ store: qrAuthStore, bridgeBaseUrl: regentsBridgeUrl }));
+app.use(createMobileAccountRoutes({ kv: mobileAgentsKv, qrAuthStore, bridgeBaseUrl: regentsBridgeUrl }));
 app.use(createMobileActivityRoutes({ rampStore, kv: mobileAgentsKv, refillStore }));
 app.use(createPaymentRequestRoutes({
   kv: mobileAgentsKv,
