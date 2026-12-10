@@ -89,7 +89,7 @@ struct RegentHelpFeedbackSheet: View {
     private static var appVersionString: String {
         let info = Bundle.main.infoDictionary
         let short = (info?["CFBundleShortVersionString"] as? String) ?? "2.0.0"
-        let build = (info?["CFBundleVersion"] as? String) ?? "28"
+        let build = (info?["CFBundleVersion"] as? String) ?? "29"
         return "\(short) (\(build))"
     }
 
