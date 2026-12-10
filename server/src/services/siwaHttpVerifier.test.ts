@@ -77,3 +77,41 @@ test('the verifier reads each SIWA server answer as one outcome', async () => {
 
   assert.deepEqual(await verifySignedAgentRequest(request, { siwaServerUrl: '' }), { kind: 'missing_config', requiredEnv: 'SIWA_SERVER_URL' });
 });
+
+test('the verifier sends SIWA_SERVER_KEY as Bearer auth and maps site-side refusals to unavailable', async () => {
+  let headers: Record<string, string> | undefined;
+  const recording: typeof fetch = async (_url, init) => {
+    headers = (init?.headers ?? {}) as Record<string, string>;
+    return answering(200, verifiedPayload())(_url, init);
+  };
+
+  assert.deepEqual(
+    await verifySignedAgentRequest(request, {
+      siwaServerUrl: 'http://siwa.test',
+      siwaServerKey: '  siwa_sk_live_testkey  ',
+      fetchImpl: recording,
+    }),
+    { kind: 'verified', walletAddress: wallet },
+  );
+  assert.equal(headers?.authorization, 'Bearer siwa_sk_live_testkey');
+
+  assert.deepEqual(
+    await verifySignedAgentRequest(request, {
+      siwaServerUrl: 'http://siwa.test',
+      siwaServerKey: '',
+      fetchImpl: recording,
+    }),
+    { kind: 'verified', walletAddress: wallet },
+  );
+  assert.equal(headers?.authorization, undefined);
+
+  for (const code of ['site_key_required', 'site_key_invalid', 'billing_required', 'service_unavailable']) {
+    assert.deepEqual(
+      await verifySignedAgentRequest(request, {
+        siwaServerUrl: 'http://siwa.test',
+        fetchImpl: answering(401, { error: { code } }),
+      }),
+      { kind: 'unavailable', reason: code },
+    );
+  }
+});

@@ -39,12 +39,34 @@ export type SiwaVerification =
 
 export type SignedAgentRequestVerifier = (request: SignedAgentRequest) => Promise<SiwaVerification>;
 
+const SITE_SIDE_REFUSAL_CODES = new Set([
+  'billing_required',
+  'agent_cap_reached',
+  'verification_unavailable',
+  'service_unavailable',
+]);
+
 function siwaServerUrl() {
   return process.env.SIWA_SERVER_URL?.trim().replace(/\/+$/, '') || '';
 }
 
+function siwaServerKey() {
+  return process.env.SIWA_SERVER_KEY?.trim() || '';
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function refusalCode(payload: unknown): string | null {
+  if (!isRecord(payload) || !isRecord(payload.error) || typeof payload.error.code !== 'string') {
+    return null;
+  }
+  return payload.error.code;
+}
+
+function isSiteSideRefusal(code: string | null): code is string {
+  return code !== null && (code.startsWith('site_') || SITE_SIDE_REFUSAL_CODES.has(code));
 }
 
 function verifiedWalletAddress(payload: unknown, requestWalletHeader: string | undefined): string | null {
@@ -73,11 +95,20 @@ function verifiedWalletAddress(payload: unknown, requestWalletHeader: string | u
 
 export async function verifySignedAgentRequest(
   request: SignedAgentRequest,
-  options?: { siwaServerUrl?: string; fetchImpl?: typeof fetch; timeoutMs?: number },
+  options?: { siwaServerUrl?: string; siwaServerKey?: string; fetchImpl?: typeof fetch; timeoutMs?: number },
 ): Promise<SiwaVerification> {
   const baseUrl = (options?.siwaServerUrl ?? siwaServerUrl()).replace(/\/+$/, '');
   if (!baseUrl) {
     return { kind: 'missing_config', requiredEnv: 'SIWA_SERVER_URL' };
+  }
+
+  const serverKey = (options?.siwaServerKey ?? siwaServerKey()).trim();
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'x-siwa-audience': SIWA_AUDIENCE,
+  };
+  if (serverKey) {
+    headers.authorization = `Bearer ${serverKey}`;
   }
 
   const fetchImpl = options?.fetchImpl ?? fetch;
@@ -85,10 +116,7 @@ export async function verifySignedAgentRequest(
   try {
     response = await fetchImpl(`${baseUrl}/api/shared/siwa/http-verify`, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-siwa-audience': SIWA_AUDIENCE,
-      },
+      headers,
       body: JSON.stringify(request),
       signal: AbortSignal.timeout(options?.timeoutMs ?? SIWA_VERIFY_TIMEOUT_MS),
     });
@@ -104,6 +132,10 @@ export async function verifySignedAgentRequest(
     return { kind: 'replayed' };
   }
   if (!response.ok) {
+    const code = refusalCode(await response.json().catch(() => null));
+    if (isSiteSideRefusal(code)) {
+      return { kind: 'unavailable', reason: code };
+    }
     return { kind: 'rejected', status: response.status };
   }
 
