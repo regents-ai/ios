@@ -95,7 +95,7 @@ public struct ActiveGuarantee: Identifiable, Sendable, Equatable {
                 symbol: "sparkles.rectangle.stack.fill",
                 isStrong: true
             ))
-        case .onDeviceInkling:
+        case .onDeviceNanbeige, .onDeviceInkling:
             items.append(.init(id: "local-exec", title: "On-device Apple Silicon MLX", detail: "Prompts and replies stay strictly inside this iPhone (0 bytes sent).", symbol: "cpu", isStrong: true))
             if hasLocalMemory {
                 items.append(.init(id: "local-mem", title: "Local USER.md / MEMORY.md active", detail: "Injected strictly in local mode — never included in cloud requests.", symbol: "memorychip", isStrong: true))

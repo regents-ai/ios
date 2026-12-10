@@ -56,7 +56,10 @@ final class AppModel {
             if self.cloak.isPairedAndConfirmed {
                 Task { await self.cloak.refreshCompanionState() }
             }
-            Task { await self.chat.modelManager.resumeIfWaitingForWiFi() }
+            Task {
+                await self.chat.nanbeigeModelManager.resumeIfWaitingForWiFi()
+                await self.chat.modelManager.resumeIfWaitingForWiFi()
+            }
         }
         preferences.onHideBalancesChanged = { [weak self] in
             guard let self else { return }
@@ -68,7 +71,10 @@ final class AppModel {
         }
         preferences.onAppLockDisabled = { [weak self] in self?.isAppLocked = false; self?.appLockError = nil; self?.flushDeferredRoutesAfterUnlock() }
         preferences.onAllowedConnectionsChanged = { [weak self] policy in
-            Task { await self?.chat.modelManager.setAllowedConnections(policy) }
+            Task {
+                await self?.chat.nanbeigeModelManager.setAllowedConnections(policy)
+                await self?.chat.modelManager.setAllowedConnections(policy)
+            }
             self?.cloak.transport.handleAllowedConnectionsChanged(policy)
         }
         preferences.onSyncPrivacyFromPreferences = { [weak self] in
@@ -114,10 +120,11 @@ final class AppModel {
 
     func bootstrap() async {
         // Phase 1: Parallel off-main disk hydration (chat threads, local memory, cached wallet/agents/catalogs, Cloak state).
+        async let nbPolicySync: Void = chat.nanbeigeModelManager.setAllowedConnections(preferences.allowedConnections)
         async let policySync: Void = chat.modelManager.setAllowedConnections(preferences.allowedConnections)
         async let chatHydration: Void = chat.awaitInitialHydration()
         async let walletCacheHydration: Void = wallet.hydrateOfflineSnapshotIfNeeded()
-        _ = await (policySync, chatHydration, walletCacheHydration)
+        _ = await (nbPolicySync, policySync, chatHydration, walletCacheHydration)
         hasCompletedInitialHydration = true
         flushDeferredRoutesAfterUnlock()
 
@@ -169,6 +176,7 @@ final class AppModel {
     }
 
     private func refreshLocalModelState() async {
+        _ = await chat.nanbeigeModelManager.refreshLocalState()
         _ = await chat.modelManager.refreshLocalState()
     }
 

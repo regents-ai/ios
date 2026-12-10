@@ -132,7 +132,7 @@ final class NavigationRouter {
     func handleRoute(_ route: RegentsAppRoute, chat: ChatStore, wallet: WalletStore) {
         switch route {
         case .newPrivateChat:
-            selectedTab = .chat; if !RegentsAppRouteRelay.canReuseActiveThreadForPrivateChat(chat.activeThread) { _ = chat.createNewThread(route: .onDeviceInkling(effort: .medium)) }
+            selectedTab = .chat; if !RegentsAppRouteRelay.canReuseActiveThreadForPrivateChat(chat.activeThread) { _ = chat.createNewThread(route: chat.preferredOnDeviceRoute(effort: .medium)) }
         case .wallet: selectedTab = .wallet
         case .requests: selectedTab = .agents; selectedAgentsSection = .requests; Task { await wallet.refreshPaymentRequests() }
         case .pairedScreenshots: selectedTab = .agents; selectedAgentsSection = .agents; shouldOpenScreenshotSearch = true
@@ -149,7 +149,7 @@ final class NavigationRouter {
             if send { present(wallet.isSignedIn ? .sendUSDC(initialRecipient: nil) : .signIn) }
             Task { await wallet.refreshRampActivity() }
         case .cloakPair(let u): selectedTab = .chat; do { try cloak.reviewPairingURL(u) } catch { cloak.notice = error.localizedDescription }; present(.controlDeck)
-        case .chat(let new): selectedTab = .chat; if new { _ = chat.createNewThread(route: .onDeviceInkling(effort: .medium)) }
+        case .chat(let new): selectedTab = .chat; if new { _ = chat.createNewThread(route: chat.preferredOnDeviceRoute(effort: .medium)) }
         case .shareInbox(let id): selectedTab = .chat; Task { await chat.ingestSharedInbox(specificID: id) }
         case .universalQR(let qr): handleScannedQR(qr, wallet: wallet, cloak: cloak)
         }

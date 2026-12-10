@@ -10,8 +10,9 @@ struct ChatTabView: View {
     @State private var confirmingSeparateHistory = false
 
     private var modelTitle: String {
-        guard let route = chat.activeThread?.route else { return "Inkling 2 Mini" }
+        guard let route = chat.activeThread?.route else { return chat.preferredInstalledOnDeviceModel.displayName }
         switch route {
+        case .onDeviceNanbeige: return "Nanbeige 4.3 3B"
         case .onDeviceInkling: return "Inkling 2 Mini"
         case .hybridAuto(_, let preferred):
             if let preferred, let match = cloak.remoteModels.first(where: { $0.id == preferred }) {
@@ -29,10 +30,7 @@ struct ChatTabView: View {
         }
     }
     private var localEffort: ReasoningEffort? {
-        switch chat.activeThread?.route {
-        case .onDeviceInkling(let effort), .hybridAuto(let effort, _): return effort
-        default: return nil
-        }
+        chat.activeThread?.route.onDeviceEffort
     }
 
     var body: some View {

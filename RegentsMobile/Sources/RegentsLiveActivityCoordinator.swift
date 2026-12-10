@@ -58,7 +58,10 @@ final class RegentsLiveActivityCoordinator {
         let latestSummary = hide ? nil : wallet.paymentRequests.first { $0.status == .waiting }.map { req in
             "\(req.agentName) · \(BaseUSDC.parse(req.amount, allowZero: true)?.decimalValue.formatted(.currency(code: "USD")) ?? "$\(req.amount)")"
         }
-        let inklingLabel: String = switch chat.modelInstallState {
+        let activeState: InklingModelInstallState = chat.nanbeigeInstallState.isActive
+            ? chat.nanbeigeInstallState
+            : (chat.modelInstallState.isActive ? chat.modelInstallState : (chat.nanbeigeInstallState.isInstalled ? chat.nanbeigeInstallState : chat.modelInstallState))
+        let inklingLabel: String = switch activeState {
         case .installed: "On-Device Ready"; case .downloading(let p): "Downloading \(Int((p.fractionCompleted * 100).rounded()))%"
         case .verifying(_, let done, let total): "Verifying \(done)/\(total)"; case .paused: "Download Paused"
         case .waitingForWiFi: "Waiting for Wi-Fi"
@@ -67,7 +70,7 @@ final class RegentsLiveActivityCoordinator {
         let snapshot = RegentsWidgetSnapshot(
             updatedAt: Date(), isSignedIn: wallet.isSignedIn, hideBalances: hide,
             smartAccountUSDC: smartUSDC, totalEcosystemUSDC: totalUSDC, waitingPaymentRequestCount: wallet.waitingPaymentRequestCount,
-            latestRequestSummary: latestSummary, inklingInstalled: chat.modelInstallState.isInstalled, inklingStatusLabel: inklingLabel
+            latestRequestSummary: latestSummary, inklingInstalled: chat.hasAnyOnDeviceModelInstalled, inklingStatusLabel: inklingLabel
         )
         var comparable = snapshot
         if let prev = lastSnapshot { comparable.updatedAt = prev.updatedAt; if comparable == prev { return } }

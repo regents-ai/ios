@@ -754,7 +754,7 @@ struct PrivacyBoundaryPill: View {
     @State private var showExplanation = false
     private var boundary: PrivacyBoundary { route.privacyBoundary }
     private var compactLabel: String {
-        switch route { case .hybridAuto: "Auto · Hybrid"; case .onDeviceInkling: "On-Device"; case .cloakMac: "Cloak Desktop"; case .venice(_, _, let t): "Venice \(t.label)"; case .boundless: "Boundless MPP" }
+        switch route { case .hybridAuto: "Auto · Hybrid"; case .onDeviceNanbeige, .onDeviceInkling: "On-Device"; case .cloakMac: "Cloak Desktop"; case .venice(_, _, let t): "Venice \(t.label)"; case .boundless: "Boundless MPP" }
     }
     private var pillSymbol: String {
         switch route {

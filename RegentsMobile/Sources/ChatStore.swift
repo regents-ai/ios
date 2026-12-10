@@ -72,7 +72,7 @@ final class ChatStore {
         var hydrationTask: Task<Void, Never>?, chatStore: EncryptedChatStore?, hasUnsavedHistoryChanges = false
         var pendingChatWalletApprovals = 0, streamingRedaction: RedactionMap?, streamingTask: Task<Void, Never>?
         var pendingTurn: (proposed: ProposedTurn, source: ChatThread)?, drafts: [UUID: ChatDraft] = [:]
-        var draftSaveTask: Task<Void, Never>?, modelStateTask: Task<Void, Never>?, telemetryTask: Task<Void, Never>?
+        var draftSaveTask: Task<Void, Never>?, modelStateTask: Task<Void, Never>?, nanbeigeModelStateTask: Task<Void, Never>?, telemetryTask: Task<Void, Never>?
         var sharedRemoteTransport: DirectHTTPSTransport?
         var veniceClient: VeniceClient?
         var boundlessClient: BoundlessClient?
@@ -84,7 +84,7 @@ final class ChatStore {
         var hasExplicitLocalMemoryMutation = false
     }
 
-    let preferences: RegentPreferences, hardwareStatus: InklingHardwareStatus, inklingEngine = InklingEngine(), modelManager: InklingModelManager
+    let preferences: RegentPreferences, hardwareStatus: InklingHardwareStatus, inklingEngine = InklingEngine(), modelManager: InklingModelManager, nanbeigeModelManager: InklingModelManager
     let localMemoryStore = LocalMemoryStore(), speechPlayer = LocalSpeechPlayer()
     var veniceClient: VeniceClient {
         if let existing = state.veniceClient { return existing }
@@ -106,6 +106,7 @@ final class ChatStore {
     }
     var localMemory: LocalMemoryStore.Contents = .init()
     private(set) var modelInstallState: InklingModelInstallState = .notInstalled
+    private(set) var nanbeigeInstallState: InklingModelInstallState = .notInstalled
     private(set) var engineSnapshot: InklingRuntimeSnapshot = .initial()
     private(set) var telemetryHistory: [RuntimeTelemetryPoint] = []
     private(set) var veniceModels: [VeniceModel] = []
@@ -158,14 +159,21 @@ final class ChatStore {
         self.preferences = preferences
         if isPreview {
             hardwareStatus = InklingHardwareGate.evaluate(isSimulator: false, hasMetal: true, physicalMemoryBytes: 8_000_000_000)
-            modelManager = InklingModelManager(storage: .init(baseDirectory: FileManager.default.temporaryDirectory.appending(path: "RegentsShowcase")))
+            let previewDir = FileManager.default.temporaryDirectory.appending(path: "RegentsShowcase")
+            modelManager = InklingModelManager(storage: .init(baseDirectory: previewDir, spec: .inkling2Mini))
+            nanbeigeModelManager = InklingModelManager(storage: .init(baseDirectory: previewDir, spec: .nanbeige43_3B))
         } else {
-            modelManager = InklingModelManager(deferDiskInspection: true); hardwareStatus = InklingHardwareGate.current(); let savedID = preferences.chatHistoryID
+            modelManager = InklingModelManager(storage: .defaultApplicationSupport(spec: .inkling2Mini), deferDiskInspection: true)
+            nanbeigeModelManager = InklingModelManager(storage: .defaultApplicationSupport(spec: .nanbeige43_3B), deferDiskInspection: true)
+            hardwareStatus = InklingHardwareGate.current(); let savedID = preferences.chatHistoryID
             if let savedID, let id = UUID(uuidString: savedID) { chatHistoryURL = chatHistoryURL.deletingLastPathComponent().appending(path: "\(id.uuidString).sealed") }
             if savedID == nil { let t = makeDefaultThread(); threads = [t]; selectedThreadID = t.id } else { isHydratingHistory = true }
             let url = chatHistoryURL, first = savedID == nil, mem = localMemoryStore, catalogCache = state.catalogCache
-            let initialPolicy = preferences.allowedConnections, manager = modelManager
-            Task { await manager.setAllowedConnections(initialPolicy) }
+            let initialPolicy = preferences.allowedConnections, manager = modelManager, nbManager = nanbeigeModelManager
+            Task {
+                await manager.setAllowedConnections(initialPolicy)
+                await nbManager.setAllowedConnections(initialPolicy)
+            }
             state.hydrationTask = Task(priority: .userInitiated) { [weak self] in await self?.hydrateLocalState(historyURL: url, firstOpen: first, memoryStore: mem, catalogCache: catalogCache) }
             startObservingStreams()
         }
@@ -204,7 +212,45 @@ final class ChatStore {
         if let d = state.drafts[threadID] { return d }
         let d = ChatDraft(text: threads.first { $0.id == threadID }?.draftText ?? "") { [weak self] in self?.scheduleDraftSave() }; state.drafts[threadID] = d; return d
     }
-    private func makeDefaultThread() -> ChatThread { ChatThread(title: "New Chat", route: (hardwareStatus.canRunOnDevice || hardwareStatus.isSimulatorMock) ? .onDeviceInkling(effort: .medium) : .venice(modelID: "llama-3.3-70b", modelName: "Llama 3.3 70B", tier: .private), toolsEnabled: false) }
+    func manager(for modelID: OnDeviceModelID) -> InklingModelManager {
+        switch modelID {
+        case .nanbeige43_3B: nanbeigeModelManager
+        case .inkling2Mini: modelManager
+        }
+    }
+
+    func installState(for modelID: OnDeviceModelID) -> InklingModelInstallState {
+        switch modelID {
+        case .nanbeige43_3B: nanbeigeInstallState
+        case .inkling2Mini: modelInstallState
+        }
+    }
+
+    var hasAnyOnDeviceModelInstalled: Bool {
+        nanbeigeInstallState.isInstalled || modelInstallState.isInstalled
+    }
+
+    var preferredInstalledOnDeviceModel: OnDeviceModelID {
+        if nanbeigeInstallState.isInstalled { return .nanbeige43_3B }
+        if modelInstallState.isInstalled { return .inkling2Mini }
+        return .nanbeige43_3B
+    }
+
+    func preferredOnDeviceRoute(effort: ReasoningEffort = .medium) -> InferenceRoute {
+        preferredInstalledOnDeviceModel == .nanbeige43_3B
+            ? .onDeviceNanbeige(effort: effort)
+            : .onDeviceInkling(effort: effort)
+    }
+
+    private func makeDefaultThread() -> ChatThread {
+        ChatThread(
+            title: "New Chat",
+            route: (hardwareStatus.canRunOnDevice || hardwareStatus.isSimulatorMock)
+                ? preferredOnDeviceRoute(effort: .medium)
+                : .venice(modelID: "llama-3.3-70b", modelName: "Llama 3.3 70B", tier: .private),
+            toolsEnabled: false
+        )
+    }
 
     @concurrent private static func loadLocalStateOffMain(
         historyURL: URL, firstOpen: Bool, memoryStore: LocalMemoryStore,
@@ -285,7 +331,16 @@ final class ChatStore {
 
     private func startObservingStreams() {
         state.modelStateTask?.cancel(); state.modelStateTask = Task { [weak self] in guard let self else { return }
-            for await next in await self.modelManager.stateStream() where !Task.isCancelled { self.modelInstallState = next; self.onModelStateChanged?(next) }
+            for await next in await self.modelManager.stateStream() where !Task.isCancelled {
+                self.modelInstallState = next
+                self.onModelStateChanged?(self.aggregateInstallState())
+            }
+        }
+        state.nanbeigeModelStateTask?.cancel(); state.nanbeigeModelStateTask = Task { [weak self] in guard let self else { return }
+            for await next in await self.nanbeigeModelManager.stateStream() where !Task.isCancelled {
+                self.nanbeigeInstallState = next
+                self.onModelStateChanged?(self.aggregateInstallState())
+            }
         }
         state.telemetryTask?.cancel(); state.telemetryTask = Task { [weak self] in guard let self else { return }
             for await snap in await self.inklingEngine.telemetryStream() where !Task.isCancelled {
@@ -293,6 +348,13 @@ final class ChatStore {
                 if let tps = snap.lastTokensPerSecond, tps > 0.05 { self.telemetryHistory.append(.init(timestamp: Date(), tokensPerSecond: tps, footprintGB: snap.footprintCurrentGB)); if self.telemetryHistory.count > 24 { self.telemetryHistory.removeFirst(self.telemetryHistory.count - 24) } }
             }
         }
+    }
+
+    private func aggregateInstallState() -> InklingModelInstallState {
+        if nanbeigeInstallState.isActive { return nanbeigeInstallState }
+        if modelInstallState.isActive { return modelInstallState }
+        if nanbeigeInstallState.isInstalled { return nanbeigeInstallState }
+        return modelInstallState
     }
     func flushForBackground() async {
         stopStreaming(interruption: .background)
@@ -311,21 +373,35 @@ final class ChatStore {
         await inklingEngine.unload()
     }
     func handleMemoryWarning() async {
-        Self.logger.warning("Received iOS memory warning — evicting on-device Inkling weights"); AnswerTextView.clearCache(); QRCodeView.clearCache()
-        if let a = threads.first(where: { $0.id == streamingThreadID }), (a.route.isHybridAuto || { if case .onDeviceInkling = a.route { return true }; return false }()) { stopStreaming(interruption: .memoryPressure) }; await inklingEngine.unload()
+        Self.logger.warning("Received iOS memory warning — evicting on-device MLX weights"); AnswerTextView.clearCache(); QRCodeView.clearCache()
+        if let a = threads.first(where: { $0.id == streamingThreadID }), (a.route.isHybridAuto || a.route.isOnDevice) { stopStreaming(interruption: .memoryPressure) }; await inklingEngine.unload()
     }
-    func warmUpLocalModel() async { await runModelOp(preview: { self.engineSnapshot.phase = .ready; self.engineSnapshot.footprintCurrentGB = 4.28 }) { try await inklingEngine.prepare(modelDirectory: modelManager.storage.modelDirectory); return "Inkling 2 Mini loaded into RAM." } }
-    func ejectLocalModel() async { await runModelOp(preview: { self.engineSnapshot.phase = .unloaded; self.engineSnapshot.footprintCurrentGB = 0.21; self.engineSnapshot.kvCacheTokens = 0; self.engineSnapshot.lastTokensPerSecond = nil; self.engineSnapshot.coldExpertHitRate = nil }) { stopStreaming(); await inklingEngine.unload(); return "Ejected Inkling 2 Mini from RAM." } }
+    func warmUpLocalModel(for modelID: OnDeviceModelID? = nil) async {
+        let target = modelID ?? activeThread?.route.onDeviceModelID ?? preferredInstalledOnDeviceModel
+        let mgr = manager(for: target)
+        await runModelOp(preview: { self.engineSnapshot.phase = .ready; self.engineSnapshot.footprintCurrentGB = target == .nanbeige43_3B ? 3.55 : 4.28 }) {
+            try await inklingEngine.prepare(modelDirectory: mgr.storage.modelDirectory)
+            return "\(target.displayName) loaded into RAM."
+        }
+    }
+    func ejectLocalModel() async { await runModelOp(preview: { self.engineSnapshot.phase = .unloaded; self.engineSnapshot.footprintCurrentGB = 0.21; self.engineSnapshot.kvCacheTokens = 0; self.engineSnapshot.lastTokensPerSecond = nil; self.engineSnapshot.coldExpertHitRate = nil }) { stopStreaming(); await inklingEngine.unload(); return "Ejected on-device model from RAM." } }
     func clearLocalKVCache() async { await runModelOp(preview: { self.engineSnapshot.kvCacheTokens = 0 }) { await inklingEngine.clearKVCache(); return "Cleared KV prefix cache." } }
-    func importLocalCheckpointFolder(_ folderURL: URL) async { await runModelOp { try await modelManager.importLocalDirectory(from: folderURL); return "Imported Inkling 2 Mini checkpoint folder." } }
-    func verifyInstalledCheckpoint() async {
+    func importLocalCheckpointFolder(_ folderURL: URL, for modelID: OnDeviceModelID? = nil) async {
+        let target = modelID ?? InklingCheckpointSpec.detectModelID(in: folderURL)
+        await runModelOp {
+            try await manager(for: target).importLocalDirectory(from: folderURL)
+            return "Imported \(target.displayName) checkpoint folder."
+        }
+    }
+    func verifyInstalledCheckpoint(for modelID: OnDeviceModelID? = nil) async {
+        let target = modelID ?? preferredInstalledOnDeviceModel
         lastModelOpError = nil
         #if DEBUG
         if !preferences.allowsLiveActions { return }
         #endif
         do {
-            let n = try await modelManager.verifyInstalledCheckpoint()
-            router?.showToast("Verified SHA-256 across all \(n) checkpoint files.")
+            let n = try await manager(for: target).verifyInstalledCheckpoint()
+            router?.showToast("Verified SHA-256 across all \(n) \(target.displayName) files.")
         } catch is CancellationError {
             return
         } catch let err as InklingModelError {
@@ -524,6 +600,7 @@ final class ChatStore {
             $0.parameters = parameters; $0.systemPrompt = systemPrompt
             if let effortOverride {
                 switch $0.route {
+                case .onDeviceNanbeige: $0.route = .onDeviceNanbeige(effort: effortOverride)
                 case .onDeviceInkling: $0.route = .onDeviceInkling(effort: effortOverride)
                 case .hybridAuto(_, let pref): $0.route = .hybridAuto(effort: effortOverride, preferredDesktopModel: pref)
                 default: break
@@ -563,7 +640,7 @@ final class ChatStore {
         let isPairedConfirmed = cloakStore?.isPairedAndConfirmed == true
         let hasLAN = paired?.lanOrigin != nil || !(cloakStore?.discoveredMacs.isEmpty ?? true)
         let hasTailscale = paired?.tailscaleOrigin != nil
-        let isInklingReady = modelInstallState.isInstalled || hardwareStatus.isSimulatorMock
+        let isInklingReady = hasAnyOnDeviceModelInstalled || hardwareStatus.isSimulatorMock
         let posture = networkMonitor?.posture ?? .onlineWiFi
         return CloakHybridCascadePlanner.plan(CloakHybridCascadeContext(
             allowedConnections: preferences.allowedConnections,
@@ -765,14 +842,14 @@ final class ChatStore {
                     if canFallbackInkling { hybridFallbackInklingEffort = effort }
                     hybridFallbackCloudRoute = cloudFallback
                 case .onDeviceInkling(let resolvedEffort):
-                    effectiveRoute = .onDeviceInkling(effort: resolvedEffort)
+                    effectiveRoute = preferredOnDeviceRoute(effort: resolvedEffort)
                 case .privateCloud(let cloudRoute):
                     effectiveRoute = cloudRoute
                 case .unavailable(let reason):
                     router?.errorMessage = reason; return
                 }
             } else {
-                effectiveRoute = .onDeviceInkling(effort: effort)
+                effectiveRoute = preferredOnDeviceRoute(effort: effort)
             }
         } else {
             effectiveRoute = frozenRoute
@@ -843,7 +920,7 @@ final class ChatStore {
                         let hasPartialText = messageIndices(threadID: threadID, messageID: assistantID).map { !threads[$0.0].messages[$0.1].text.isEmpty } ?? false
                         guard case .unreachable = err, !hasPartialText else { throw err }
                         if let effort = hybridFallbackInklingEffort {
-                            effectiveRoute = .onDeviceInkling(effort: effort)
+                            effectiveRoute = preferredOnDeviceRoute(effort: effort)
                             activeStreamingRoute = effectiveRoute
                             if let (t, m) = messageIndices(threadID: threadID, messageID: assistantID) {
                                 threads[t].messages[m].answerModel = effectiveRoute.displayTitle
@@ -1046,7 +1123,19 @@ final class ChatStore {
     private func recordSentRequest(_ req: PreparedCloudRequest, messageID: UUID) { guard let (t, m) = messageIndices(threadID: req.threadID, messageID: messageID) else { return }; threads[t].messages[m].cloudReceipt = SentCloudReceipt(from: req); persistThreads() }
     private func makeInferenceStream(threadID: UUID, messageID: UUID, route: InferenceRoute, messages: [ChatMessage], tools: [RegentsToolSpec], parameters: InferenceParameters, onRequestSent: @escaping @Sendable () async -> Void) async throws -> AsyncThrowingStream<StreamEvent, any Error> {
         switch route {
-        case .hybridAuto(let effort, _), .onDeviceInkling(let effort):
+        case .onDeviceNanbeige(let effort):
+            let dir = nanbeigeModelManager.storage.modelDirectory
+            return inklingEngine.streamChat(threadID: threadID, generationID: messageID, messages: messages, effort: effort, tools: tools, modelDirectory: dir, parameters: parameters)
+        case .hybridAuto(let effort, _):
+            let target = preferredInstalledOnDeviceModel
+            let dir = manager(for: target).storage.modelDirectory
+            if target == .inkling2Mini {
+                #if compiler(>=6.4) && canImport(FoundationModels)
+                if #available(iOS 27.0, *), tools.isEmpty, let s = InklingLanguageModel(engine: inklingEngine, modelDirectory: dir, threadID: threadID, effort: effort, parameters: parameters).chatStream(messages: messages, generationID: messageID) { return s }
+                #endif
+            }
+            return inklingEngine.streamChat(threadID: threadID, generationID: messageID, messages: messages, effort: effort, tools: tools, modelDirectory: dir, parameters: parameters)
+        case .onDeviceInkling(let effort):
             let dir = modelManager.storage.modelDirectory
             #if compiler(>=6.4) && canImport(FoundationModels)
             if #available(iOS 27.0, *), tools.isEmpty, let s = InklingLanguageModel(engine: inklingEngine, modelDirectory: dir, threadID: threadID, effort: effort, parameters: parameters).chatStream(messages: messages, generationID: messageID) { return s }
@@ -1106,7 +1195,7 @@ final class ChatStore {
         selectedThreadID = thread.id; await cloakStore.acknowledgeIncoming(snapshot.id)
     }
     func importCloakCompanionThread(_ thread: ChatThread) { if let e = threads.first(where: { $0.cloakReceivedTransferID != nil && $0.cloakReceivedTransferID == thread.cloakReceivedTransferID }) { selectedThreadID = e.id; return }; insertAndSelect(thread) }
-    func answerCloakQuestion(_ thread: ChatThread) { guard !isStreaming, let cur = threads.first(where: { $0.id == thread.id }), cur.cloakReceivedTransferID != nil, cur.messages.last?.role == .user, case .onDeviceInkling = cur.route else { return }; dispatch(ProposedTurn(thread: cur, sourceID: cur.id, clearsDraft: false)) }
+    func answerCloakQuestion(_ thread: ChatThread) { guard !isStreaming, let cur = threads.first(where: { $0.id == thread.id }), cur.cloakReceivedTransferID != nil, cur.messages.last?.role == .user, cur.route.isOnDevice else { return }; dispatch(ProposedTurn(thread: cur, sourceID: cur.id, clearsDraft: false)) }
     private func prepareSnapshot(in store: EncryptedChatStore) -> [ChatThread] { state.draftSaveTask?.cancel(); state.draftSaveTask = nil; rememberSavedHistory(at: store.fileURL); state.hasUnsavedHistoryChanges = false; return threads.map { var s = $0; if let t = state.drafts[$0.id]?.text { s.draftText = t.isEmpty ? nil : t }; return s } }
     private func saveCurrentHistory(in store: EncryptedChatStore) async throws {
         let snapshot = prepareSnapshot(in: store)

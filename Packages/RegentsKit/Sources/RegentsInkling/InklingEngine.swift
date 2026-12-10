@@ -18,7 +18,7 @@ public enum InklingEngineError: Error, LocalizedError, Sendable, Equatable {
         switch self {
         case .unsupportedHardware(let reason): reason
         case .checkpointNotInstalled:
-            "Inkling 2 Mini weights are not downloaded yet. Open the Control Deck or Model Picker to download or import the 9.45 GB checkpoint."
+            "On-device model weights are not downloaded yet. Open the Control Deck or Model Picker to download or import a checkpoint."
         case .emptyPrompt: "Cannot run inference on an empty prompt."
         case .tokenizerLoadFailed(let detail): "Failed to load Inkling tokenizer: \(detail)"
         case .thermalThrottled: "Paused on-device Inkling because this iPhone reached critical temperature. Let it cool down before continuing."
@@ -103,9 +103,39 @@ public actor InklingEngine {
     private var pendingKVCacheClear = false
 
     #if !targetEnvironment(simulator)
-    private var model: Inkling2Model?
+    private enum LoadedModel {
+        case inkling(Inkling2Model)
+        case nanbeige(NanbeigeModel)
+
+        var isNanbeige: Bool { if case .nanbeige = self { true } else { false } }
+        var splitStore: InklingSplitStore? {
+            if case .inkling(let m) = self { return m.split }
+            return nil
+        }
+    }
+
+    private enum ActiveKVCache {
+        case inkling(Inkling2Cache)
+        case nanbeige(NanbeigeCache)
+
+        var seqLen: Int {
+            switch self {
+            case .inkling(let c): c.seqLen
+            case .nanbeige(let c): c.seqLen
+            }
+        }
+
+        func evalState() {
+            switch self {
+            case .inkling(let c): c.evalState()
+            case .nanbeige(let c): c.evalState()
+            }
+        }
+    }
+
+    private var model: LoadedModel?
     private var tokenizer: (any Tokenizer)?
-    private var activeCache: Inkling2Cache?
+    private var activeCache: ActiveKVCache?
     private var cachedThreadID: UUID?
     private var cachedTokenIDs: [Int] = []
     #else
@@ -194,8 +224,10 @@ public actor InklingEngine {
         snapshot.thermalLabel = InklingRuntimeSnapshot.currentThermalLabel()
         #if !targetEnvironment(simulator)
         snapshot.kvCacheTokens = activeCache?.seqLen ?? 0
-        if let stats = model?.split?.stats, stats.calls > 0 {
+        if let stats = model?.splitStore?.stats, stats.calls > 0 {
             snapshot.coldExpertHitRate = Double(stats.kept + stats.cached) / Double(stats.calls)
+        } else {
+            snapshot.coldExpertHitRate = nil
         }
         #else
         snapshot.kvCacheTokens = simulatorCachedTokens
@@ -219,7 +251,7 @@ public actor InklingEngine {
         pendingKVCacheClear = false
         #if !targetEnvironment(simulator)
         activeCache = nil; cachedThreadID = nil; cachedTokenIDs.removeAll(keepingCapacity: false)
-        model?.split?.clearCache(); MLX.Memory.clearCache()
+        model?.splitStore?.clearCache(); MLX.Memory.clearCache()
         #else
         simulatorCachedTokens = 0
         #endif
@@ -317,9 +349,20 @@ public actor InklingEngine {
         guard case .supported(let memoryGB, let splitCacheBytes, let mlxCacheLimit) = hardware else {
             throw InklingEngineError.unsupportedHardware(hardware.summaryText)
         }
-        guard FileManager.default.fileExists(atPath: modelDirectory.appending(path: "config.json").path),
-              FileManager.default.fileExists(atPath: modelDirectory.appending(path: "split.json").path)
-        else { throw InklingEngineError.checkpointNotInstalled }
+        guard FileManager.default.fileExists(atPath: modelDirectory.appending(path: "config.json").path) else {
+            throw InklingEngineError.checkpointNotInstalled
+        }
+        let isNanbeige = NanbeigeConfig.isNanbeigeDirectory(modelDirectory)
+        if isNanbeige {
+            let hasWeights = FileManager.default.fileExists(atPath: modelDirectory.appending(path: "model.safetensors").path)
+                || ((try? FileManager.default.contentsOfDirectory(at: modelDirectory, includingPropertiesForKeys: nil)
+                    .contains { $0.pathExtension == "safetensors" }) ?? false)
+            guard hasWeights else { throw InklingEngineError.checkpointNotInstalled }
+        } else {
+            guard FileManager.default.fileExists(atPath: modelDirectory.appending(path: "split.json").path) else {
+                throw InklingEngineError.checkpointNotInstalled
+            }
+        }
 
         InklingSplitStore.cacheBytesOverride = splitCacheBytes
         MLX.Memory.cacheLimit = mlxCacheLimit
@@ -335,11 +378,22 @@ public actor InklingEngine {
         let compactPrefill = memoryGB < Double(InklingHardwareGate.highMemoryThresholdBytes) / 1e9
         maxGlobalKVLen = compactPrefill ? 2048 : 4096
         let currentLoadID = loadID
-        let modelLoader = Task.detached(priority: .userInitiated) { [weak self] () throws -> UncheckedBox<Inkling2Model> in
-            let loadedModel = try Inkling2Model(directory: modelDirectory, compactPrefill: compactPrefill) { loaded, total in
-                if let currentLoadID {
-                    Task { await self?.recordLoadProgress(id: currentLoadID, loaded: loaded, total: total) }
+        let modelLoader = Task.detached(priority: .userInitiated) { [weak self] () throws -> UncheckedBox<LoadedModel> in
+            let loadedModel: LoadedModel
+            if isNanbeige {
+                let m = try NanbeigeModel(directory: modelDirectory, compactPrefill: compactPrefill) { loaded, total in
+                    if let currentLoadID {
+                        Task { await self?.recordLoadProgress(id: currentLoadID, loaded: loaded, total: total) }
+                    }
                 }
+                loadedModel = .nanbeige(m)
+            } else {
+                let m = try Inkling2Model(directory: modelDirectory, compactPrefill: compactPrefill) { loaded, total in
+                    if let currentLoadID {
+                        Task { await self?.recordLoadProgress(id: currentLoadID, loaded: loaded, total: total) }
+                    }
+                }
+                loadedModel = .inkling(m)
             }
             return UncheckedBox(value: loadedModel)
         }
@@ -356,7 +410,7 @@ public actor InklingEngine {
     }
 
     #if !targetEnvironment(simulator)
-    private func trackDetachedLoaderCleanup(_ loader: Task<UncheckedBox<Inkling2Model>, any Error>) {
+    private func trackDetachedLoaderCleanup(_ loader: Task<UncheckedBox<LoadedModel>, any Error>) {
         detachedLoaderCleanupTask = Task {
             _ = try? await loader.value
             MLX.Memory.clearCache()
@@ -444,7 +498,7 @@ public actor InklingEngine {
             }
         }
         #if !targetEnvironment(simulator)
-        model?.split?.clearCache(); MLX.Memory.clearCache()
+        model?.splitStore?.clearCache(); MLX.Memory.clearCache()
         #endif
         snapshot.generationID = nil
         if case .failed = snapshot.phase { publishSnapshot(); return }
@@ -476,7 +530,11 @@ public actor InklingEngine {
         generationAbortError = nil
         pendingKVCacheClear = false
         snapshot.generationID = generationID; snapshot.lastTTFTSeconds = nil; snapshot.lastTokensPerSecond = nil
-        let prompt = InklingChatTemplate.renderPrompt(messages: messages, reasoningEffort: effort, tools: tools)
+        let isNanbeige = NanbeigeConfig.isNanbeigeDirectory(modelDirectory)
+            || modelDirectory.lastPathComponent.lowercased().contains("nanbeige")
+        let prompt = isNanbeige
+            ? NanbeigeChatTemplate.renderPrompt(messages: messages, reasoningEffort: effort, tools: tools)
+            : InklingChatTemplate.renderPrompt(messages: messages, reasoningEffort: effort, tools: tools)
         guard !prompt.isEmpty else { throw InklingEngineError.emptyPrompt }
 
         try await prepare(modelDirectory: modelDirectory)
@@ -488,17 +546,25 @@ public actor InklingEngine {
         publishSnapshot()
         try await runSimulatorPreview(
             generationID: generationID, messages: messages, effort: effort,
-            tools: tools, parameters: parameters, continuation: continuation
+            tools: tools, parameters: parameters, isNanbeige: isNanbeige, continuation: continuation
         )
         #else
-        guard let tok = tokenizer else { throw InklingEngineError.checkpointNotInstalled }
+        guard let tok = tokenizer, let loadedModel = model else { throw InklingEngineError.checkpointNotInstalled }
+        let useNanbeigeTemplate = loadedModel.isNanbeige
         let reservedGenerationTokens = min(256, max(64, maxGlobalKVLen / 4))
         let maxPromptTokens = max(256, maxGlobalKVLen - reservedGenerationTokens)
+        let renderFn: ([ChatMessage], ReasoningEffort, [RegentsToolSpec]) -> String = { msgs, eff, tls in
+            if useNanbeigeTemplate {
+                return NanbeigeChatTemplate.renderPrompt(messages: msgs, reasoningEffort: eff, tools: tls)
+            }
+            return InklingChatTemplate.renderPrompt(messages: msgs, reasoningEffort: eff, tools: tls)
+        }
         let budgeted = InklingPromptBudgeter.fitPrompt(
             messages: messages,
             reasoningEffort: effort,
             tools: tools,
             maxPromptTokens: maxPromptTokens,
+            render: renderFn,
             tokenCount: { tok.encode(text: $0, addSpecialTokens: false).count }
         )
         if budgeted.droppedMessageCount > 0 {
@@ -507,7 +573,7 @@ public actor InklingEngine {
         let promptIDs = tok.encode(text: budgeted.prompt, addSpecialTokens: false)
         guard !promptIDs.isEmpty else { throw InklingEngineError.emptyPrompt }
 
-        let cache: Inkling2Cache; let prefillIDs: [Int]; let reusedPrefixCount: Int
+        let cache: ActiveKVCache; let prefillIDs: [Int]; let reusedPrefixCount: Int
         if let existing = activeCache, cachedThreadID == threadID, !cachedTokenIDs.isEmpty,
            promptIDs.count > cachedTokenIDs.count, promptIDs.starts(with: cachedTokenIDs),
            existing.seqLen == cachedTokenIDs.count {
@@ -518,10 +584,12 @@ public actor InklingEngine {
 
         cachedTokenIDs = []
         activeCache = cache
-        var parser = InklingStreamParser()
+        var inklingParser = InklingStreamParser()
+        var nanbeigeParser = NanbeigeStreamParser(startsInThinking: NanbeigeChatTemplate.enablesThinking(for: effort))
         var streamingDecoder = InklingStreamingDecoder()
         var stopMatcher = InklingStopSequenceMatcher(stopSequences: parameters.stopSequences)
         var generatedTokenIDs: [Int] = []
+        let endOfTurnIDs = useNanbeigeTemplate ? NanbeigeChatTemplate.endOfTurnTokenIDs : InklingChatTemplate.endOfTurnTokenIDs
 
         let start = ProcessInfo.processInfo.systemUptime
         var currentToken = try nextToken(inputIDs: prefillIDs, cache: cache, recentTokens: Array(promptIDs.suffix(64)), parameters: parameters)
@@ -532,11 +600,16 @@ public actor InklingEngine {
         snapshot.lastTTFTSeconds = ttft
         snapshot.phase = .generating
         publishSnapshot()
-        model?.split?.markPrefillDone()
+        model?.splitStore?.markPrefillDone()
 
-        let reasoningStart = tok.convertTokenToId(InklingChatTemplate.contentThinking)
-        let sectionEnd = tok.convertTokenToId(InklingChatTemplate.endMessage)
-        var inReasoning = false; var reasoningCount = 0; var generatedCount = 0; var hitStopSequence = false
+        let reasoningStart = useNanbeigeTemplate
+            ? NanbeigeChatTemplate.thinkStartTokenID
+            : tok.convertTokenToId(InklingChatTemplate.contentThinking)
+        let sectionEnd = useNanbeigeTemplate
+            ? NanbeigeChatTemplate.thinkEndTokenID
+            : tok.convertTokenToId(InklingChatTemplate.endMessage)
+        var inReasoning = useNanbeigeTemplate && NanbeigeChatTemplate.enablesThinking(for: effort)
+        var reasoningCount = 0; var generatedCount = 0; var hitStopSequence = false
         var lastTelemetryAt = firstTokenAt; var lastTelemetryCount = 1
 
         func emitParsedEvents(_ events: [StreamEvent]) {
@@ -559,16 +632,17 @@ public actor InklingEngine {
                 tok.decode(tokens: ids, skipSpecialTokens: false)
             }
             if !delta.isEmpty {
-                emitParsedEvents(parser.push(delta))
+                let parsed = useNanbeigeTemplate ? nanbeigeParser.push(delta) : inklingParser.push(delta)
+                emitParsedEvents(parsed)
             }
         }
 
-        if !InklingChatTemplate.endOfTurnTokenIDs.contains(currentToken) {
+        if !endOfTurnIDs.contains(currentToken) {
             generatedCount += 1; generatedTokenIDs.append(currentToken); emitDecodedToken(currentToken)
         }
 
         while generatedCount < parameters.maxTokens
-            && !InklingChatTemplate.endOfTurnTokenIDs.contains(currentToken) && !hitStopSequence {
+            && !endOfTurnIDs.contains(currentToken) && !hitStopSequence {
             try checkGeneration(generationID)
             if ProcessInfo.processInfo.thermalState == .critical {
                 handleCriticalThermalState()
@@ -577,7 +651,7 @@ public actor InklingEngine {
             if generatedCount > 0 && generatedCount.isMultiple(of: Self.decodeMemoryCheckInterval) {
                 MLX.Memory.clearCache()
                 if let avail = Self.availableProcMemoryBytes(), avail < Self.minAvailableMemoryBytes {
-                    Self.logger.warning("Low available memory (\(avail) bytes) during Inkling decode — stopping gracefully")
+                    Self.logger.warning("Low available memory (\(avail) bytes) during on-device decode — stopping gracefully")
                     clearKVCache()
                     throw InklingEngineError.memoryPressure
                 }
@@ -588,7 +662,7 @@ public actor InklingEngine {
                 try nextToken(inputIDs: [currentToken], cache: cache, recentTokens: recent, parameters: parameters)
             }
             currentToken = nextTok
-            if InklingChatTemplate.endOfTurnTokenIDs.contains(currentToken) { break }
+            if endOfTurnIDs.contains(currentToken) { break }
             generatedCount += 1; generatedTokenIDs.append(currentToken); emitDecodedToken(currentToken)
 
             let now = ProcessInfo.processInfo.systemUptime
@@ -607,11 +681,12 @@ public actor InklingEngine {
                 tok.decode(tokens: ids, skipSpecialTokens: false)
             }
             if !tail.isEmpty {
-                emitParsedEvents(parser.push(tail))
+                let parsed = useNanbeigeTemplate ? nanbeigeParser.push(tail) : inklingParser.push(tail)
+                emitParsedEvents(parsed)
             }
         }
         if !hitStopSequence {
-            emitParsedEvents(parser.finish())
+            emitParsedEvents(useNanbeigeTemplate ? nanbeigeParser.finish() : inklingParser.finish())
         }
         let trailingStopSafe = stopMatcher.finish()
         if !trailingStopSafe.isEmpty {
@@ -631,20 +706,44 @@ public actor InklingEngine {
     }
 
     #if !targetEnvironment(simulator)
-    private func makeGenerationCache() throws -> Inkling2Cache {
+    private func makeGenerationCache() throws -> ActiveKVCache {
         guard let model else { throw InklingEngineError.checkpointNotInstalled }
-        return model.makeCache(maxGlobalKVLen: maxGlobalKVLen)
+        switch model {
+        case .inkling(let m): return .inkling(m.makeCache(maxGlobalKVLen: maxGlobalKVLen))
+        case .nanbeige(let m): return .nanbeige(m.makeCache(maxKVLen: maxGlobalKVLen))
+        }
     }
 
-    private func nextToken(inputIDs: [Int], cache: Inkling2Cache, recentTokens: [Int], parameters: InferenceParameters) throws -> Int {
+    private func nextToken(inputIDs: [Int], cache: ActiveKVCache, recentTokens: [Int], parameters: InferenceParameters) throws -> Int {
         guard let model else { throw InklingEngineError.checkpointNotInstalled }
-        let output = try model.forwardLast(inputIDs, cache: cache, greedy: parameters.usesGreedyFastPath)
+        let output: MLXArray
+        switch (model, cache) {
+        case (.inkling(let m), .inkling(let c)):
+            output = try m.forwardLast(inputIDs, cache: c, greedy: parameters.usesGreedyFastPath)
+        case (.nanbeige(let m), .nanbeige(let c)):
+            output = try m.forwardLast(inputIDs, cache: c, greedy: parameters.usesGreedyFastPath)
+        default:
+            throw InklingEngineError.checkpointNotInstalled
+        }
         if parameters.usesGreedyFastPath {
-            let arr = output[0, 0]; eval(arr); cache.evalState()
+            let arr = output[0, 0]
+            switch cache {
+            case .nanbeige:
+                // Every updated KV slice is consumed by SDPA during `forwardLast`, so a single
+                // `eval(arr)` commits the entire graph + KV updates in one Metal command buffer.
+                eval(arr)
+            case .inkling(let c):
+                eval(arr); c.evalState()
+            }
             return Int(arr.item(Int32.self))
         }
         let lastLogits = output[0, 0].asType(.float32)
-        eval(lastLogits); cache.evalState()
+        switch cache {
+        case .nanbeige:
+            eval(lastLogits)
+        case .inkling(let c):
+            eval(lastLogits); c.evalState()
+        }
         return InklingSampler.sample(logits: lastLogits.asArray(Float.self), recentTokens: recentTokens, parameters: parameters)
     }
     #endif
@@ -652,11 +751,11 @@ public actor InklingEngine {
     #if targetEnvironment(simulator)
     private func runSimulatorPreview(
         generationID: UUID, messages: [ChatMessage], effort: ReasoningEffort,
-        tools: [RegentsToolSpec], parameters: InferenceParameters,
+        tools: [RegentsToolSpec], parameters: InferenceParameters, isNanbeige: Bool,
         continuation: AsyncThrowingStream<StreamEvent, Error>.Continuation
     ) async throws {
         var parser = InklingStreamParser()
-        let scripted = buildSimulatorEnvelope(messages: messages, effort: effort, tools: tools, parameters: parameters)
+        let scripted = buildSimulatorEnvelope(messages: messages, effort: effort, tools: tools, parameters: parameters, isNanbeige: isNanbeige)
         let promptEst = max(12, messages.reduce(0) { $0 + $1.effectivePromptText.count / 4 })
         var cursor = scripted.startIndex; var tokenEstimate = 0
         while cursor < scripted.endIndex {
@@ -674,7 +773,7 @@ public actor InklingEngine {
     }
 
     private func buildSimulatorEnvelope(
-        messages: [ChatMessage], effort: ReasoningEffort, tools: [RegentsToolSpec], parameters: InferenceParameters
+        messages: [ChatMessage], effort: ReasoningEffort, tools: [RegentsToolSpec], parameters: InferenceParameters, isNanbeige: Bool
     ) -> String {
         let m = InklingChatTemplate.modelToken, think = InklingChatTemplate.contentThinking
         let text = InklingChatTemplate.contentText, invoke = InklingChatTemplate.contentInvokeToolJSON
@@ -703,8 +802,9 @@ public actor InklingEngine {
         }
 
         let thinkingSection = effort == .none ? "" : "\(m)\(think)Running Simulator preview (effort: \(effort.label), temp: \(String(format: "%.2f", parameters.temperature)), top-p: \(String(format: "%.2f", parameters.topP)), max: \(parameters.maxTokens)).\(end)"
+        let modelTitle = isNanbeige ? "Nanbeige 4.3 3B" : "Inkling 2 Mini"
         let reply = """
-        ### Inkling 2 Mini · Simulator Preview
+        ### \(modelTitle) · Simulator Preview
 
         Received: **"\(userText.prefix(120))"**
 

@@ -57,7 +57,10 @@ struct ChatDetailView: View {
     private var isStreamingThisThread: Bool { chat.streamingThreadID == thread.id }
     private var displayedRoute: InferenceRoute { isStreamingThisThread ? (chat.activeStreamingRoute ?? thread.route) : thread.route }
     private var isLocalRoute: Bool { !displayedRoute.privacyBoundary.leavesDevice }
-    private var needsModelDownload: Bool { guard case .onDeviceInkling = thread.route else { return false }; return chat.hardwareStatus.canRunOnDevice && !chat.modelInstallState.isInstalled }
+    private var needsModelDownload: Bool {
+        guard let modelID = thread.route.onDeviceModelID else { return false }
+        return chat.hardwareStatus.canRunOnDevice && !chat.installState(for: modelID).isInstalled
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -72,7 +75,7 @@ struct ChatDetailView: View {
             }.padding(.horizontal, RegentSpacing.md).padding(.vertical, RegentSpacing.xxs)
 
             if !model.networkMonitor.posture.isOnline {
-                RegentOfflineStatusPill(showSwitchToLocalAction: !isLocalRoute) { chat.requestRouteChange(.onDeviceInkling(effort: .medium), for: thread.id) }
+                RegentOfflineStatusPill(showSwitchToLocalAction: !isLocalRoute) { chat.requestRouteChange(chat.preferredOnDeviceRoute(effort: .medium), for: thread.id) }
                     .padding(.horizontal, RegentSpacing.content).padding(.top, RegentSpacing.xxs).transition(RegentMotion.transition(reduceMotion: reduceMotion))
             } else if model.networkMonitor.posture.isConstrained && !isLocalRoute {
                 RegentOfflineStatusPill(
@@ -80,7 +83,7 @@ struct ChatDetailView: View {
                     customTitle: model.networkMonitor.posture.constrainedBannerLabel,
                     symbol: "antenna.radiowaves.left.and.right.slash",
                     accent: .regentTextMuted
-                ) { chat.requestRouteChange(.onDeviceInkling(effort: .medium), for: thread.id) }
+                ) { chat.requestRouteChange(chat.preferredOnDeviceRoute(effort: .medium), for: thread.id) }
                     .padding(.horizontal, RegentSpacing.content).padding(.top, RegentSpacing.xxs).transition(RegentMotion.transition(reduceMotion: reduceMotion))
             }
             if needsModelDownload {
@@ -108,7 +111,7 @@ struct ChatDetailView: View {
                                     onInspectReceipt: { activeDetailSheet = .receipt($0) }, onEditUserMessage: { editDraftText = $0.text; activeDetailSheet = .editMessage($0) }
                                 ).equatable().id(msg.id)
                             }
-                            if thread.cloakReceivedTransferID != nil, thread.messages.last?.role == .user, case .onDeviceInkling = thread.route {
+                            if thread.cloakReceivedTransferID != nil, thread.messages.last?.role == .user, thread.route.isOnDevice {
                                 Button("Answer on this iPhone") { chat.answerCloakQuestion(thread) }.disabled(chat.isStreaming)
                             }
                         }

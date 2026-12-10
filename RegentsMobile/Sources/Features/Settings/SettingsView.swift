@@ -12,8 +12,8 @@ struct SettingsView: View {
     @Environment(CloakCompanionStore.self) private var cloak
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var confirmDeleteWeights = false
-    @State private var confirmCellularDownload = false
+    @State private var deleteWeightsTarget: OnDeviceModelID?
+    @State private var cellularDownloadTarget: OnDeviceModelID?
     @State private var showingFolderImporter = false
     @State private var showingLocalMemoryEditor = false
     @State private var isSigningOut = false
@@ -90,13 +90,25 @@ struct SettingsView: View {
 
                 RegentSection {
                     VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                        Text("Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB").font(.regentDisplay(17, relativeTo: .headline)).lineLimit(1).truncationMode(.tail)
+                        HStack(spacing: RegentSpacing.xs) {
+                            Text("Nanbeige 4.3 3B (MLX 4-bit QAT)").font(.regentDisplay(17, relativeTo: .headline)).lineLimit(1).truncationMode(.tail)
+                            Text("Recommended").font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess)
+                                .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
+                                .background(Color.regentTintFill(.regentSuccess), in: Capsule())
+                        }
                         Text(chat.hardwareStatus.summaryText).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
                     }
-                    Group { checkpointActionControls }.disabled(!router.allowsLiveActions)
+                    Group { checkpointActionControls(for: .nanbeige43_3B) }.disabled(!router.allowsLiveActions)
+
+                    VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                        Text("Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB").font(.regentDisplay(17, relativeTo: .headline)).lineLimit(1).truncationMode(.tail)
+                        Text("Optional 9.45 GB split-quant MoE checkpoint").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                    }
+                    Group { checkpointActionControls(for: .inkling2Mini) }.disabled(!router.allowsLiveActions)
+
                     Button { showingFolderImporter = true } label: { Label("Import checkpoint folder", systemImage: "folder.badge.plus") }.disabled(!router.allowsLiveActions)
-                } header: { Text("On-Device Model (Apple Silicon MLX)") } footer: {
-                    Text("The 9.45 GB download needs 13 GB free for a first install. Files are stored in Application Support with iCloud Backup disabled and verified via streaming SHA-256.")
+                } header: { Text("On-Device Models (Apple Silicon MLX)") } footer: {
+                    Text("Nanbeige 4.3 3B (3.20 GB, Apache-2.0) needs 5 GB free; Inkling 2 Mini (9.45 GB) needs 13 GB free. Files are stored in Application Support with iCloud Backup disabled and verified via streaming SHA-256.")
                 }
 
                 RegentSection {
@@ -158,14 +170,32 @@ struct SettingsView: View {
             .regentFastSheet(isPresented: $showingLocalMemoryEditor) {
                 LocalMemoryEditorSheet(initial: chat.localMemory, onSave: { chat.saveLocalMemory($0); showingLocalMemoryEditor = false }, onCancel: { showingLocalMemoryEditor = false })
             }
-            .confirmationDialog("Delete Inkling 2 Mini Weights?", isPresented: $confirmDeleteWeights, titleVisibility: .visible) {
-                Button("Delete 9.45 GB Checkpoint", role: .destructive) { Task { await chat.inklingEngine.unload(); try? await chat.modelManager.deleteModel() } }
+            .confirmationDialog(
+                "Delete \(deleteWeightsTarget?.displayName ?? "Model") Weights?",
+                isPresented: Binding(get: { deleteWeightsTarget != nil }, set: { if !$0 { deleteWeightsTarget = nil } }),
+                titleVisibility: .visible
+            ) {
+                if let target = deleteWeightsTarget {
+                    Button("Delete \(target.sizeLabel) Checkpoint", role: .destructive) {
+                        Task { await chat.inklingEngine.unload(); try? await chat.manager(for: target).deleteModel() }
+                    }
+                }
                 Button("Cancel", role: .cancel) {}
             } message: { Text("This frees local disk space. You can re-download or import the checkpoint anytime.") }
-            .confirmationDialog("Download 9.45 GB over cellular?", isPresented: $confirmCellularDownload, titleVisibility: .visible) {
-                Button("Download Anyway") { Task { await chat.modelManager.startDownload(networkPolicy: .allowMetered) } }
-                Button("Wait for Wi-Fi", role: .cancel) { Task { await chat.modelManager.waitForWiFi() } }
-            } message: { Text("Inkling 2 Mini weights are 9.45 GB and may use significant cellular data or Low Data Mode allowance.") }
+            .confirmationDialog(
+                "Download \(cellularDownloadTarget?.sizeLabel ?? "Model") over cellular?",
+                isPresented: Binding(get: { cellularDownloadTarget != nil }, set: { if !$0 { cellularDownloadTarget = nil } }),
+                titleVisibility: .visible
+            ) {
+                if let target = cellularDownloadTarget {
+                    Button("Download Anyway") { Task { await chat.manager(for: target).startDownload(networkPolicy: .allowMetered) } }
+                    Button("Wait for Wi-Fi", role: .cancel) { Task { await chat.manager(for: target).waitForWiFi() } }
+                }
+            } message: {
+                if let target = cellularDownloadTarget {
+                    Text("\(target.displayName) weights are \(target.sizeLabel) and may use significant cellular data or Low Data Mode allowance.")
+                }
+            }
         }.regentSheet()
     }
 
@@ -175,21 +205,23 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder private var checkpointActionControls: some View {
-        switch chat.modelInstallState {
+    @ViewBuilder private func checkpointActionControls(for modelID: OnDeviceModelID) -> some View {
+        let state = chat.installState(for: modelID)
+        let manager = chat.manager(for: modelID)
+        switch state {
         case .installed(let totalBytes, let fileCount):
             LabeledContent("Installed", value: "\(ByteFormatters.formatBytes(totalBytes)) (\(fileCount == 1 ? "1 file" : "\(fileCount) files"))").monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
-            InklingWarmUpControl()
+            InklingWarmUpControl(modelID: modelID)
             if chat.engineSnapshot.phase.hasLoadedWeights { Button("Eject From RAM") { Task { await chat.ejectLocalModel() } } }
-            Button("Verify SHA-256 Integrity") { Task { await chat.verifyInstalledCheckpoint() } }
-            Button("Delete Weights", role: .destructive) { confirmDeleteWeights = true }
+            Button("Verify SHA-256 Integrity") { Task { await chat.verifyInstalledCheckpoint(for: modelID) } }
+            Button("Delete Weights", role: .destructive) { deleteWeightsTarget = modelID }
         case .downloading(let progress):
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 ProgressView(value: progress.fractionCompleted).regentAccentTint()
                 Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes)) · \(progress.currentFile)")
                     .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
             }
-            Button("Pause Download") { Task { await chat.modelManager.pauseDownload() } }
+            Button("Pause Download") { Task { await manager.pauseDownload() } }
         case .checkingManifest: HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Fetching checkpoint manifest…") }
         case .verifying(let file, let completed, let total):
             HStack(spacing: RegentSpacing.compact) {
@@ -198,23 +230,23 @@ struct SettingsView: View {
             }
         case .paused(let downloaded, _):
             LabeledContent("Partial Download", value: ByteFormatters.formatBytes(downloaded)).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
-            Button("Resume Download") { requestInklingDownload() }
-            Button("Delete Partial Files", role: .destructive) { confirmDeleteWeights = true }
+            Button("Resume Download") { requestDownload(for: modelID) }
+            Button("Delete Partial Files", role: .destructive) { deleteWeightsTarget = modelID }
         case .waitingForWiFi:
             Text("Waiting for Wi-Fi. Download paused until an unconstrained Wi-Fi network is available.").font(.regentBody(12)).foregroundStyle(Color.regentWarning)
-            Button("Download on Cellular Anyway") { confirmCellularDownload = true }
+            Button("Download on Cellular Anyway") { cellularDownloadTarget = modelID }
         case .failed(let message):
-            Text(message).font(.regentBody(12)).foregroundStyle(Color.regentError); Button("Retry Download") { requestInklingDownload() }
+            Text(message).font(.regentBody(12)).foregroundStyle(Color.regentError); Button("Retry Download") { requestDownload(for: modelID) }
         case .notInstalled:
-            Button("Download Inkling for offline chat") { requestInklingDownload() }.disabled(!chat.hardwareStatus.canRunOnDevice)
+            Button("Download \(modelID.displayName) (\(modelID.sizeLabel))") { requestDownload(for: modelID) }.disabled(!chat.hardwareStatus.canRunOnDevice)
         }
     }
 
-    private func requestInklingDownload() {
+    private func requestDownload(for modelID: OnDeviceModelID) {
         if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
-            confirmCellularDownload = true
+            cellularDownloadTarget = modelID
         } else {
-            Task { await chat.modelManager.startDownload(networkPolicy: .wifiOnly) }
+            Task { await chat.manager(for: modelID).startDownload(networkPolicy: .wifiOnly) }
         }
     }
 }

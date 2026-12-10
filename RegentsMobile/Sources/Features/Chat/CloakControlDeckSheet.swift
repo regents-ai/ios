@@ -112,11 +112,11 @@ struct CloakControlDeckSheet: View {
             } message: {
                 Text("Cloak Desktop couldn’t be reached (\(disconnectErrorDetail)). You can still remove pairing credentials from this iPhone so you can pair another laptop.")
             }
-            .confirmationDialog("Download 9.45 GB on Cellular?", isPresented: $confirmCellularDownload, titleVisibility: .visible) {
-                Button("Download Anyway") { Task { await chat.modelManager.startDownload(networkPolicy: .allowMetered) } }
+            .confirmationDialog("Download \(activeLocalModel.sizeLabel) on Cellular?", isPresented: $confirmCellularDownload, titleVisibility: .visible) {
+                Button("Download Anyway") { Task { await chat.manager(for: activeLocalModel).startDownload(networkPolicy: .allowMetered) } }
                 Button("Wait for Wi-Fi", role: .cancel) {}
             } message: {
-                Text("Inkling 2 Mini is 9.45 GB. Downloading on cellular or Low Data Mode may incur carrier charges.")
+                Text("\(activeLocalModel.displayName) is \(activeLocalModel.sizeLabel). Downloading on cellular or Low Data Mode may incur carrier charges.")
             }
             .confirmationDialog(
                 pendingConfirmAction?.title ?? "",
@@ -526,24 +526,29 @@ struct CloakControlDeckSheet: View {
     private var thermalColor: Color { switch snap.thermalLabel { case "Nominal": .regentSuccess; case "Fair": chapter.key; case "Warm": .regentWarning; default: .regentError } }
     private var memoryColor: Color { let r = snap.footprintCurrentGB / max(snap.physicalMemoryGB, 1); return (snap.thermalLabel == "Hot" || r > 0.72) ? .regentError : ((snap.thermalLabel == "Warm" || r > 0.55) ? .regentWarning : .regentSuccess) }
 
+    private var activeLocalModel: OnDeviceModelID {
+        chat.activeThread?.route.onDeviceModelID ?? chat.preferredInstalledOnDeviceModel
+    }
+
     private func requestInklingDownload() {
         if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
             confirmCellularDownload = true
         } else {
-            Task { await chat.modelManager.startDownload(networkPolicy: .wifiOnly) }
+            Task { await chat.manager(for: activeLocalModel).startDownload(networkPolicy: .wifiOnly) }
         }
     }
 
     @ViewBuilder private var checkpointSummaryRow: some View {
-        switch chat.modelInstallState {
-        case .installed(let b, let c): Label("\(ByteFormatters.formatBytes(b)) · \(c == 1 ? "1 file" : "\(c) files") installed", systemImage: "checkmark.circle.fill").font(.regentMedium(13)).foregroundStyle(Color.regentSuccess)
-        case .downloading(let p): VStack(alignment: .leading, spacing: RegentSpacing.xs) { ProgressView(value: p.fractionCompleted).regentAccentTint(); RegentAdaptiveRow { Text("\(ByteFormatters.formatBytes(p.downloadedBytes)) / \(ByteFormatters.formatBytes(p.totalBytes))").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) } trailing: { Button("Pause") { Task { await chat.modelManager.pauseDownload() } } } }
+        let target = activeLocalModel
+        switch chat.installState(for: target) {
+        case .installed(let b, let c): Label("\(target.displayName) · \(ByteFormatters.formatBytes(b)) · \(c == 1 ? "1 file" : "\(c) files") installed", systemImage: "checkmark.circle.fill").font(.regentMedium(13)).foregroundStyle(Color.regentSuccess)
+        case .downloading(let p): VStack(alignment: .leading, spacing: RegentSpacing.xs) { ProgressView(value: p.fractionCompleted).regentAccentTint(); RegentAdaptiveRow { Text("\(ByteFormatters.formatBytes(p.downloadedBytes)) / \(ByteFormatters.formatBytes(p.totalBytes))").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) } trailing: { Button("Pause") { Task { await chat.manager(for: target).pauseDownload() } } } }
         case .verifying(let f, let d, let t): HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Verifying \(d)/\(t): \(f)").font(.regentMono(11, relativeTo: .caption2)).fixedSize(horizontal: false, vertical: true) }
         case .paused(let b, _): RegentAdaptiveRow { Text("Paused (\(ByteFormatters.formatBytes(b)) saved)").font(.regentBody(13)).foregroundStyle(Color.regentWarning) } trailing: { Button("Resume") { requestInklingDownload() } }
-        case .waitingForWiFi: RegentAdaptiveRow { Text("Waiting for Wi-Fi (9.45 GB)").font(.regentBody(13)).foregroundStyle(Color.regentWarning) } trailing: { Button("Download Anyway") { confirmCellularDownload = true } }
+        case .waitingForWiFi: RegentAdaptiveRow { Text("Waiting for Wi-Fi (\(target.sizeLabel))").font(.regentBody(13)).foregroundStyle(Color.regentWarning) } trailing: { Button("Download Anyway") { confirmCellularDownload = true } }
         case .failed(let msg): VStack(alignment: .leading, spacing: RegentSpacing.xs) { Text(msg).font(.regentBody(12)).foregroundStyle(Color.regentError); Button("Retry Download") { requestInklingDownload() } }
         case .checkingManifest: HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Fetching Hugging Face manifest…") }
-        case .notInstalled: RegentAdaptiveRow { Text("Download Inkling for offline chat").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted) } trailing: { Button("Download (9.45 GB)") { requestInklingDownload() }.disabled(!chat.hardwareStatus.canRunOnDevice) }
+        case .notInstalled: RegentAdaptiveRow { Text("Download \(target.displayName) for offline chat").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted) } trailing: { Button("Download (\(target.sizeLabel))") { requestInklingDownload() }.disabled(!chat.hardwareStatus.canRunOnDevice) }
         }
     }
 }

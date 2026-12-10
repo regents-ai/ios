@@ -88,10 +88,7 @@ final class RegentsAppRouteRelay {
         guard let active = activeThread, active.messages.isEmpty else {
             return false
         }
-        if case .onDeviceInkling = active.route {
-            return true
-        }
-        return false
+        return active.route.isOnDevice
     }
 
     private func apply(_ route: RegentsAppRoute, on model: AppModel) {

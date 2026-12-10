@@ -9,25 +9,63 @@ import RegentsCore
 
 public struct InklingCheckpointSpec: Sendable, Equatable {
     public static let pinnedInkling2MiniRevision = "5e4fec653bd6de51ff10bb5e1e11b4bdbe09fb45"
+    public static let pinnedNanbeige43Revision = "e6193fbd567ea24853065f9ff554557051cf2472"
 
     public let repoID: String
     public let revision: String
     public let localFolderName: String
     public let minimumFreeDiskBytes: Int64
+    public let expectedTotalBytes: Int64
     public let requiredFiles: [String]
 
-    public init(repoID: String, revision: String = "main", localFolderName: String, minimumFreeDiskBytes: Int64, requiredFiles: [String]) {
+    public init(
+        repoID: String,
+        revision: String = "main",
+        localFolderName: String,
+        minimumFreeDiskBytes: Int64,
+        expectedTotalBytes: Int64 = 9_460_000_000,
+        requiredFiles: [String]
+    ) {
         self.repoID = repoID; self.revision = revision; self.localFolderName = localFolderName
-        self.minimumFreeDiskBytes = minimumFreeDiskBytes; self.requiredFiles = requiredFiles
+        self.minimumFreeDiskBytes = minimumFreeDiskBytes; self.expectedTotalBytes = expectedTotalBytes
+        self.requiredFiles = requiredFiles
     }
+
+    public static let nanbeige43_3B = InklingCheckpointSpec(
+        repoID: "barozp/Nanbeige4.3-3B-MLX-4bit",
+        revision: pinnedNanbeige43Revision,
+        localFolderName: "nanbeige-4.3-3b-mlx-4bit",
+        minimumFreeDiskBytes: 5_000_000_000,
+        expectedTotalBytes: 3_205_000_000,
+        requiredFiles: ["config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json"]
+    )
 
     public static let inkling2Mini = InklingCheckpointSpec(
         repoID: "shinmegamiboson/Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB",
         revision: pinnedInkling2MiniRevision,
         localFolderName: "inkling-2-mini-3.9-5.6gb",
         minimumFreeDiskBytes: 13_000_000_000,
+        expectedTotalBytes: 9_460_000_000,
         requiredFiles: ["config.json", "split.json", "tokenizer.json", "tokenizer_config.json", "head_packed.safetensors", "head_meta.json"]
     )
+
+    public static func spec(for modelID: OnDeviceModelID) -> InklingCheckpointSpec {
+        switch modelID {
+        case .nanbeige43_3B: .nanbeige43_3B
+        case .inkling2Mini: .inkling2Mini
+        }
+    }
+
+    public static func detectModelID(in directory: URL) -> OnDeviceModelID {
+        let url = directory.appending(path: "config.json")
+        if let data = try? Data(contentsOf: url),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let mt = obj["model_type"] as? String,
+           mt.lowercased() == "nanbeige" {
+            return .nanbeige43_3B
+        }
+        return .inkling2Mini
+    }
 
     public var treeAPIURL: URL { URL(string: "https://huggingface.co/api/models/\(repoID)/tree/\(revision)?recursive=true")! }
 
@@ -236,7 +274,7 @@ public struct InklingModelStorage: Sendable {
         if !downloadIncomplete && missing.isEmpty && fileCount >= spec.requiredFiles.count {
             return .installed(totalBytes: totalBytes, fileCount: fileCount)
         }
-        return totalBytes > 0 ? .paused(downloadedBytes: totalBytes, totalBytes: 9_460_000_000) : .notInstalled
+        return totalBytes > 0 ? .paused(downloadedBytes: totalBytes, totalBytes: spec.expectedTotalBytes) : .notInstalled
     }
 
     /// Sums verified in-progress bytes recorded across any `.part.json` parallel download checkpoints.
@@ -924,7 +962,7 @@ public actor InklingModelManager {
             return .paused(downloadedBytes: downloaded + partial, totalBytes: total)
         default:
             let partial = storage.partialParallelCheckpointBytes()
-            return partial > 0 ? .paused(downloadedBytes: partial, totalBytes: 9_460_000_000) : .notInstalled
+            return partial > 0 ? .paused(downloadedBytes: partial, totalBytes: storage.spec.expectedTotalBytes) : .notInstalled
         }
     }
 
@@ -959,6 +997,18 @@ public actor InklingModelManager {
         return bgConfig
     }
 
+    private var wifiSessionIdentifier: String {
+        storage.spec == .inkling2Mini
+            ? Self.backgroundSessionIdentifier
+            : "\(Self.backgroundSessionIdentifier).\(storage.spec.localFolderName)"
+    }
+
+    private var meteredSessionIdentifier: String {
+        storage.spec == .inkling2Mini
+            ? Self.meteredBackgroundSessionIdentifier
+            : "\(Self.backgroundSessionIdentifier).\(storage.spec.localFolderName).metered"
+    }
+
     private func ensureDownloadSession(allowMetered: Bool = false) -> (session: URLSession, coordinator: BackgroundDownloadCoordinator?) {
         if let injectedSession { return (injectedSession, nil) }
         if allowMetered {
@@ -969,7 +1019,7 @@ public actor InklingModelManager {
             }()
             if let existing = lazyMeteredDownloadSession { return (existing, coordinator) }
             let cfg = Self.makeBackgroundSessionConfiguration(
-                identifier: Self.meteredBackgroundSessionIdentifier,
+                identifier: meteredSessionIdentifier,
                 allowMetered: true
             )
             let created = URLSession(configuration: cfg, delegate: coordinator, delegateQueue: nil)
@@ -983,7 +1033,7 @@ public actor InklingModelManager {
         }()
         if let existing = lazyDownloadSession { return (existing, coordinator) }
         let cfg = Self.makeBackgroundSessionConfiguration(
-            identifier: Self.backgroundSessionIdentifier,
+            identifier: wifiSessionIdentifier,
             allowMetered: false
         )
         let created = URLSession(configuration: cfg, delegate: coordinator, delegateQueue: nil)
@@ -1048,10 +1098,10 @@ public actor InklingModelManager {
     }
 
     public func registerBackgroundEventsCompletionHandler(identifier: String, completionHandler: @escaping @Sendable () -> Void) {
-        guard identifier == Self.backgroundSessionIdentifier || identifier == Self.meteredBackgroundSessionIdentifier else {
+        guard identifier == wifiSessionIdentifier || identifier == meteredSessionIdentifier else {
             completionHandler(); return
         }
-        let (_, coordinator) = ensureDownloadSession(allowMetered: identifier == Self.meteredBackgroundSessionIdentifier)
+        let (_, coordinator) = ensureDownloadSession(allowMetered: identifier == meteredSessionIdentifier)
         if let coordinator {
             coordinator.setBackgroundEventsCompletionHandler(completionHandler)
         } else if activeTask == nil {

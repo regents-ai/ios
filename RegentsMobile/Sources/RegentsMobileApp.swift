@@ -114,7 +114,7 @@ struct RegentsMobileApp: App {
         }
         .commands {
             CommandGroup(after: .newItem) {
-                Button("New Private Chat") { guard !model.isAppLocked else { return }; model.router.selectedTab = .chat; _ = model.chat.createNewThread(route: .onDeviceInkling(effort: .medium)) }.keyboardShortcut("n", modifiers: .command).disabled(model.isAppLocked)
+                Button("New Private Chat") { guard !model.isAppLocked else { return }; model.router.selectedTab = .chat; _ = model.chat.createNewThread(route: model.chat.preferredOnDeviceRoute(effort: .medium)) }.keyboardShortcut("n", modifiers: .command).disabled(model.isAppLocked)
                 Button("Quick Actions") { guard !model.isAppLocked else { return }; var tx = Transaction(); tx.disablesAnimations = true; withTransaction(tx) { model.router.present(.commandPalette) } }.keyboardShortcut("k", modifiers: .command).disabled(model.isAppLocked)
             }
             CommandMenu("Navigate") {
@@ -381,8 +381,14 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
         guard let model = appModel else { completionHandler(); return }; backgroundHandlers[identifier] = completionHandler
         Task { [weak self] in
-            await model.chat.modelManager.registerBackgroundEventsCompletionHandler(identifier: identifier) { [weak self] in
-                Task { @MainActor [weak self] in self?.backgroundHandlers.removeValue(forKey: identifier)?() }
+            if identifier.contains("nanbeige") {
+                await model.chat.nanbeigeModelManager.registerBackgroundEventsCompletionHandler(identifier: identifier) { [weak self] in
+                    Task { @MainActor [weak self] in self?.backgroundHandlers.removeValue(forKey: identifier)?() }
+                }
+            } else {
+                await model.chat.modelManager.registerBackgroundEventsCompletionHandler(identifier: identifier) { [weak self] in
+                    Task { @MainActor [weak self] in self?.backgroundHandlers.removeValue(forKey: identifier)?() }
+                }
             }
         }
     }

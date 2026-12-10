@@ -23,8 +23,39 @@ public enum CloudPrivacyTier: String, Codable, Sendable, Equatable, CaseIterable
     }
 }
 
+public enum OnDeviceModelID: String, Codable, Sendable, CaseIterable, Identifiable, Hashable {
+    case nanbeige43_3B = "nanbeige-4.3-3b"
+    case inkling2Mini = "inkling-2-mini"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .nanbeige43_3B: "Nanbeige 4.3 3B"
+        case .inkling2Mini: "Inkling 2 Mini"
+        }
+    }
+
+    public var sizeLabel: String {
+        switch self {
+        case .nanbeige43_3B: "3.20 GB"
+        case .inkling2Mini: "9.45 GB"
+        }
+    }
+
+    public var isRecommended: Bool { self == .nanbeige43_3B }
+
+    public var summary: String {
+        switch self {
+        case .nanbeige43_3B: "Recommended · Looped 4.17B reasoning model (QAT 4-bit MLX, Apache-2.0) · 3.20 GB"
+        case .inkling2Mini: "Split-quant MoE reasoning model (LookAtMyQuant MLX) · 9.45 GB"
+        }
+    }
+}
+
 public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
     case hybridAuto(effort: ReasoningEffort = .medium, preferredDesktopModel: String? = nil)
+    case onDeviceNanbeige(effort: ReasoningEffort)
     case onDeviceInkling(effort: ReasoningEffort)
     case cloakMac(modelName: String)
     case venice(modelID: String, modelName: String, tier: CloudPrivacyTier)
@@ -33,6 +64,7 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
     public var displayTitle: String {
         switch self {
         case .hybridAuto(_, let preferred): preferred?.trimmedOrNil.map { "Auto · \($0)" } ?? "Auto (Hybrid)"
+        case .onDeviceNanbeige(let effort): "Nanbeige 4.3 3B · \(effort.label)"
         case .onDeviceInkling(let effort): "Inkling 2 Mini · \(effort.label)"
         case .cloakMac(let name): name.trimmedOrNil ?? "Cloak Desktop"
         case .venice(_, let name, _), .boundless(_, let name): name
@@ -42,8 +74,31 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
     public var shortProviderName: String {
         switch self {
         case .hybridAuto: "Auto Hybrid"
-        case .onDeviceInkling: "On-Device"; case .cloakMac: "Cloak Desktop"
+        case .onDeviceNanbeige, .onDeviceInkling: "On-Device"
+        case .cloakMac: "Cloak Desktop"
         case .venice: "Venice"; case .boundless: "Boundless"
+        }
+    }
+
+    public var isOnDevice: Bool {
+        switch self {
+        case .onDeviceNanbeige, .onDeviceInkling: true
+        default: false
+        }
+    }
+
+    public var onDeviceModelID: OnDeviceModelID? {
+        switch self {
+        case .onDeviceNanbeige: .nanbeige43_3B
+        case .onDeviceInkling: .inkling2Mini
+        default: nil
+        }
+    }
+
+    public var onDeviceEffort: ReasoningEffort? {
+        switch self {
+        case .onDeviceNanbeige(let effort), .onDeviceInkling(let effort), .hybridAuto(let effort, _): effort
+        default: nil
         }
     }
 
@@ -55,9 +110,11 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
         case .hybridAuto:
             PrivacyBoundary(
                 badge: "Hybrid Auto · Local-First",
-                detail: "Streams from your paired Cloak Desktop when reachable, falls back automatically to On-Device Inkling (MLX), and only escalates to Privacy-Shielded Cloud when allowed and neither local option is available.",
+                detail: "Streams from your paired Cloak Desktop when reachable, falls back automatically to On-Device MLX (Nanbeige 4.3 3B or Inkling 2 Mini), and only escalates to Privacy-Shielded Cloud when allowed and neither local option is available.",
                 leavesDevice: false
             )
+        case .onDeviceNanbeige:
+            PrivacyBoundary(badge: "On this iPhone · 0 bytes sent", detail: "Nanbeige 4.3 3B runs locally via Apple Silicon Metal (MLX). Nothing leaves your device.", leavesDevice: false)
         case .onDeviceInkling:
             PrivacyBoundary(badge: "On this iPhone · 0 bytes sent", detail: "Inkling 2 Mini runs locally via Apple Silicon Metal (MLX). Nothing leaves your device.", leavesDevice: false)
         case .cloakMac(let modelName):

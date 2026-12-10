@@ -155,9 +155,10 @@ public enum InklingPromptBudgeter {
         reasoningEffort: ReasoningEffort,
         tools: [RegentsToolSpec],
         maxPromptTokens: Int,
+        render: ([ChatMessage], ReasoningEffort, [RegentsToolSpec]) -> String = InklingChatTemplate.renderPrompt,
         tokenCount: (String) -> Int
     ) -> Result {
-        let fullPrompt = InklingChatTemplate.renderPrompt(messages: messages, reasoningEffort: reasoningEffort, tools: tools)
+        let fullPrompt = render(messages, reasoningEffort, tools)
         guard maxPromptTokens > 0, tokenCount(fullPrompt) > maxPromptTokens else {
             return Result(prompt: fullPrompt, droppedMessageCount: 0)
         }
@@ -187,11 +188,7 @@ public enum InklingPromptBudgeter {
             keptSuffix -= 1
             dropped += 1
             let candidateMessages = leadingSystem + [omissionNotice] + Array(conversation.suffix(keptSuffix))
-            let rendered = InklingChatTemplate.renderPrompt(
-                messages: candidateMessages,
-                reasoningEffort: reasoningEffort,
-                tools: tools
-            )
+            let rendered = render(candidateMessages, reasoningEffort, tools)
             if tokenCount(rendered) <= maxPromptTokens {
                 return Result(prompt: rendered, droppedMessageCount: dropped)
             }
@@ -200,7 +197,7 @@ public enum InklingPromptBudgeter {
         // Even with only system + latest turn, trim the latest message text cleanly if needed
         // so system instructions and tool definitions are still preserved.
         let minimal = leadingSystem + (dropped > 0 ? [omissionNotice] : []) + Array(conversation.suffix(minKeptSuffix))
-        var rendered = InklingChatTemplate.renderPrompt(messages: minimal, reasoningEffort: reasoningEffort, tools: tools)
+        var rendered = render(minimal, reasoningEffort, tools)
         if tokenCount(rendered) > maxPromptTokens, let lastIdx = minimal.indices.last {
             let original = minimal[lastIdx].text
             var low = 0
@@ -217,11 +214,7 @@ public enum InklingPromptBudgeter {
                     toolName: minimal[lastIdx].toolName,
                     toolCalls: minimal[lastIdx].toolCalls
                 )
-                let probeRendered = InklingChatTemplate.renderPrompt(
-                    messages: probe,
-                    reasoningEffort: reasoningEffort,
-                    tools: tools
-                )
+                let probeRendered = render(probe, reasoningEffort, tools)
                 if tokenCount(probeRendered) <= maxPromptTokens {
                     best = probeRendered
                     low = mid + 1

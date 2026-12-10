@@ -14,14 +14,11 @@ struct ModelPickerSheet: View {
     @Environment(\.regentChapter) private var chapter
     @State private var pickedRoute = 0
     @State private var selectedEffort: ReasoningEffort
-    @State private var confirmCellularDownload = false
+    @State private var cellularConfirmModel: OnDeviceModelID?
 
     init(threadID: UUID, currentRoute: InferenceRoute) {
         self.threadID = threadID; self.currentRoute = currentRoute
-        switch currentRoute {
-        case .onDeviceInkling(let effort), .hybridAuto(let effort, _): _selectedEffort = State(initialValue: effort)
-        default: _selectedEffort = State(initialValue: .medium)
-        }
+        _selectedEffort = State(initialValue: currentRoute.onDeviceEffort ?? .medium)
     }
 
     var body: some View {
@@ -42,20 +39,22 @@ struct ModelPickerSheet: View {
                 } header: { Text("Hybrid Auto") }.unboxed()
 
                 RegentSection {
-                    VStack(alignment: .leading, spacing: RegentSpacing.cardInset) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                                Text("Inkling 2 Mini").font(.regentDisplay(20, relativeTo: .title3)).lineLimit(1).foregroundStyle(.regentText)
-                                Text(localRuntimeDescription).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess)
-                            }
-                            Spacer()
-                            if case .onDeviceInkling = currentRoute { Image(systemName: "checkmark.circle.fill").foregroundStyle(.regentAccent) }
-                        }
-                        ReasoningEffortPicker(selection: $selectedEffort)
-                        checkpointStatusRow.disabled(!preferences.allowsLiveActions)
-                        Button("Use Inkling 2 Mini (\(selectedEffort.label))") { selectRoute(.onDeviceInkling(effort: selectedEffort)) }
-                            .buttonStyle(RegentPrimaryButtonStyle()).disabled(!chat.hardwareStatus.canRunOnDevice && !chat.hardwareStatus.isSimulatorMock)
-                    }.padding(.vertical, RegentSpacing.xxs)
+                    onDeviceModelCard(
+                        modelID: .nanbeige43_3B,
+                        title: "Nanbeige 4.3 3B",
+                        badge: "Recommended",
+                        subtitle: "4.17B looped reasoning · 3.20 GB · Apache-2.0 · QAT 4-bit MLX",
+                        isSelected: { if case .onDeviceNanbeige = currentRoute { return true }; return false }(),
+                        route: .onDeviceNanbeige(effort: selectedEffort)
+                    )
+                    onDeviceModelCard(
+                        modelID: .inkling2Mini,
+                        title: "Inkling 2 Mini",
+                        badge: nil,
+                        subtitle: "Split-quant MoE · 9.45 GB · \(localRuntimeDescription)",
+                        isSelected: { if case .onDeviceInkling = currentRoute { return true }; return false }(),
+                        route: .onDeviceInkling(effort: selectedEffort)
+                    )
                 } header: { Text("On-device") }.unboxed()
 
                 RegentSection {
@@ -174,20 +173,31 @@ struct ModelPickerSheet: View {
                     _ = try? await cloak.fetchRemoteModels()
                 }
             }
-            .confirmationDialog("Download 9.45 GB on Cellular?", isPresented: $confirmCellularDownload, titleVisibility: .visible) {
-                Button("Download Anyway") { Task { await chat.modelManager.startDownload(networkPolicy: .allowMetered) } }
+            .confirmationDialog(
+                "Download \(cellularConfirmModel?.sizeLabel ?? "model") on Cellular?",
+                isPresented: Binding(
+                    get: { cellularConfirmModel != nil },
+                    set: { if !$0 { cellularConfirmModel = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let target = cellularConfirmModel {
+                    Button("Download Anyway") { Task { await chat.manager(for: target).startDownload(networkPolicy: .allowMetered) } }
+                }
                 Button("Wait for Wi-Fi", role: .cancel) {}
             } message: {
-                Text("Inkling 2 Mini is 9.45 GB. Downloading on cellular or Low Data Mode may incur carrier charges.")
+                if let target = cellularConfirmModel {
+                    Text("\(target.displayName) is \(target.sizeLabel). Downloading on cellular or Low Data Mode may incur carrier charges.")
+                }
             }
         }.sensoryFeedback(.selection, trigger: pickedRoute).regentSheet(detents: [.fraction(0.82), .large])
     }
 
     private var hybridCascadeSubtitle: String {
         if preferences.allowedConnections == .localOnly {
-            return "Paired Desktop (LAN) → On-Device Inkling (MLX). Cloud & Tailscale blocked."
+            return "Paired Desktop (LAN) → On-Device MLX (Nanbeige 4.3 / Inkling). Cloud & Tailscale blocked."
         }
-        return "Paired Desktop (LAN/Tailscale) → On-Device Inkling (MLX) → Privacy-Shielded Cloud."
+        return "Paired Desktop (LAN/Tailscale) → On-Device MLX → Privacy-Shielded Cloud."
     }
 
     private func selectRoute(_ route: InferenceRoute) {
@@ -195,12 +205,46 @@ struct ModelPickerSheet: View {
         router.runAfterDismiss { chat.requestRouteChange(route, for: threadID) }
     }
 
-    private func requestInklingDownload() {
+    private func requestDownload(for modelID: OnDeviceModelID) {
         if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
-            confirmCellularDownload = true
+            cellularConfirmModel = modelID
         } else {
-            Task { await chat.modelManager.startDownload(networkPolicy: .wifiOnly) }
+            Task { await chat.manager(for: modelID).startDownload(networkPolicy: .wifiOnly) }
         }
+    }
+
+    @ViewBuilder
+    private func onDeviceModelCard(
+        modelID: OnDeviceModelID,
+        title: String,
+        badge: String?,
+        subtitle: String,
+        isSelected: Bool,
+        route: InferenceRoute
+    ) -> some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.cardInset) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                    HStack(spacing: RegentSpacing.xs) {
+                        Text(title).font(.regentDisplay(20, relativeTo: .title3)).lineLimit(1).foregroundStyle(.regentText)
+                        if let badge {
+                            Text(badge).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(chapter.key)
+                                .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
+                                .background(Color.regentTintFill(chapter.key), in: Capsule())
+                        }
+                    }
+                    Text(subtitle).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                if isSelected { Image(systemName: "checkmark.circle.fill").foregroundStyle(.regentAccent) }
+            }
+            ReasoningEffortPicker(selection: $selectedEffort)
+            checkpointStatusRow(for: modelID).disabled(!preferences.allowsLiveActions)
+            Button("Use \(title) (\(selectedEffort.label))") { selectRoute(route) }
+                .buttonStyle(RegentPrimaryButtonStyle())
+                .disabled(!chat.hardwareStatus.canRunOnDevice && !chat.hardwareStatus.isSimulatorMock)
+        }.padding(.vertical, RegentSpacing.xxs)
     }
     private func policyBlockedLabel(_ text: String) -> some View { Label(text, systemImage: "lock.iphone").font(.regentBody(13)).foregroundStyle(Color.regentWarning) }
 
@@ -232,12 +276,15 @@ struct ModelPickerSheet: View {
     }
 
     @ViewBuilder
-    private var checkpointStatusRow: some View {
-        switch chat.modelInstallState {
+    private func checkpointStatusRow(for modelID: OnDeviceModelID) -> some View {
+        let state = chat.installState(for: modelID)
+        let manager = chat.manager(for: modelID)
+        let diskNeedLabel = modelID == .nanbeige43_3B ? "5 GB" : "13 GB"
+        switch state {
         case .installed(let totalBytes, let fileCount):
             Label("Installed (\(ByteFormatters.formatBytes(totalBytes)) · \(fileCount) files)", systemImage: "checkmark.seal.fill")
                 .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess).frame(maxWidth: .infinity, alignment: .leading)
-            InklingWarmUpControl().buttonStyle(.bordered).controlSize(.small)
+            InklingWarmUpControl(modelID: modelID).buttonStyle(.bordered).controlSize(.small)
         case .checkingManifest:
             HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Checking Hugging Face manifest…").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) }
         case .downloading(let progress):
@@ -246,30 +293,30 @@ struct ModelPickerSheet: View {
                 HStack {
                     Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes)) (\(progress.completedFiles)/\(progress.totalFiles))").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
                     Spacer()
-                    Button("Pause") { Task { await chat.modelManager.pauseDownload() } }.font(.regentMedium(12))
+                    Button("Pause") { Task { await manager.pauseDownload() } }.font(.regentMedium(12))
                 }
             }
         case .verifying(let file, let completed, let total):
             HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Verifying SHA-256 (\(completed)/\(total)): \(file)").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true) }
         case .paused(let downloaded, _):
             RegentAdaptiveRow { Text("Paused (\(ByteFormatters.formatBytes(downloaded)) saved)").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentWarning) } trailing: {
-                Button("Resume") { requestInklingDownload() }.buttonStyle(.bordered).controlSize(.small)
+                Button("Resume") { requestDownload(for: modelID) }.buttonStyle(.bordered).controlSize(.small)
             }
         case .waitingForWiFi:
             RegentAdaptiveRow {
-                Text("Waiting for Wi-Fi (9.45 GB)")
+                Text("Waiting for Wi-Fi (\(modelID.sizeLabel))")
                     .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentWarning)
             } trailing: {
-                Button("Download Anyway") { confirmCellularDownload = true }.buttonStyle(.bordered).controlSize(.small)
+                Button("Download Anyway") { cellularConfirmModel = modelID }.buttonStyle(.bordered).controlSize(.small)
             }
         case .failed(let message):
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 Text(message).font(.regentBody(12)).foregroundStyle(Color.regentError)
-                Button("Retry Download") { requestInklingDownload() }.buttonStyle(.bordered).controlSize(.small)
+                Button("Retry Download") { requestDownload(for: modelID) }.buttonStyle(.bordered).controlSize(.small)
             }
         case .notInstalled:
-            RegentAdaptiveRow { Text("Offline chat · 9.45 GB download. A first install needs 13 GB free.").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) } trailing: {
-                Button("Download") { requestInklingDownload() }.buttonStyle(.bordered).controlSize(.small).disabled(!chat.hardwareStatus.canRunOnDevice)
+            RegentAdaptiveRow { Text("Offline chat · \(modelID.sizeLabel) download. Needs \(diskNeedLabel) free.").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) } trailing: {
+                Button("Download") { requestDownload(for: modelID) }.buttonStyle(.bordered).controlSize(.small).disabled(!chat.hardwareStatus.canRunOnDevice)
             }
         }
     }
@@ -277,6 +324,7 @@ struct ModelPickerSheet: View {
 
 struct InklingWarmUpControl: View {
     @Environment(ChatStore.self) private var chat
+    var modelID: OnDeviceModelID? = nil
     var body: some View {
         let runtime = chat.engineSnapshot
         switch runtime.phase {
@@ -284,7 +332,7 @@ struct InklingWarmUpControl: View {
         case .ready, .preparingPrompt, .generating: Label("Loaded into RAM", systemImage: "checkmark.circle").foregroundStyle(Color.regentSuccess)
         case .unloaded, .failed:
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                Button("Warm Up") { Task { await chat.warmUpLocalModel() } }
+                Button("Warm Up") { Task { await chat.warmUpLocalModel(for: modelID) } }
                 if case .failed(let detail) = runtime.phase { Text(detail).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentError).fixedSize(horizontal: false, vertical: true) }
             }
         }

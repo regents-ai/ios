@@ -11,7 +11,7 @@ struct InferenceInspectorSheet: View {
     @State private var systemPrompt: String
     @State private var stopSequencesText: String
     @State private var effort: ReasoningEffort
-    private let isLocalInkling: Bool
+    private let localModelName: String?
 
     private enum SamplingPreset: String, Identifiable {
         case exact = "Exact", balanced = "Balanced", creative = "Creative", custom = "Custom"
@@ -30,10 +30,10 @@ struct InferenceInspectorSheet: View {
         _parameters = State(initialValue: thread.parameters)
         _systemPrompt = State(initialValue: thread.systemPrompt)
         _stopSequencesText = State(initialValue: thread.parameters.stopSequences.joined(separator: ", "))
-        if case .onDeviceInkling(let e) = thread.route {
-            _effort = State(initialValue: e); isLocalInkling = true
+        if let modelID = thread.route.onDeviceModelID, let e = thread.route.onDeviceEffort {
+            _effort = State(initialValue: e); localModelName = modelID.displayName
         } else {
-            _effort = State(initialValue: .medium); isLocalInkling = false
+            _effort = State(initialValue: .medium); localModelName = nil
         }
     }
 
@@ -51,11 +51,11 @@ struct InferenceInspectorSheet: View {
                     .padding(.vertical, RegentSpacing.xxxs)
                 }
 
-                if isLocalInkling {
+                if let localModelName {
                     RegentSection {
                         ReasoningEffortPicker(selection: $effort)
-                    } header: { Text("Inkling 2 Mini Reasoning") } footer: {
-                        Text("Choose how much time Inkling spends reasoning before it answers.")
+                    } header: { Text("\(localModelName) Reasoning") } footer: {
+                        Text("Choose how much time \(localModelName) spends reasoning before it answers.")
                     }
                 }
 
@@ -96,7 +96,7 @@ struct InferenceInspectorSheet: View {
                     Text("Applied to this thread. On-device local USER.md / MEMORY.md notes are appended automatically in Local mode only.")
                 }
 
-                if isLocalInkling {
+                if localModelName != nil {
                     RegentSection("KV Prefix Cache") {
                         LabeledContent("Resident Context Tokens", value: "\(chat.engineSnapshot.kvCacheTokens)")
                         Button("Clear KV Cache") { Task { await chat.clearLocalKVCache() } }
@@ -114,7 +114,7 @@ struct InferenceInspectorSheet: View {
                         var updated = parameters
                         updated.stopSequences = stopSequencesText.split(separator: ",")
                             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                        chat.updateThreadParameters(updated, systemPrompt: systemPrompt, effortOverride: isLocalInkling ? effort : nil, for: threadID)
+                        chat.updateThreadParameters(updated, systemPrompt: systemPrompt, effortOverride: localModelName != nil ? effort : nil, for: threadID)
                         dismiss()
                     }
                 }
