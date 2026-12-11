@@ -57,7 +57,7 @@ public enum AllowedConnectionsPolicy: String, Codable, Sendable, CaseIterable, I
 
     public var summary: String {
         switch self {
-        case .localOnly: "Inkling answers on this iPhone. Venice and Boundless requests are blocked. You can download models and choose specific chat text to send to your paired Cloak desktop."
+        case .localOnly: "Inkling answers on this iPhone. Venice and Boundless requests are blocked. Model downloads are blocked. You can import a folder from Files, check installed files offline and choose chat text to send to your paired Cloak desktop."
         case .cloudAllowed: "Allows on-device Inkling 2 Mini plus Venice (Private/TEE) and Boundless (MPP), with pre-send Secret Tripwire, reversible alias redaction, and request receipts."
         }
     }

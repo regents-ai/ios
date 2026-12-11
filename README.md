@@ -30,6 +30,7 @@
 
 - **Chat (Dual Mode):**
   - Run **`Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB`** 100% locally on 8 GB+ iPhones via Apple Silicon Metal (MLX) with `Instant`, `Fast`, `Balanced`, and `Deep` reasoning effort (`0 bytes sent`).
+  - In Settings, choose **Import from Files** to install a complete Inkling or Nanbeige folder. The phone needs room for a temporary copy. It checks every listed file before replacing an existing model. Unrelated files stay in the source folder. **Check files** works offline. If a check fails, import a matching folder or retry the download when online.
   - On iOS 27, local text conversations use an Apple Foundation Models session backed by the downloaded Inkling checkpoint. Conversations with Regents Tools and earlier versions of iOS use the local Inkling engine directly.
   - Switch per thread to **Venice AI** (`Private` / `TEE` zero-retention models via API key or Base USDC `x402`) or **Boundless** (Tempo `USDC.e` MPP / Cloak HTTPS gateway), with honest Cloak-style Privacy Boundary pills.
   - Toggle **Regents Tools** per thread to inspect Base balances, list paired agents, inspect waiting payment requests, or draft human-signed Base USDC sends inline.

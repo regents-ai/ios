@@ -57,10 +57,6 @@ struct ChatDetailView: View {
     private var isStreamingThisThread: Bool { chat.streamingThreadID == thread.id }
     private var displayedRoute: InferenceRoute { isStreamingThisThread ? (chat.activeStreamingRoute ?? thread.route) : thread.route }
     private var isLocalRoute: Bool { !displayedRoute.privacyBoundary.leavesDevice }
-    private var needsModelDownload: Bool {
-        guard let modelID = thread.route.onDeviceModelID else { return false }
-        return chat.hardwareStatus.canRunOnDevice && !chat.installState(for: modelID).isInstalled
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -86,8 +82,10 @@ struct ChatDetailView: View {
                 ) { chat.requestRouteChange(chat.preferredOnDeviceRoute(effort: .medium), for: thread.id) }
                     .padding(.horizontal, RegentSpacing.content).padding(.top, RegentSpacing.xxs).transition(RegentMotion.transition(reduceMotion: reduceMotion))
             }
-            if needsModelDownload {
-                OnDeviceDownloadBanner(openControlDeck: openControlDeck)
+            if let modelID = thread.route.onDeviceModelID, chat.hardwareStatus.canRunOnDevice,
+               !chat.installState(for: modelID).isInstalled {
+                OnDeviceDownloadBanner(modelID: modelID, openControlDeck: openControlDeck)
+                    .id(modelID)
                     .padding(.horizontal, RegentSpacing.content).padding(.top, RegentSpacing.sm).transition(RegentMotion.transition(reduceMotion: reduceMotion))
             }
 
@@ -627,77 +625,17 @@ private struct CoverageNotices: View {
 }
 
 private struct OnDeviceDownloadBanner: View {
-    @Environment(AppModel.self) private var model
-    @Environment(ChatStore.self) private var chat
-    @Environment(RegentPreferences.self) private var preferences
+    let modelID: OnDeviceModelID
     let openControlDeck: () -> Void
-    @State private var confirmCellularDownload = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.compact) {
             RegentAdaptiveRow {
-                Label("Download Inkling for offline chat", systemImage: "arrow.down.circle").font(.regentDisplay(14, relativeTo: .subheadline)).foregroundStyle(.regentText).fixedSize(horizontal: false, vertical: true)
+                Text(modelID.displayName).font(.regentDisplay(14, relativeTo: .subheadline))
             } trailing: { Button("Control Deck", action: openControlDeck).font(.regentSemiBold(13)) }
-            switch chat.modelInstallState {
-            case .downloading(let p):
-                ProgressView(value: p.fractionCompleted).regentAccentTint()
-                RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm) {
-                    Text("\(ByteFormatters.formatBytes(p.downloadedBytes)) / \(ByteFormatters.formatBytes(p.totalBytes)) · \(p.currentFile)")
-                        .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
-                } trailing: {
-                    Button("Pause") { Task { await chat.modelManager.pauseDownload() } }.font(.regentMedium(12))
-                }
-            case .checkingManifest:
-                HStack(spacing: RegentSpacing.compact) {
-                    ProgressView().controlSize(.small)
-                    Text("Checking files…").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
-                }
-            case .verifying(let file, let completed, let total):
-                HStack(spacing: RegentSpacing.compact) {
-                    ProgressView().controlSize(.small)
-                    Text("Verifying SHA-256 (\(completed)/\(total)): \(file)").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
-                }
-            case .waitingForWiFi:
-                RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm) {
-                    Text("Waiting for Wi-Fi (9.45 GB).").font(.regentBody(12)).foregroundStyle(Color.regentWarning)
-                } trailing: {
-                    Button("Download Anyway") { confirmCellularDownload = true }.buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
-                }
-            case .paused(let downloaded, _):
-                RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm) {
-                    Text("Paused (\(ByteFormatters.formatBytes(downloaded)) saved).").font(.regentBody(12)).foregroundStyle(Color.regentWarning)
-                } trailing: {
-                    Button("Resume") { requestInklingDownload() }.buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
-                }
-            case .failed(let message):
-                VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                    Text(message).font(.regentBody(12)).foregroundStyle(Color.regentError).fixedSize(horizontal: false, vertical: true)
-                    Button("Retry Download") { requestInklingDownload() }.buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
-                }
-            case .notInstalled, .installed:
-                RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm) {
-                    Text("9.45 GB download. A first install needs 13 GB free.").font(.regentBody(12)).foregroundStyle(Color.regentTextMuted)
-                } trailing: {
-                    Button("Download") { requestInklingDownload() }.buttonStyle(RegentPrimaryButtonStyle(fillsWidth: false))
-                }
-            }
+            ModelTransferControls(modelID: modelID)
         }
         .regentCard(padding: RegentSpacing.cardInset)
-        .disabled(!preferences.allowsLiveActions)
-        .confirmationDialog("Download 9.45 GB on Cellular?", isPresented: $confirmCellularDownload, titleVisibility: .visible) {
-            Button("Download Anyway") { Task { await chat.modelManager.startDownload(networkPolicy: .allowMetered) } }
-            Button("Wait for Wi-Fi", role: .cancel) {}
-        } message: {
-            Text("Inkling 2 Mini is 9.45 GB. Downloading on cellular or Low Data Mode may incur carrier charges.")
-        }
-    }
-
-    private func requestInklingDownload() {
-        if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
-            confirmCellularDownload = true
-        } else {
-            Task { await chat.modelManager.startDownload(networkPolicy: .wifiOnly) }
-        }
     }
 }
 

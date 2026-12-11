@@ -65,7 +65,7 @@ final class RegentsLiveActivityCoordinator {
         case .installed: "On-Device Ready"; case .downloading(let p): "Downloading \(Int((p.fractionCompleted * 100).rounded()))%"
         case .verifying(_, let done, let total): "Verifying \(done)/\(total)"; case .paused: "Download Paused"
         case .waitingForWiFi: "Waiting for Wi-Fi"
-        case .checkingManifest: "Checking Weights"; case .failed: "Download Attention"; case .notInstalled: "Weights Required"
+        case .checkingManifest: "Checking Weights"; case .failed: "Model needs attention"; case .notInstalled: "Weights Required"
         }
         let snapshot = RegentsWidgetSnapshot(
             updatedAt: Date(), isSignedIn: wallet.isSignedIn, hideBalances: hide,
@@ -87,13 +87,13 @@ final class RegentsLiveActivityCoordinator {
             let pct = Int((min(max(progress.fractionCompleted, 0), 1) * 100).rounded()), now = Date()
             if activeActivity(for: .modelDownload) != nil, abs(pct - lastDownloadPercent) < 2, now.timeIntervalSince(lastDownloadUpdateAt) < 1.5 { return }
             lastDownloadPercent = pct; lastDownloadUpdateAt = now
-            upsert(kind: .modelDownload, title: "Inkling 2 Mini", deepLinkURL: "regentsmobile://chat",
+            upsert(kind: .modelDownload, title: "On-device model", deepLinkURL: "regentsmobile://chat",
                    state: .init(subtitle: "Downloading weights privately", progress: min(max(progress.fractionCompleted, 0.02), 0.99),
                                 metricText: "\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes))",
                                 badgeText: "\(pct)%", isComplete: false, isFailed: false))
         case .verifying(_, let done, let total):
             let frac = total > 0 ? Double(done) / Double(total) : 0.95
-            upsert(kind: .modelDownload, title: "Inkling 2 Mini", deepLinkURL: "regentsmobile://chat",
+            upsert(kind: .modelDownload, title: "On-device model", deepLinkURL: "regentsmobile://chat",
                    state: .init(subtitle: "Verifying SHA-256 checksums", progress: min(max(frac, 0.05), 0.99),
                                 metricText: "\(done) / \(total) files", badgeText: "Verify", isComplete: false, isFailed: false))
         case .installed(let totalBytes, _):
@@ -115,8 +115,8 @@ final class RegentsLiveActivityCoordinator {
         case .failed:
             guard let id = activeActivity(for: .modelDownload)?.id else { return }
             lastDownloadPercent = -1
-            endActivity(id: id, state: .init(subtitle: "Download interrupted", progress: 0,
-                                             metricText: "Open Control Deck to retry", badgeText: "Retry", isComplete: false, isFailed: true), dismissAfterSeconds: 15)
+            endActivity(id: id, state: .init(subtitle: "Model needs attention", progress: 0,
+                                             metricText: "Open Settings to retry", badgeText: "Retry", isComplete: false, isFailed: true), dismissAfterSeconds: 15)
         case .notInstalled:
             lastDownloadPercent = -1
             Task(priority: .utility) { await LiveActivityOpQueue.shared.endAll(kind: .modelDownload) }

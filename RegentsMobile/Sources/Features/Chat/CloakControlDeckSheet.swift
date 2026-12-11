@@ -1,10 +1,8 @@
 import RegentsCore
 import RegentsInkling
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct CloakControlDeckSheet: View {
-    @Environment(AppModel.self) private var model
     @Environment(NavigationRouter.self) private var router
     @Environment(ChatStore.self) private var chat
     @Environment(WalletStore.self) private var wallet
@@ -18,13 +16,10 @@ struct CloakControlDeckSheet: View {
     @Environment(\.scenePhase) private var scenePhase
     @ScaledMetric(relativeTo: .title) private var dialSize: CGFloat = 138
     @State private var commandCount = 0
-    @State private var showingFolderImporter = false
-    @State private var isVerifying = false
     @State private var handoffReview: HandoffReview?
     @State private var handoffError: String?
     @State private var handoffBusy = false
     @State private var pendingConfirmAction: DangerousDesktopAction?
-    @State private var confirmCellularDownload = false
     @State private var confirmForceDisconnect = false
     @State private var disconnectErrorDetail = ""
 
@@ -74,15 +69,15 @@ struct CloakControlDeckSheet: View {
                 queuedHandoffSection
                 if let current = chat.activeThread { compareRepliesSection(current) }
                 RegentSection {
-                    checkpointSummaryRow
-                    if let modelOpError = chat.lastModelOpError {
-                        Text(modelOpError).font(.regentBody(12)).foregroundStyle(Color.regentError).fixedSize(horizontal: false, vertical: true)
+                    let target = activeLocalModel
+                    ModelTransferControls(modelID: target).id(target)
+                    if chat.installState(for: target).isInstalled {
+                        Button("Check files") { Task { await chat.verifyInstalledCheckpoint(for: target) } }
                     }
-                    Button { showingFolderImporter = true } label: { Label("Import Checkpoint Folder from Files…", systemImage: "folder.badge.plus") }
-                    if chat.modelInstallState.isInstalled {
-                        Button { Task { isVerifying = true; await chat.verifyInstalledCheckpoint(); isVerifying = false } } label: { HStack { Label("Verify SHA-256 Integrity", systemImage: "checkmark.seal"); Spacer(); if isVerifying { ProgressView().controlSize(.small) } } }.disabled(isVerifying)
-                    }
-                } header: { Text("Model weights · 9.45 GB") } footer: { Text("A first install needs 13 GB free. You can also import an existing checkpoint folder from Files.").fixedSize(horizontal: false, vertical: true) }.disabled(!preferences.allowsLiveActions)
+                    ModelFolderImportButton()
+                } header: { Text(activeLocalModel.displayName) } footer: {
+                    Text("Import a complete model folder from Files or check installed files offline.")
+                }.disabled(!preferences.allowsLiveActions)
                 activeGuaranteesSection
                 RegentSection("Hardware") { Text(chat.hardwareStatus.summaryText).font(.regentBody(13)).foregroundStyle(Color.regentTextMuted) }
                 RegentSection("Balances") {
@@ -95,7 +90,6 @@ struct CloakControlDeckSheet: View {
                 ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .controlDeck) }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .fileImporter(isPresented: $showingFolderImporter, allowedContentTypes: [.folder], allowsMultipleSelection: false) { if case .success(let u) = $0, let f = u.first { Task { await chat.importLocalCheckpointFolder(f) } } }
             .regentFastSheet(item: $handoffReview, onDismiss: { handoffError = nil }) { reviewSheet($0) }
             .alert("Cloak handoff", isPresented: Binding(get: { handoffError != nil && handoffReview == nil && !confirmForceDisconnect }, set: { if !$0 { handoffError = nil } })) { Button("OK") { handoffError = nil } } message: { Text(handoffError ?? "") }
             .alert("Laptop Unreachable", isPresented: $confirmForceDisconnect) {
@@ -111,12 +105,6 @@ struct CloakControlDeckSheet: View {
                 }
             } message: {
                 Text("Cloak Desktop couldn’t be reached (\(disconnectErrorDetail)). You can still remove pairing credentials from this iPhone so you can pair another laptop.")
-            }
-            .confirmationDialog("Download \(activeLocalModel.sizeLabel) on Cellular?", isPresented: $confirmCellularDownload, titleVisibility: .visible) {
-                Button("Download Anyway") { Task { await chat.manager(for: activeLocalModel).startDownload(networkPolicy: .allowMetered) } }
-                Button("Wait for Wi-Fi", role: .cancel) {}
-            } message: {
-                Text("\(activeLocalModel.displayName) is \(activeLocalModel.sizeLabel). Downloading on cellular or Low Data Mode may incur carrier charges.")
             }
             .confirmationDialog(
                 pendingConfirmAction?.title ?? "",
@@ -527,29 +515,12 @@ struct CloakControlDeckSheet: View {
     private var memoryColor: Color { let r = snap.footprintCurrentGB / max(snap.physicalMemoryGB, 1); return (snap.thermalLabel == "Hot" || r > 0.72) ? .regentError : ((snap.thermalLabel == "Warm" || r > 0.55) ? .regentWarning : .regentSuccess) }
 
     private var activeLocalModel: OnDeviceModelID {
-        chat.activeThread?.route.onDeviceModelID ?? chat.preferredInstalledOnDeviceModel
-    }
-
-    private func requestInklingDownload() {
-        if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
-            confirmCellularDownload = true
-        } else {
-            Task { await chat.manager(for: activeLocalModel).startDownload(networkPolicy: .wifiOnly) }
-        }
-    }
-
-    @ViewBuilder private var checkpointSummaryRow: some View {
-        let target = activeLocalModel
-        switch chat.installState(for: target) {
-        case .installed(let b, let c): Label("\(target.displayName) · \(ByteFormatters.formatBytes(b)) · \(c == 1 ? "1 file" : "\(c) files") installed", systemImage: "checkmark.circle.fill").font(.regentMedium(13)).foregroundStyle(Color.regentSuccess)
-        case .downloading(let p): VStack(alignment: .leading, spacing: RegentSpacing.xs) { ProgressView(value: p.fractionCompleted).regentAccentTint(); RegentAdaptiveRow { Text("\(ByteFormatters.formatBytes(p.downloadedBytes)) / \(ByteFormatters.formatBytes(p.totalBytes))").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) } trailing: { Button("Pause") { Task { await chat.manager(for: target).pauseDownload() } } } }
-        case .verifying(let f, let d, let t): HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Verifying \(d)/\(t): \(f)").font(.regentMono(11, relativeTo: .caption2)).fixedSize(horizontal: false, vertical: true) }
-        case .paused(let b, _): RegentAdaptiveRow { Text("Paused (\(ByteFormatters.formatBytes(b)) saved)").font(.regentBody(13)).foregroundStyle(Color.regentWarning) } trailing: { Button("Resume") { requestInklingDownload() } }
-        case .waitingForWiFi: RegentAdaptiveRow { Text("Waiting for Wi-Fi (\(target.sizeLabel))").font(.regentBody(13)).foregroundStyle(Color.regentWarning) } trailing: { Button("Download Anyway") { confirmCellularDownload = true } }
-        case .failed(let msg): VStack(alignment: .leading, spacing: RegentSpacing.xs) { Text(msg).font(.regentBody(12)).foregroundStyle(Color.regentError); Button("Retry Download") { requestInklingDownload() } }
-        case .checkingManifest: HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Checking files…") }
-        case .notInstalled: RegentAdaptiveRow { Text("Download \(target.displayName) for offline chat").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted) } trailing: { Button("Download (\(target.sizeLabel))") { requestInklingDownload() }.disabled(!chat.hardwareStatus.canRunOnDevice) }
-        }
+        if chat.nanbeigeInstallState.isActive { return .nanbeige43_3B }
+        if chat.modelInstallState.isActive { return .inkling2Mini }
+        if let selected = chat.activeThread?.route.onDeviceModelID { return selected }
+        if case .failed = chat.modelInstallState { return .inkling2Mini }
+        if case .failed = chat.nanbeigeInstallState { return .nanbeige43_3B }
+        return chat.preferredInstalledOnDeviceModel
     }
 }
 

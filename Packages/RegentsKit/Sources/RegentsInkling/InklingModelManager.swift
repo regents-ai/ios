@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import Network
 import os
@@ -71,6 +72,8 @@ public struct InklingCheckpointSpec: Sendable, Equatable {
     }
 
     public static func detectModelID(in directory: URL) -> OnDeviceModelID {
+        let accessed = directory.startAccessingSecurityScopedResource()
+        defer { if accessed { directory.stopAccessingSecurityScopedResource() } }
         let url = directory.appending(path: "config.json")
         if let data = try? Data(contentsOf: url),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -132,6 +135,7 @@ public enum InklingDownloadNetworkPolicy: Sendable, Equatable {
 }
 
 public enum InklingModelError: Error, LocalizedError, Sendable, Equatable {
+    case operationInProgress
     case insufficientDiskSpace(availableBytes: Int64, requiredBytes: Int64)
     case invalidManifestPath(String), emptyManifest
     case httpFailure(file: String, statusCode: Int)
@@ -144,21 +148,22 @@ public enum InklingModelError: Error, LocalizedError, Sendable, Equatable {
 
     public var errorDescription: String? {
         switch self {
+        case .operationInProgress: "Another model operation is in progress. Wait for it to finish or cancel it."
         case .insufficientDiskSpace(let available, let required):
-            String(format: "Not enough free storage (%.1f GB available; at least %.1f GB required for Inkling 2 Mini).",
+            String(format: "Not enough free storage (%.1f GB available; at least %.1f GB required).",
                    Double(available) / 1_000_000_000.0, Double(required) / 1_000_000_000.0)
         case .invalidManifestPath(let path): "Rejected unsafe checkpoint path: \(path)"
         case .emptyManifest: "The selected folder has no checkpoint files."
         case .httpFailure(let file, let statusCode): "Download failed for \(file) (HTTP \(statusCode))."
         case .rangeResponseUnsupported(let file, let statusCode): "Parallel range download rejected HTTP \(statusCode) (expected 206 Partial Content) for \(file)."
         case .invalidContentRange(let file, let header): "Parallel range download rejected invalid Content-Range '\(header)' for \(file)."
-        case .checksumMismatch(let file, _, _): "Integrity check failed for \(file). Re-run download to repair."
+        case .checksumMismatch(let file, _, _): "Integrity check failed for \(file). Import the correct folder or retry the download."
         case .sizeMismatch(let file, let expected, let actual): "Size mismatch for \(file) (expected \(expected) bytes, got \(actual))."
         case .invalidJSON(let file): "Checkpoint metadata file \(file) is corrupted JSON."
         case .missingRequiredFiles(let missing): "Checkpoint is incomplete; missing: \(missing.joined(separator: ", "))."
         case .cancelled: "Model download paused."
         case .localOnlyBlocked: "Model downloads are blocked while Allowed Connections is set to 'On this iPhone only'."
-        case .offline: "You’re offline. Connect to Wi-Fi or cellular to download Inkling 2 Mini."
+        case .offline: "You’re offline. Connect to Wi-Fi or cellular to download the model."
         case .waitingForWiFi: "Waiting for Wi-Fi. Download paused with progress preserved."
         }
     }
@@ -254,6 +259,9 @@ public struct InklingModelStorage: Sendable {
         }
 
         let downloadIncomplete = fm.fileExists(atPath: inProgressMarkerURL.path)
+        if downloadIncomplete, let reason = try? String(contentsOf: inProgressMarkerURL, encoding: .utf8), !reason.isEmpty {
+            return .failed(reason)
+        }
         let missing = spec.requiredFiles.filter { !fm.fileExists(atPath: dir.appending(path: $0).path) }
         if !downloadIncomplete && missing.isEmpty && fileCount >= spec.requiredFiles.count {
             return .installed(totalBytes: totalBytes, fileCount: fileCount)
@@ -284,6 +292,7 @@ public struct InklingModelStorage: Sendable {
         defer { try? handle.close() }
         var hasher = SHA256()
         while true {
+            try Task.checkCancellation()
             let chunk: Data? = try autoreleasepool { try handle.read(upToCount: chunkSize) }
             guard let chunk, !chunk.isEmpty else { break }
             hasher.update(data: chunk)
@@ -916,7 +925,7 @@ public actor InklingModelManager {
     private nonisolated static func inspectInstalledOrPartialState(storage: InklingModelStorage) -> InklingModelInstallState {
         let base = storage.inspectInstalledState()
         switch base {
-        case .installed:
+        case .installed, .failed:
             return base
         case .paused(let downloaded, let total):
             let partial = storage.partialParallelCheckpointBytes()
@@ -1022,7 +1031,7 @@ public actor InklingModelManager {
 
     public func setAllowedConnections(_ policy: AllowedConnectionsPolicy) {
         allowedConnections = policy
-        if policy == .localOnly && activeTask != nil {
+        if policy == .localOnly && (activeTask != nil || isWaitingForWiFiAutoResume) {
             pauseDownload()
         }
     }
@@ -1032,10 +1041,12 @@ public actor InklingModelManager {
         return state
     }
 
+    @discardableResult
     public func refreshLocalState() -> InklingModelInstallState {
         hasInspectedDisk = true
         guard !state.isActive else { return state }
         let refreshed = Self.inspectInstalledOrPartialState(storage: storage)
+        if case .failed = state, refreshed.isInstalled { return state }
         updateState(refreshed)
         return refreshed
     }
@@ -1071,6 +1082,7 @@ public actor InklingModelManager {
     }
 
     public func startDownload(networkPolicy: InklingDownloadNetworkPolicy = .wifiOnly) {
+        guard activeRunID == nil else { return }
         guard allowedConnections != .localOnly else {
             updateState(.failed(InklingModelError.localOnlyBlocked.localizedDescription))
             return
@@ -1086,7 +1098,6 @@ public actor InklingModelManager {
             updateState(waitingForWiFiState())
             return
         }
-        guard activeTask == nil else { return }
         isWaitingForWiFiAutoResume = false
         let runID = UUID()
         activeRunID = runID
@@ -1117,7 +1128,7 @@ public actor InklingModelManager {
         isWaitingForWiFiAutoResume = false
         activeRunID = nil
         activeTask?.cancel(); activeTask = nil
-        updateState(pausedOrInstalledState())
+        updateState(Self.inspectInstalledOrPartialState(storage: storage))
     }
 
     public func deleteModel() throws {
@@ -1128,90 +1139,57 @@ public actor InklingModelManager {
         updateState(.notInstalled)
     }
 
-    /// Imports an already-downloaded `Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB` folder from
-    /// iOS Files / Finder File Sharing into Application Support with `isExcludedFromBackup = true`.
+    /// Keep the live folder intact until every staged file matches the pinned revision.
     public func importLocalDirectory(from sourceDirectory: URL) async throws {
-        isWaitingForWiFiAutoResume = false
-        activeRunID = nil
-        activeTask?.cancel(); activeTask = nil
         let accessed = sourceDirectory.startAccessingSecurityScopedResource()
         defer { if accessed { sourceDirectory.stopAccessingSecurityScopedResource() } }
 
         let fm = FileManager.default
-        let missing = storage.spec.requiredFiles.filter { rel in
-            let url = sourceDirectory.appending(path: rel)
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                  values.isRegularFile == true, (values.fileSize ?? 0) > 0 else { return true }
-            return false
-        }
-        guard missing.isEmpty else { throw InklingModelError.missingRequiredFiles(missing) }
+        try fm.createDirectory(at: storage.baseDirectory, withIntermediateDirectories: true)
+        try storage.markExcludedFromBackup(storage.baseDirectory)
+        try storage.verifyFreeSpace(requiredBytes: storage.spec.expectedTotalBytes + 256_000_000)
+        let scratch = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                 appropriateFor: storage.baseDirectory, create: true)
+        defer { try? fm.removeItem(at: scratch) }
+        let candidate = InklingModelStorage(baseDirectory: scratch, spec: storage.spec)
+        try candidate.ensureModelDirectoryExcludedFromBackup()
+        _ = try await checkFiles(in: candidate, importing: sourceDirectory)
+    }
 
-        guard let enumerator = fm.enumerator(at: sourceDirectory, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]) else {
-            throw InklingModelError.emptyManifest
+    /// Both directories are on the same volume. A failed swap leaves the old model in place.
+    private func install(_ candidate: InklingModelStorage) throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: storage.modelDirectory.path) {
+            let result = renamex_np(candidate.modelDirectory.path, storage.modelDirectory.path, UInt32(RENAME_SWAP))
+            if result != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } else {
+            try fm.moveItem(at: candidate.modelDirectory, to: storage.modelDirectory)
         }
+    }
 
-        var files: [(source: URL, relativePath: String, size: Int64)] = []
-        let basePath = sourceDirectory.standardizedFileURL.path
-        while let item = enumerator.nextObject() as? URL {
-            let values = try? item.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-            guard values?.isRegularFile == true else { continue }
-            let fullPath = item.standardizedFileURL.path
-            guard fullPath.hasPrefix(basePath + "/") else { continue }
-            let rel = String(fullPath.dropFirst(basePath.count + 1))
-            guard !rel.hasSuffix(".part"), !rel.hasSuffix(".part.json"), !rel.hasSuffix(".resume") else { continue }
-            files.append((item, rel, Int64(values?.fileSize ?? 0)))
-        }
-        guard !files.isEmpty else { throw InklingModelError.emptyManifest }
-
-        // Pre-validate metadata JSON and safetensors headers before overwriting any local files.
-        for file in files {
-            try Task.checkCancellation()
-            _ = try storage.safeDestinationURL(for: file.relativePath)
-            let lower = file.relativePath.lowercased()
-            if lower.hasSuffix(".json") {
-                let data = try Data(contentsOf: file.source)
-                do {
-                    _ = try JSONSerialization.jsonObject(with: data)
-                } catch {
-                    throw InklingModelError.invalidJSON(file: file.relativePath)
-                }
-            } else if lower.hasSuffix(".safetensors") {
-                try Self.validateSafetensorsHeader(at: file.source, relativePath: file.relativePath, fileSize: file.size)
+    @concurrent
+    private static func checkFile(_ entry: InklingPinnedFile, in target: InklingModelStorage, importing source: URL?) async throws {
+        let fm = FileManager.default
+        let dst = try target.safeDestinationURL(for: entry.path)
+        if let source {
+            let src = source.appending(path: entry.path)
+            let info = try? src.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard info?.isRegularFile == true, info?.isSymbolicLink != true else {
+                throw InklingModelError.missingRequiredFiles([entry.path])
             }
-        }
-
-        try storage.ensureModelDirectoryExcludedFromBackup()
-        let totalBytes = files.reduce(Int64(0)) { $0 + $1.size }
-        try storage.verifyFreeSpace(requiredBytes: totalBytes + 256_000_000)
-
-        fm.createFile(atPath: storage.inProgressMarkerURL.path, contents: Data())
-        try? storage.markExcludedFromBackup(storage.inProgressMarkerURL)
-
-        var copiedBytes: Int64 = 0
-        do {
-            for (idx, file) in files.enumerated() {
-                try Task.checkCancellation()
-                let dst = try storage.safeDestinationURL(for: file.relativePath)
-                let parent = dst.deletingLastPathComponent()
-                try fm.createDirectory(at: parent, withIntermediateDirectories: true)
-                try storage.markExcludedFromBackup(parent)
-                if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
-                try fm.copyItem(at: file.source, to: dst)
-                try storage.markExcludedFromBackup(dst)
-                copiedBytes += file.size
-                updateState(.downloading(InklingDownloadProgress(
-                    downloadedBytes: copiedBytes, totalBytes: totalBytes,
-                    completedFiles: idx + 1, totalFiles: files.count, currentFile: file.relativePath
-                )))
-                await Task.yield()
+            let size = Int64(info?.fileSize ?? 0)
+            guard size == entry.byteCount else {
+                throw InklingModelError.sizeMismatch(file: entry.path, expected: entry.byteCount, actual: size)
             }
-            try? fm.removeItem(at: storage.inProgressMarkerURL)
-            updateState(storage.inspectInstalledState())
-        } catch {
-            // Keep `.download-in-progress` on disk so interrupted imports never report as `.installed`.
-            updateState(storage.inspectInstalledState())
-            throw error
+            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: src, to: dst)
+            if entry.path.lowercased().hasSuffix(".safetensors") {
+                try validateSafetensorsHeader(at: dst, relativePath: entry.path, fileSize: size)
+            }
+        } else if !fm.fileExists(atPath: dst.path) {
+            throw InklingModelError.missingRequiredFiles([entry.path])
         }
+        try InklingModelStorage.verifyDownloadedFile(at: dst, entry: entry)
     }
 
     private nonisolated static func validateSafetensorsHeader(at url: URL, relativePath: String, fileSize: Int64) throws {
@@ -1248,43 +1226,43 @@ public actor InklingModelManager {
     /// Re-verifies every installed checkpoint file on disk against the spec's pinned sizes and SHA-256 hashes.
     /// Uses no network, so it runs offline and in local-only mode.
     public func verifyInstalledCheckpoint() async throws -> Int {
-        guard !state.isActive else { return 0 }
-        let priorState = storage.inspectInstalledState()
+        try await checkFiles(in: storage, importing: nil)
+    }
+
+    private func checkFiles(in target: InklingModelStorage, importing source: URL?) async throws -> Int {
+        guard activeRunID == nil else { throw InklingModelError.operationInProgress }
+        let manifest = target.spec.files
+        guard !manifest.isEmpty else { throw InklingModelError.emptyManifest }
+        try Task.checkCancellation()
         let runID = UUID()
         activeRunID = runID
+        isWaitingForWiFiAutoResume = false
         updateState(.checkingManifest)
-        defer {
-            if activeRunID == runID { activeRunID = nil }
-        }
+        defer { if activeRunID == runID { activeRunID = nil } }
         do {
-            let manifest = storage.spec.files
-            var verified = 0
             for (idx, entry) in manifest.enumerated() {
                 try Task.checkCancellation()
-                guard activeRunID == runID else { throw CancellationError() }
                 updateState(.verifying(currentFile: entry.path, completedFiles: idx, totalFiles: manifest.count))
-                let dst = try storage.safeDestinationURL(for: entry.path)
-                guard FileManager.default.fileExists(atPath: dst.path) else {
-                    throw InklingModelError.missingRequiredFiles([entry.path])
-                }
-                try await Task.detached(priority: .utility) {
-                    try InklingModelStorage.verifyDownloadedFile(at: dst, entry: entry)
-                }.value
-                verified += 1
+                try await Self.checkFile(entry, in: target, importing: source)
+                try Task.checkCancellation()
+                guard activeRunID == runID else { throw CancellationError() }
             }
-            if activeRunID == runID {
-                updateState(storage.inspectInstalledState())
+            if source != nil {
+                try install(target)
+            } else if FileManager.default.fileExists(atPath: storage.inProgressMarkerURL.path) {
+                try FileManager.default.removeItem(at: storage.inProgressMarkerURL)
             }
-            return verified
+            updateState(storage.inspectInstalledState())
+            return manifest.count
         } catch {
-            if activeRunID == runID {
-                if Self.isIntegrityError(error) {
-                    updateState(.failed(error.localizedDescription))
-                } else {
-                    // Cancellation or a file read error never clobbers a valid installed model.
-                    let restored = storage.inspectInstalledState()
-                    updateState(restored.isInstalled ? restored : priorState)
-                }
+            guard activeRunID == runID else { throw CancellationError() }
+            if source == nil && Self.isIntegrityError(error) {
+                // A nonempty marker keeps a known bad installation out of use on refresh and relaunch.
+                let message = error.localizedDescription
+                updateState(.failed(message))
+                try Data(message.utf8).write(to: storage.inProgressMarkerURL, options: .atomic)
+            } else {
+                updateState(Self.inspectInstalledOrPartialState(storage: storage))
             }
             throw error
         }
@@ -1307,7 +1285,7 @@ public actor InklingModelManager {
     private func pausedOrInstalledState() -> InklingModelInstallState {
         let snapshot = Self.inspectInstalledOrPartialState(storage: storage)
         switch snapshot {
-        case .installed, .paused: return snapshot
+        case .installed, .paused, .failed: return snapshot
         default: return .paused(downloadedBytes: 0, totalBytes: storage.spec.expectedTotalBytes)
         }
     }
@@ -1322,6 +1300,8 @@ public actor InklingModelManager {
 
     private func updateProgressIfActive(runID: UUID, progress: InklingDownloadProgress) {
         guard activeRunID == runID else { return }
+        if case .downloading(let previous) = state,
+           progress.completedFiles < previous.completedFiles || progress.downloadedBytes < previous.downloadedBytes { return }
         updateState(.downloading(progress))
     }
 
@@ -1352,7 +1332,7 @@ public actor InklingModelManager {
             try storage.verifyFreeSpace(requiredBytes: existingBytes == 0 ? storage.spec.minimumFreeDiskBytes : (remainingBytes + 2_000_000_000))
 
             let fm = FileManager.default
-            fm.createFile(atPath: storage.inProgressMarkerURL.path, contents: Data())
+            try Data().write(to: storage.inProgressMarkerURL, options: .atomic)
             try? storage.markExcludedFromBackup(storage.inProgressMarkerURL)
 
             var alreadyCompletedBytes: Int64 = 0
@@ -1466,7 +1446,7 @@ public actor InklingModelManager {
             }
 
             guard activeRunID == runID else { return }
-            try? fm.removeItem(at: storage.inProgressMarkerURL)
+            try fm.removeItem(at: storage.inProgressMarkerURL)
 
             let finalState = storage.inspectInstalledState()
             if case .installed = finalState {
@@ -1694,8 +1674,10 @@ public actor InklingModelManager {
             throw error
         }
 
-        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-        try fm.moveItem(at: partURL, to: destination)
+        try Task.checkCancellation()
+        if rename(partURL.path, destination.path) != 0 {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
         try? fm.removeItem(at: sidecarURL)
         try? fm.removeItem(at: resumeURL)
         try storage.markExcludedFromBackup(destination)
@@ -1768,7 +1750,7 @@ private final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadD
                 task.resume()
             }
         } onCancel: {
-            state.withLock { $0.cancelledTaskIDs.insert(taskID) }
+            _ = state.withLock { $0.cancelledTaskIDs.insert(taskID) }
             task.cancel { data in
                 if let data, !data.isEmpty {
                     try? data.write(to: resumeURL, options: .atomic)

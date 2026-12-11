@@ -4,7 +4,6 @@ import RegentsPrivateCloud
 import SwiftUI
 
 struct ModelPickerSheet: View {
-    @Environment(AppModel.self) private var model
     @Environment(NavigationRouter.self) private var router
     @Environment(ChatStore.self) private var chat
     @Environment(CloakCompanionStore.self) private var cloak
@@ -14,7 +13,6 @@ struct ModelPickerSheet: View {
     @Environment(\.regentChapter) private var chapter
     @State private var pickedRoute = 0
     @State private var selectedEffort: ReasoningEffort
-    @State private var cellularConfirmModel: OnDeviceModelID?
 
     init(threadID: UUID, currentRoute: InferenceRoute) {
         self.threadID = threadID; self.currentRoute = currentRoute
@@ -173,23 +171,6 @@ struct ModelPickerSheet: View {
                     _ = try? await cloak.fetchRemoteModels()
                 }
             }
-            .confirmationDialog(
-                "Download \(cellularConfirmModel?.sizeLabel ?? "model") on Cellular?",
-                isPresented: Binding(
-                    get: { cellularConfirmModel != nil },
-                    set: { if !$0 { cellularConfirmModel = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                if let target = cellularConfirmModel {
-                    Button("Download Anyway") { Task { await chat.manager(for: target).startDownload(networkPolicy: .allowMetered) } }
-                }
-                Button("Wait for Wi-Fi", role: .cancel) {}
-            } message: {
-                if let target = cellularConfirmModel {
-                    Text("\(target.displayName) is \(target.sizeLabel). Downloading on cellular or Low Data Mode may incur carrier charges.")
-                }
-            }
         }.sensoryFeedback(.selection, trigger: pickedRoute).regentSheet(detents: [.fraction(0.82), .large])
     }
 
@@ -203,14 +184,6 @@ struct ModelPickerSheet: View {
     private func selectRoute(_ route: InferenceRoute) {
         pickedRoute += 1
         router.runAfterDismiss { chat.requestRouteChange(route, for: threadID) }
-    }
-
-    private func requestDownload(for modelID: OnDeviceModelID) {
-        if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
-            cellularConfirmModel = modelID
-        } else {
-            Task { await chat.manager(for: modelID).startDownload(networkPolicy: .wifiOnly) }
-        }
     }
 
     @ViewBuilder
@@ -240,7 +213,10 @@ struct ModelPickerSheet: View {
                 if isSelected { Image(systemName: "checkmark.circle.fill").foregroundStyle(.regentAccent) }
             }
             ReasoningEffortPicker(selection: $selectedEffort)
-            checkpointStatusRow(for: modelID).disabled(!preferences.allowsLiveActions)
+            ModelTransferControls(modelID: modelID)
+            if chat.installState(for: modelID).isInstalled {
+                InklingWarmUpControl(modelID: modelID).buttonStyle(.bordered).controlSize(.small).disabled(!preferences.allowsLiveActions)
+            }
             Button("Use \(title) (\(selectedEffort.label))") { selectRoute(route) }
                 .buttonStyle(RegentPrimaryButtonStyle())
                 .disabled(!chat.hardwareStatus.canRunOnDevice && !chat.hardwareStatus.isSimulatorMock)
@@ -274,51 +250,98 @@ struct ModelPickerSheet: View {
         case .unsupported: "Requires an iPhone with Metal and 8 GB of memory"
         }
     }
+}
 
-    @ViewBuilder
-    private func checkpointStatusRow(for modelID: OnDeviceModelID) -> some View {
+struct ModelTransferControls: View {
+    @Environment(AppModel.self) private var model
+    @Environment(ChatStore.self) private var chat
+    @Environment(RegentPreferences.self) private var preferences
+    @State private var confirmCellular = false
+    let modelID: OnDeviceModelID
+
+    private var manager: InklingModelManager { chat.manager(for: modelID) }
+    private var restriction: String? {
+        if !chat.hardwareStatus.canRunOnDevice { return chat.hardwareStatus.summaryText }
+        if preferences.allowedConnections == .localOnly { return InklingModelError.localOnlyBlocked.localizedDescription }
+        if !model.networkMonitor.posture.isOnline { return InklingModelError.offline.localizedDescription }
+        return nil
+    }
+
+    var body: some View {
         let state = chat.installState(for: modelID)
-        let manager = chat.manager(for: modelID)
-        let diskNeedLabel = modelID == .nanbeige43_3B ? "5 GB" : "13 GB"
-        switch state {
-        case .installed(let totalBytes, let fileCount):
-            Label("Installed (\(ByteFormatters.formatBytes(totalBytes)) · \(fileCount) files)", systemImage: "checkmark.seal.fill")
-                .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess).frame(maxWidth: .infinity, alignment: .leading)
-            InklingWarmUpControl(modelID: modelID).buttonStyle(.bordered).controlSize(.small)
-        case .checkingManifest:
-            HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Checking files…").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) }
-        case .downloading(let progress):
-            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                ProgressView(value: progress.fractionCompleted).regentAccentTint()
-                HStack {
-                    Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes)) (\(progress.completedFiles)/\(progress.totalFiles))").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
-                    Spacer()
-                    Button("Pause") { Task { await manager.pauseDownload() } }.font(.regentMedium(12))
+        let spec = InklingCheckpointSpec.spec(for: modelID)
+        VStack(alignment: .leading, spacing: RegentSpacing.compact) {
+            switch state {
+            case .installed(let bytes, let count):
+                Label("Installed · \(ByteFormatters.formatBytes(bytes)) · \(count == 1 ? "1 file" : "\(count) files")", systemImage: "checkmark.circle")
+                    .foregroundStyle(Color.regentSuccess)
+            case .checkingManifest:
+                ProgressView("Checking files…")
+                cancelButton
+            case .downloading(let progress):
+                if progress.totalBytes > 0 {
+                    ProgressView(value: progress.fractionCompleted).regentAccentTint()
+                    Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes)) · \(progress.completedFiles)/\(progress.totalFiles) files")
+                        .monospacedDigit()
+                } else {
+                    ProgressView("Starting download…")
+                }
+                if !progress.currentFile.isEmpty { Text(verbatim: progress.currentFile) }
+                Button("Pause") { Task { await manager.pauseDownload() } }
+            case .verifying(let file, let completed, let total):
+                ProgressView("Verifying SHA-256 · \(completed)/\(total)", value: Double(completed), total: Double(total))
+                Text(verbatim: file)
+                cancelButton
+            case .paused(let bytes, _):
+                Text("Paused · \(ByteFormatters.formatBytes(bytes)) saved")
+                downloadButton("Resume")
+            case .waitingForWiFi:
+                Text("Waiting for Wi-Fi").foregroundStyle(Color.regentWarning)
+                downloadButton("Download anyway")
+                cancelButton
+            case .failed(let message):
+                Text(verbatim: message).foregroundStyle(Color.regentError)
+                downloadButton("Retry download")
+            case .notInstalled:
+                Text("Needs \(ByteFormatters.formatBytes(spec.minimumFreeDiskBytes)) free.")
+                downloadButton("Download \(modelID.displayName) (\(modelID.sizeLabel))")
+            }
+            if !state.isInstalled, let source = URL(string: "https://huggingface.co/\(spec.repoID)/tree/\(spec.revision)") {
+                Link(destination: source) {
+                    Text(verbatim: source.absoluteString)
+                        .font(.regentMono(11, relativeTo: .caption2))
+                        .environment(\.layoutDirection, .leftToRight)
                 }
             }
-        case .verifying(let file, let completed, let total):
-            HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Verifying SHA-256 (\(completed)/\(total)): \(file)").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true) }
-        case .paused(let downloaded, _):
-            RegentAdaptiveRow { Text("Paused (\(ByteFormatters.formatBytes(downloaded)) saved)").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentWarning) } trailing: {
-                Button("Resume") { requestDownload(for: modelID) }.buttonStyle(.bordered).controlSize(.small)
-            }
-        case .waitingForWiFi:
-            RegentAdaptiveRow {
-                Text("Waiting for Wi-Fi (\(modelID.sizeLabel))")
-                    .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentWarning)
-            } trailing: {
-                Button("Download Anyway") { cellularConfirmModel = modelID }.buttonStyle(.bordered).controlSize(.small)
-            }
-        case .failed(let message):
-            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                Text(message).font(.regentBody(12)).foregroundStyle(Color.regentError)
-                Button("Retry Download") { requestDownload(for: modelID) }.buttonStyle(.bordered).controlSize(.small)
-            }
-        case .notInstalled:
-            RegentAdaptiveRow { Text("Offline chat · \(modelID.sizeLabel) download. Needs \(diskNeedLabel) free.").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) } trailing: {
-                Button("Download") { requestDownload(for: modelID) }.buttonStyle(.bordered).controlSize(.small).disabled(!chat.hardwareStatus.canRunOnDevice)
+        }
+        .font(.regentBody(13, relativeTo: .footnote))
+        .buttonStyle(.borderless)
+        .fixedSize(horizontal: false, vertical: true)
+        .disabled(!preferences.allowsLiveActions)
+        .confirmationDialog("Download \(modelID.sizeLabel) on cellular?", isPresented: $confirmCellular, titleVisibility: .visible) {
+            Button("Download anyway") { Task { await manager.startDownload(networkPolicy: .allowMetered) } }.disabled(restriction != nil)
+            Button("Wait for Wi-Fi") { Task { await manager.waitForWiFi() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Downloading \(modelID.displayName) on cellular or Low Data Mode may incur carrier charges.")
+        }
+    }
+
+    private var cancelButton: some View {
+        Button("Cancel", role: .cancel) { Task { await manager.pauseDownload() } }
+    }
+
+    @ViewBuilder private func downloadButton(_ title: String) -> some View {
+        Button(title) {
+            chat.lastModelOpError = nil
+            if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
+                confirmCellular = true
+            } else {
+                Task { await manager.startDownload() }
             }
         }
+        .disabled(restriction != nil)
+        if let restriction { Text(restriction).foregroundStyle(Color.regentTextMuted) }
     }
 }
 

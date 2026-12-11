@@ -334,13 +334,13 @@ final class ChatStore {
         state.modelStateTask?.cancel(); state.modelStateTask = Task { [weak self] in guard let self else { return }
             for await next in await self.modelManager.stateStream() where !Task.isCancelled {
                 self.modelInstallState = next
-                self.onModelStateChanged?(self.aggregateInstallState())
+                self.onModelStateChanged?(self.nanbeigeInstallState.isActive ? self.nanbeigeInstallState : next)
             }
         }
         state.nanbeigeModelStateTask?.cancel(); state.nanbeigeModelStateTask = Task { [weak self] in guard let self else { return }
             for await next in await self.nanbeigeModelManager.stateStream() where !Task.isCancelled {
                 self.nanbeigeInstallState = next
-                self.onModelStateChanged?(self.aggregateInstallState())
+                self.onModelStateChanged?(self.modelInstallState.isActive ? self.modelInstallState : next)
             }
         }
         state.telemetryTask?.cancel(); state.telemetryTask = Task { [weak self] in guard let self else { return }
@@ -351,12 +351,6 @@ final class ChatStore {
         }
     }
 
-    private func aggregateInstallState() -> InklingModelInstallState {
-        if nanbeigeInstallState.isActive { return nanbeigeInstallState }
-        if modelInstallState.isActive { return modelInstallState }
-        if nanbeigeInstallState.isInstalled { return nanbeigeInstallState }
-        return modelInstallState
-    }
     func flushForBackground() async {
         stopStreaming(interruption: .background)
         if state.hasUnsavedHistoryChanges, let store = state.chatStore {
@@ -388,26 +382,16 @@ final class ChatStore {
     func ejectLocalModel() async { await runModelOp(preview: { self.engineSnapshot.phase = .unloaded; self.engineSnapshot.footprintCurrentGB = 0.21; self.engineSnapshot.kvCacheTokens = 0; self.engineSnapshot.lastTokensPerSecond = nil; self.engineSnapshot.coldExpertHitRate = nil }) { stopStreaming(); await inklingEngine.unload(); return "Ejected on-device model from RAM." } }
     func clearLocalKVCache() async { await runModelOp(preview: { self.engineSnapshot.kvCacheTokens = 0 }) { await inklingEngine.clearKVCache(); return "Cleared KV prefix cache." } }
     func importLocalCheckpointFolder(_ folderURL: URL, for modelID: OnDeviceModelID? = nil) async {
-        let target = modelID ?? InklingCheckpointSpec.detectModelID(in: folderURL)
         await runModelOp {
+            let target = modelID ?? InklingCheckpointSpec.detectModelID(in: folderURL)
             try await manager(for: target).importLocalDirectory(from: folderURL)
-            return "Imported \(target.displayName) checkpoint folder."
+            return "Imported and verified \(target.displayName)."
         }
     }
-    func verifyInstalledCheckpoint(for modelID: OnDeviceModelID? = nil) async {
-        let target = modelID ?? preferredInstalledOnDeviceModel
-        lastModelOpError = nil
-        #if DEBUG
-        if !preferences.allowsLiveActions { return }
-        #endif
-        do {
+    func verifyInstalledCheckpoint(for target: OnDeviceModelID) async {
+        await runModelOp {
             let n = try await manager(for: target).verifyInstalledCheckpoint()
-            router?.showToast("Verified SHA-256 across all \(n) \(target.displayName) files.")
-        } catch is CancellationError {
-            return
-        } catch {
-            lastModelOpError = error.localizedDescription
-            router?.errorMessage = error.localizedDescription
+            return "Verified \(n) \(target.displayName) files."
         }
     }
     func saveLocalMemory(_ updated: LocalMemoryStore.Contents) { state.hasExplicitLocalMemoryMutation = true; localMemory = updated; guard preferences.allowsLiveActions else { return }; do { try localMemoryStore.save(updated); router?.showToast("Saved local-only USER.md & MEMORY.md.") } catch { router?.errorMessage = error.localizedDescription } }

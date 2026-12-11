@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import RegentsCore
 import RegentsInkling
@@ -133,7 +134,20 @@ struct CloakAndLMStudioTests {
         let dstBase = tmpRoot.appending(path: "app-support-models", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
 
-        let storage = InklingModelStorage(baseDirectory: dstBase)
+        // Pin this tiny checkpoint to its own bytes, not the production Inkling weights.
+        let header = Data(#"{"w":{"dtype":"F16","shape":[1],"data_offsets":[0,2]}}"#.utf8)
+        var length = UInt64(header.count).littleEndian
+        let weights = Data(bytes: &length, count: 8) + header + Data([0, 0])
+        let files = ["config.json": Data(#"{"ok":true}"#.utf8), "head_packed.safetensors": weights]
+        let spec = InklingCheckpointSpec(
+            repoID: "test/local", localFolderName: "model", minimumFreeDiskBytes: 1024,
+            requiredFiles: files.keys.sorted(),
+            files: files.map { path, data in
+                InklingPinnedFile(path: path, byteCount: Int64(data.count),
+                                  sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+            }
+        )
+        let storage = InklingModelStorage(baseDirectory: dstBase, spec: spec)
         let manager = InklingModelManager(storage: storage)
 
         // Incomplete folder must fail cleanly.
@@ -141,20 +155,7 @@ struct CloakAndLMStudioTests {
             try await manager.importLocalDirectory(from: srcDir)
         }
 
-        // Populate all required files -> import succeeds and marks excluded from backup.
-        for file in storage.spec.requiredFiles {
-            if file.hasSuffix(".safetensors") {
-                var st = Data()
-                let header = Data("{\"w\":{\"dtype\":\"F16\",\"shape\":[1],\"data_offsets\":[0,2]}}".utf8)
-                var lenLE = UInt64(header.count).littleEndian
-                st.append(Data(bytes: &lenLE, count: 8))
-                st.append(header)
-                st.append(Data([0x00, 0x00]))
-                try st.write(to: srcDir.appending(path: file))
-            } else {
-                try Data("{\"ok\":true}".utf8).write(to: srcDir.appending(path: file))
-            }
-        }
+        for (path, data) in files { try data.write(to: srcDir.appending(path: path)) }
         try await manager.importLocalDirectory(from: srcDir)
         let state = await manager.currentState()
         #expect(state.isInstalled)
