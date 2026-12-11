@@ -49,8 +49,8 @@ public enum PrivateCloudKeychain {
 
     @discardableResult
     public static func saveData(_ data: Data, for key: SecretKey) -> Bool {
-        delete(key)
-        return addData(data, for: key) == errSecSuccess
+        let status = SecItemUpdate(baseQuery(key) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        return (status == errSecItemNotFound ? addData(data, for: key) : status) == errSecSuccess
     }
 
     public static func delete(_ key: SecretKey) { SecItemDelete(baseQuery(key) as CFDictionary) }
