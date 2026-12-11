@@ -302,12 +302,11 @@ struct RegentTransferSheet: View {
                         ) {
                             Task {
                                 await executeAuthorizedTransfer(reason: "Sign and pay \(BaseUSDC.formatUSD(request.amount)) USDC to \(request.agentName)") { verified in
-                                    _ = try await wallet.payPaymentRequest(
+                                    try await wallet.payPaymentRequest(
                                         request,
                                         biometricAlreadyVerified: verified,
                                         authorizeBiometric: { reason in try await RegentBiometricGate.authorize(reason: reason, required: true) }
                                     )
-                                    return wallet.pendingPaymentRequestHash(for: request.id)
                                 }
                             }
                         }

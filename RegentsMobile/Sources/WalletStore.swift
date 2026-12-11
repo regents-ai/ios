@@ -38,6 +38,9 @@ enum RampCheckoutOutcome: Sendable, Equatable {
 final class WalletStore {
     private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "WalletStore")
     private static let cleanSignOutDefaultsKey = "regents.wallet.requiresCleanSignOut"
+    private static let paymentSubmissions = PaymentRequestSubmissionStore(
+        directory: URL.applicationSupportDirectory.appending(path: "RegentsPaymentRequestSubmissions", directoryHint: .isDirectory)
+    )
     enum RequestsLoadState: Equatable { case idle, loading, loaded, failed(String) }
 
     private struct WalletOfflineSnapshot: Codable, Sendable {
@@ -87,7 +90,8 @@ final class WalletStore {
     private(set) var isLoadingUnifiedActivity = false
     private(set) var paymentRequests: [MobilePaymentRequest] = []
     private(set) var requestsLoadState: RequestsLoadState = .idle
-    private(set) var pendingPaymentRequestSubmissions: [String: String] = [:]
+    /// Payments broadcast for a request that the server has not answered yet, by their own user-operation hash.
+    private(set) var pendingPaymentRequestSubmissions: [String: PaymentRequestLocalSubmission] = [:]
     private(set) var rampActivity: [RampTransaction] = []
     private(set) var rampActivityError: String?
     private(set) var rampActivityLoading = false
@@ -115,9 +119,12 @@ final class WalletStore {
     var isSignedIn: Bool { session != nil }
     var apiClient: RegentsAPIClient? { walletController?.makeAPIClient() }
     var allowsLiveActions: Bool { router?.allowsLiveActions ?? true }
-    var waitingPaymentRequestCount: Int { paymentRequests.filter { $0.status == .waiting && pendingPaymentRequestSubmissions[$0.id] == nil }.count }
-    func isPaymentRequestPendingOnChain(id: String) -> Bool { pendingPaymentRequestSubmissions[id] != nil }
-    func pendingPaymentRequestHash(for id: String) -> String? { pendingPaymentRequestSubmissions[id] }
+    var waitingPaymentRequestCount: Int { paymentRequests.filter { $0.status == .waiting && !isPaymentRequestPendingOnChain(id: $0.id) }.count }
+    func isPaymentRequestPendingOnChain(id: String) -> Bool { pendingPaymentRequestSubmissions.values.contains { $0.requestId == id } }
+    /// The newest payment for the request still waiting on the server.
+    func pendingPaymentRequestHash(for id: String) -> String? {
+        pendingPaymentRequestSubmissions.values.filter { $0.requestId == id }.max { $0.submittedAt < $1.submittedAt }?.userOperationHash
+    }
     var primaryHoldings: BaseWalletHoldings? {
         guard let a = session?.smartAccountAddress?.lowercased else { return portfolio?.wallets.first }
         return portfolio?.wallets.first { $0.walletAddress.lowercased() == a } ?? portfolio?.wallets.first
@@ -425,7 +432,7 @@ final class WalletStore {
             guard state.sessionEpoch == epoch, session?.privyUserID == userID, state.latestRequestsRefresh == refreshID else { return }
             paymentRequests = result; requestsLoadState = .loaded; persistOfflineSnapshot(); onSyncWidgets?()
             router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
-            await reconcilePendingPaymentRequestSubmissions(serverRequests: result, epoch: epoch)
+            await reconcilePendingPaymentRequestSubmissions(epoch: epoch)
         } catch let apiError as RegentsAPIError where apiError.isConnectivityError && (silentOnConnectivity || !paymentRequests.isEmpty) {
             guard state.sessionEpoch == epoch, session?.privyUserID == userID, state.latestRequestsRefresh == refreshID else { return }
             if !paymentRequests.isEmpty {
@@ -452,11 +459,13 @@ final class WalletStore {
         }
         await refreshPortfolio(); await agentsStore?.refreshAgents(); return result
     }
+    /// Pays the request and returns this payment's user-operation hash while it waits on the server,
+    /// or nil once the server has taken it.
     func payPaymentRequest(
         _ request: MobilePaymentRequest,
         biometricAlreadyVerified: Bool = false,
         authorizeBiometric: (@MainActor (String) async throws -> Bool)? = nil
-    ) async throws -> MobilePaymentRequest {
+    ) async throws -> String? {
         try requireExternalNetwork()
         guard let api = apiClient, let walletController, let smart = session?.smartAccountAddress else { throw RegentsWalletError.walletNotReady }
         let preparedResponse = try await api.preparePaymentRequestWithPolicy(id: request.id, walletAddress: smart)
@@ -491,8 +500,8 @@ final class WalletStore {
             }
         }
         let exec = try await walletController.executePreparedPaymentRequest(preparedResponse.walletAction)
-        // Persist submission locally immediately after broadcast so a slow confirmation or a failed
-        // server report is reconciled on the next refresh.
+        // Save this payment under its own hash right after broadcast, so it is reported even if the app
+        // stops, and another payment for the same request never replaces it.
         let submission = PaymentRequestLocalSubmission(
             requestId: request.id,
             smartAccount: smart.lowercased,
@@ -500,35 +509,46 @@ final class WalletStore {
             transactionHash: exec.transactionHash,
             submittedAt: Date()
         )
-        let fileURL = paymentRequestSubmissionFile(requestID: request.id, wallet: smart)
-        pendingPaymentRequestSubmissions[request.id] = exec.userOperationHash
+        pendingPaymentRequestSubmissions[exec.userOperationHash] = submission
         router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
-        try? await Self.writePaymentRequestSubmissionOffMain(submission, to: fileURL)
+        try? await Self.paymentSubmissions.save(submission)
 
-        guard exec.status.lowercased() == "complete" else {
+        guard exec.status.lowercased() == "complete", let txHash = exec.transactionHash else {
             router?.showToast("Submitted \(BaseUSDC.formatUSD(request.amount)) USDC on Base — awaiting confirmation.")
-            return request
+            return exec.userOperationHash
         }
         do {
-            let updated = try await api.confirmPaymentRequestPaid(
-                id: request.id,
-                txHash: exec.transactionHash ?? exec.userOperationHash,
-                walletAccessToken: try await walletController.cdpAccessToken()
-            )
-            pendingPaymentRequestSubmissions.removeValue(forKey: request.id)
-            await Self.deleteFileOffMain(at: fileURL)
+            try await reportPayment(submission, txHash: txHash, file: Self.paymentSubmissions.file(for: submission), api: api, walletController: walletController)
             router?.showToast("Paid \(request.amount) USDC to \(request.agentName).")
             await refreshPaymentRequests()
             await refreshPortfolio()
-            return updated
+            return nil
+        } catch let refusal as RegentsAPIError where refusal.isFinalPaymentRefusal {
+            throw refusal
         } catch {
-            // Transfer already landed on Base; keep local submission persisted so reconciliation
-            // retries confirmation on next refresh.
+            // The payment landed on Base and stays saved, so the next refresh reports it again.
             Self.logger.error("Payment landed on Base (\(exec.userOperationHash, privacy: .public)) but server confirmation failed: \(error.localizedDescription, privacy: .public)")
             router?.showToast("Paid on Base — syncing receipt with server shortly.")
             await refreshPortfolio(silentOnConnectivity: true)
-            return request
+            return exec.userOperationHash
         }
+    }
+    /// Reports one saved payment. Its record is cleared once the server has taken this exact payment or
+    /// refused it for good; any other answer keeps it for the next refresh.
+    private func reportPayment(
+        _ submission: PaymentRequestLocalSubmission, txHash: String, file: URL, api: RegentsAPIClient, walletController: RegentsWalletController
+    ) async throws {
+        do {
+            _ = try await api.confirmPaymentRequestPaid(id: submission.requestId, txHash: txHash, walletAccessToken: try await walletController.cdpAccessToken())
+        } catch let refusal as RegentsAPIError where refusal.isFinalPaymentRefusal {
+            await forgetPayment(submission, file: file)
+            throw refusal
+        }
+        await forgetPayment(submission, file: file)
+    }
+    private func forgetPayment(_ submission: PaymentRequestLocalSubmission, file: URL) async {
+        pendingPaymentRequestSubmissions.removeValue(forKey: submission.userOperationHash)
+        await Self.paymentSubmissions.remove(file)
     }
     func declinePaymentRequest(id: String) async throws { _ = try await requireAPI().declinePaymentRequest(id: id); router?.showToast("Payment request declined."); await refreshPaymentRequests() }
     func spendPolicy(for agent: MobileAgent) -> RegentSpendPolicy { spendPolicies.first(where: { $0.subjectId == agent.id }) ?? RegentSpendPolicy(subjectId: agent.id, subjectName: agent.name, subjectKind: .agent, dailyAutoApproveLimitUSDC: .zero, faceIDThresholdUSDC: .zero, spentTodayUSDC: .zero, isPaused: false) }
@@ -721,97 +741,44 @@ final class WalletStore {
 
     // MARK: - Persisted Agent Payment Request Submissions
 
-    private func paymentRequestSubmissionsDirectory() -> URL {
-        URL.applicationSupportDirectory.appending(path: "RegentsPaymentRequestSubmissions", directoryHint: .isDirectory)
-    }
-
-    private func paymentRequestSubmissionFile(requestID: String, wallet: EVMAddress) -> URL {
-        let safeID = Data(requestID.utf8).base64EncodedString()
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "=", with: "")
-        return paymentRequestSubmissionsDirectory().appending(path: "\(wallet.lowercased)-\(safeID).json")
-    }
-
     private func hydratePendingPaymentRequestSubmissions(for wallet: EVMAddress, epoch: UInt64) async {
         guard allowsLiveActions else { return }
-        let subs = await Self.loadAllPaymentRequestSubmissionsOffMain(in: paymentRequestSubmissionsDirectory(), forWallet: wallet.lowercased)
+        let saved = await Self.paymentSubmissions.saved(forWallet: wallet.lowercased)
         guard state.sessionEpoch == epoch else { return }
-        var map: [String: String] = [:]
-        for sub in subs { map[sub.requestId] = sub.userOperationHash }
-        pendingPaymentRequestSubmissions = map
+        pendingPaymentRequestSubmissions = Dictionary(saved.map { ($0.submission.userOperationHash, $0.submission) }) { $1 }
     }
 
-    private func reconcilePendingPaymentRequestSubmissions(serverRequests: [MobilePaymentRequest], epoch: UInt64) async {
+    /// Reports every saved payment on its own, whatever state its request is in, so each one is counted.
+    private func reconcilePendingPaymentRequestSubmissions(epoch: UInt64) async {
         guard allowsLiveActions, allowsExternalNetwork, isOnline, hasVerifiedLiveSession,
               !state.isReconcilingPaymentRequests,
               let smart = session?.smartAccountAddress,
               let api = apiClient, let walletController else { return }
-        let subs = await Self.loadAllPaymentRequestSubmissionsOffMain(in: paymentRequestSubmissionsDirectory(), forWallet: smart.lowercased)
+        let saved = await Self.paymentSubmissions.saved(forWallet: smart.lowercased)
         guard state.sessionEpoch == epoch else { return }
-        guard !subs.isEmpty else {
-            if !pendingPaymentRequestSubmissions.isEmpty { pendingPaymentRequestSubmissions.removeAll() }
-            return
-        }
+        pendingPaymentRequestSubmissions = Dictionary(saved.map { ($0.submission.userOperationHash, $0.submission) }) { $1 }
+        guard !saved.isEmpty else { return }
         state.isReconcilingPaymentRequests = true
         defer { state.isReconcilingPaymentRequests = false }
 
-        var map: [String: String] = [:]
-        for sub in subs { map[sub.requestId] = sub.userOperationHash }
-        pendingPaymentRequestSubmissions = map
-
-        let requestsByID = Dictionary(uniqueKeysWithValues: serverRequests.map { ($0.id, $0) })
         var confirmedAny = false
-
-        for sub in subs {
+        for (file, sub) in saved {
             guard state.sessionEpoch == epoch else { return }
-            let fileURL = paymentRequestSubmissionFile(requestID: sub.requestId, wallet: smart)
-            if let existing = requestsByID[sub.requestId], existing.status != .waiting {
-                pendingPaymentRequestSubmissions.removeValue(forKey: sub.requestId)
-                await Self.deleteFileOffMain(at: fileURL)
-                continue
-            }
-            var finalTxHash = sub.transactionHash
-            var isCompleteOnChain = (finalTxHash != nil)
-            if !isCompleteOnChain {
-                do {
-                    let opState = try await walletController.rampOperation(hash: sub.userOperationHash, wallet: smart)
-                    let lowered = opState.status.lowercased()
-                    if lowered == "complete" {
-                        isCompleteOnChain = true
-                        finalTxHash = opState.transactionHash ?? sub.userOperationHash
-                    } else if lowered == "failed" || lowered == "dropped" {
-                        pendingPaymentRequestSubmissions.removeValue(forKey: sub.requestId)
-                        await Self.deleteFileOffMain(at: fileURL)
-                        continue
-                    }
-                } catch {
-                    Self.logger.debug("Deferred reconciliation check for request \(sub.requestId, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                    continue
-                }
-            }
-            guard isCompleteOnChain else { continue }
             do {
-                _ = try await api.confirmPaymentRequestPaid(
-                    id: sub.requestId,
-                    txHash: finalTxHash ?? sub.userOperationHash,
-                    walletAccessToken: try await walletController.cdpAccessToken()
-                )
-                pendingPaymentRequestSubmissions.removeValue(forKey: sub.requestId)
-                await Self.deleteFileOffMain(at: fileURL)
-                confirmedAny = true
-            } catch let apiErr as RegentsAPIError {
-                if case .http(let status, _, _) = apiErr, status == 409 || status == 410 {
-                    if let latest = try? await api.getPaymentRequest(id: sub.requestId), latest.status != .waiting {
-                        pendingPaymentRequestSubmissions.removeValue(forKey: sub.requestId)
-                        await Self.deleteFileOffMain(at: fileURL)
-                        confirmedAny = true
+                var txHash = sub.transactionHash
+                if txHash == nil {
+                    let op = try await walletController.rampOperation(hash: sub.userOperationHash, wallet: smart)
+                    switch op.status.lowercased() {
+                    case "complete": txHash = op.transactionHash
+                    case "failed", "dropped": await forgetPayment(sub, file: file); continue // never landed, nothing to report
+                    default: break
                     }
-                } else {
-                    Self.logger.debug("Deferred payment confirmation for request \(sub.requestId, privacy: .public): \(apiErr.localizedDescription, privacy: .public)")
                 }
+                guard let txHash else { continue }
+                try await reportPayment(sub, txHash: txHash, file: file, api: api, walletController: walletController)
+                confirmedAny = true
             } catch {
-                Self.logger.debug("Deferred payment confirmation for request \(sub.requestId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                Self.logger.debug("Payment \(sub.userOperationHash, privacy: .public) for request \(sub.requestId, privacy: .public) not reported: \(error.localizedDescription, privacy: .public)")
             }
         }
 
@@ -828,31 +795,6 @@ final class WalletStore {
         } else {
             router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
         }
-    }
-
-    @concurrent private static func loadAllPaymentRequestSubmissionsOffMain(in dir: URL, forWallet walletLower: String) async -> [PaymentRequestLocalSubmission] {
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return [] }
-        let prefix = walletLower + "-"
-        var results: [PaymentRequestLocalSubmission] = []
-        for url in urls where url.lastPathComponent.lowercased().hasPrefix(prefix) && url.pathExtension == "json" {
-            guard let data = try? Data(contentsOf: url),
-                  let sub = try? RegentsJSON.decode(PaymentRequestLocalSubmission.self, from: data),
-                  sub.smartAccount.lowercased() == walletLower else { continue }
-            results.append(sub)
-        }
-        return results
-    }
-
-    @concurrent private static func writePaymentRequestSubmissionOffMain(_ payload: PaymentRequestLocalSubmission, to url: URL) async throws {
-        let dir = url.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try RegentsJSON.encode(payload).write(to: url, options: [.atomic, .completeFileProtection])
-        var v = URLResourceValues(); v.isExcludedFromBackup = true; var m = dir; try m.setResourceValues(v)
-    }
-
-    @concurrent private static func deleteFileOffMain(at url: URL) async {
-        try? FileManager.default.removeItem(at: url)
     }
 
     #if DEBUG
@@ -879,13 +821,6 @@ private final class WindowPresentationContextProvider: NSObject, ASWebAuthentica
     }
 }
 private struct RampLocalSubmission: Codable, Sendable { let operation: String?; let transfer: RampTransaction.Transfer }
-private struct PaymentRequestLocalSubmission: Codable, Sendable {
-    let requestId: String
-    let smartAccount: String
-    let userOperationHash: String
-    let transactionHash: String?
-    let submittedAt: Date
-}
 private enum RampFlowError: LocalizedError {
     case checkoutUnavailable, changedQuote, changedTransfer, operationFailed, unknownSubmission
     var errorDescription: String? {
