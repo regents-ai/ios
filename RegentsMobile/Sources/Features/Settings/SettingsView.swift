@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var showingFolderImporter = false
     @State private var showingLocalMemoryEditor = false
     @State private var isSigningOut = false
+    @State private var confirmingSignOut = false
 
     var body: some View {
         @Bindable var prefs = preferences
@@ -141,15 +142,7 @@ struct SettingsView: View {
                         if let email = session.linkedEmail { LabeledContent("Email", value: email) }
                         if let phone = session.linkedPhone { LabeledContent("Phone", value: phone) }
                         if let addr = session.smartAccountAddress { LabeledContent("Base Wallet", value: addr.shortDisplay) }
-                        Button(role: .destructive) {
-                            guard !isSigningOut else { return }
-                            isSigningOut = true
-                            Task {
-                                defer { isSigningOut = false }
-                                await wallet.signOut()
-                                dismiss()
-                            }
-                        } label: {
+                        Button(role: .destructive) { confirmingSignOut = true } label: {
                             if isSigningOut { HStack(spacing: RegentSpacing.xs) { ProgressView().controlSize(.small); Text("Signing Out…") } }
                             else { Text("Sign Out") }
                         }.disabled(!router.allowsLiveActions || isSigningOut)
@@ -169,6 +162,18 @@ struct SettingsView: View {
             }
             .regentFastSheet(isPresented: $showingLocalMemoryEditor) {
                 LocalMemoryEditorSheet(initial: chat.localMemory, onSave: { chat.saveLocalMemory($0); showingLocalMemoryEditor = false }, onCancel: { showingLocalMemoryEditor = false })
+            }
+            .confirmationDialog("Sign Out?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+                Button("Sign Out", role: .destructive) {
+                    guard !isSigningOut else { return }
+                    isSigningOut = true
+                    Task {
+                        defer { isSigningOut = false }
+                        await wallet.signOut()
+                        dismiss()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
             }
             .confirmationDialog(
                 "Delete \(deleteWeightsTarget?.displayName ?? "Model") Weights?",
