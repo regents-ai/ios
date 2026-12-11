@@ -255,7 +255,7 @@ public actor RegentsWalletController {
             evmSmartAccount: smartAccount.rawValue, to: recipient.rawValue, amount: amount.decimalString,
             network: .base, useCdpPaymaster: true, idempotencyKey: UUID().uuidString
         ))
-        return try await awaitUserOperation(client: client, userOpHash: op.userOperationHash, smartAccount: smartAccount)
+        return try await awaitUserOperation(hash: op.userOperationHash, wallet: smartAccount)
     }
 
     /// Returns the operation reference immediately so the app can recover after interruption.
@@ -285,19 +285,19 @@ public actor RegentsWalletController {
         return TransferExecutionResult(userOperationHash: hash, transactionHash: operation.transactionHash, status: operation.status.rawValue)
     }
 
-    /// Executes a server-prepared payment-request USDC transfer after strictly verifying
-    /// Base mainnet chain ID, USDC contract, and expected signer match our smart account.
-    public func executePreparedPaymentRequest(_ prepared: PreparedUsdcTransfer) async throws -> TransferExecutionResult {
+    /// Sends a server-prepared payment-request USDC transfer after strictly verifying Base mainnet chain ID,
+    /// USDC contract, and expected signer match our smart account. Returns the operation hash as soon as it is
+    /// sent, so the app can save the payment before waiting on Base with `awaitUserOperation(hash:wallet:)`.
+    public func submitPreparedPaymentRequest(_ prepared: PreparedUsdcTransfer) async throws -> String {
         let client = try await ensureCDPClient()
         guard let smartAccount = smartAccountAddress() else { throw RegentsWalletError.walletNotReady }
         guard prepared.validate(forSignedInWallet: smartAccount) else { throw RegentsWalletError.invalidPreparedAction }
 
-        let op = try await client.sendUserOperation(SendUserOperationOptions(
+        return try await client.sendUserOperation(SendUserOperationOptions(
             evmSmartAccount: smartAccount.rawValue, network: .base,
             calls: [EvmCall(to: prepared.to, value: prepared.value, data: prepared.data)],
             useCdpPaymaster: true, idempotencyKey: UUID().uuidString
-        ))
-        return try await awaitUserOperation(client: client, userOpHash: op.userOperationHash, smartAccount: smartAccount)
+        )).userOperationHash
     }
 
     // MARK: - Venice x402 Base Signer Bridge (Uses CDP EOA Owner Account)
@@ -368,9 +368,12 @@ public actor RegentsWalletController {
         walletLogger.info("CDP Base smart account authenticated")
     }
 
-    private func awaitUserOperation(
-        client: WalletsClient, userOpHash: String, smartAccount: EVMAddress
+    /// Waits up to about 30 seconds for a sent operation to land on Base. Throws `userOperationFailed` when it
+    /// failed or was dropped; returns it as pending when it has not landed in time or Base could not be read.
+    public func awaitUserOperation(
+        hash userOpHash: String, wallet smartAccount: EVMAddress
     ) async throws -> TransferExecutionResult {
+        let client = try await ensureCDPClient()
         var transientErrors = 0
         for _ in 0..<30 {
             do {

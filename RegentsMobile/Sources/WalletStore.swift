@@ -499,26 +499,34 @@ final class WalletStore {
                 }
             }
         }
-        let exec = try await walletController.executePreparedPaymentRequest(preparedResponse.walletAction)
-        // Save this payment under its own hash right after broadcast, so it is reported even if the app
-        // stops, and another payment for the same request never replaces it.
+        let hash = try await walletController.submitPreparedPaymentRequest(preparedResponse.walletAction)
+        // Save this payment under its own hash as soon as it is sent, before waiting on Base, so it is
+        // reported even if the app stops, and another payment for the same request never replaces it.
         let submission = PaymentRequestLocalSubmission(
             requestId: request.id,
             smartAccount: smart.lowercased,
-            userOperationHash: exec.userOperationHash,
-            transactionHash: exec.transactionHash,
+            userOperationHash: hash,
+            transactionHash: nil,
             submittedAt: Date()
         )
-        pendingPaymentRequestSubmissions[exec.userOperationHash] = submission
+        let file = Self.paymentSubmissions.file(for: submission)
+        pendingPaymentRequestSubmissions[hash] = submission
         router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
         try? await Self.paymentSubmissions.save(submission)
 
+        let exec: TransferExecutionResult
+        do {
+            exec = try await walletController.awaitUserOperation(hash: hash, wallet: smart)
+        } catch RegentsWalletError.userOperationFailed(let status) {
+            await forgetPayment(submission, file: file) // it never landed, so there is nothing to report
+            throw RegentsWalletError.userOperationFailed(status)
+        }
         guard exec.status.lowercased() == "complete", let txHash = exec.transactionHash else {
             router?.showToast("Submitted \(BaseUSDC.formatUSD(request.amount)) USDC on Base — awaiting confirmation.")
-            return exec.userOperationHash
+            return hash
         }
         do {
-            try await reportPayment(submission, txHash: txHash, file: Self.paymentSubmissions.file(for: submission), api: api, walletController: walletController)
+            try await reportPayment(submission, txHash: txHash, file: file, api: api, walletController: walletController)
             router?.showToast("Paid \(request.amount) USDC to \(request.agentName).")
             await refreshPaymentRequests()
             await refreshPortfolio()
@@ -527,10 +535,10 @@ final class WalletStore {
             throw refusal
         } catch {
             // The payment landed on Base and stays saved, so the next refresh reports it again.
-            Self.logger.error("Payment landed on Base (\(exec.userOperationHash, privacy: .public)) but server confirmation failed: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Payment landed on Base (\(hash, privacy: .public)) but server confirmation failed: \(error.localizedDescription, privacy: .public)")
             router?.showToast("Paid on Base — syncing receipt with server shortly.")
             await refreshPortfolio(silentOnConnectivity: true)
-            return exec.userOperationHash
+            return hash
         }
     }
     /// Reports one saved payment. Its record is cleared once the server has taken this exact payment or
