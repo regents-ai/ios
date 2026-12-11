@@ -404,16 +404,6 @@ final class ChatStore {
             router?.showToast("Verified SHA-256 across all \(n) \(target.displayName) files.")
         } catch is CancellationError {
             return
-        } catch let err as InklingModelError {
-            switch err {
-            case .offline, .waitingForWiFi, .localOnlyBlocked:
-                router?.showToast("Reconnect to Wi-Fi to verify against Hugging Face. Installed weights remain ready.")
-            default:
-                lastModelOpError = err.localizedDescription
-                router?.errorMessage = err.localizedDescription
-            }
-        } catch let urlErr as URLError where urlErr.code == .notConnectedToInternet || urlErr.code == .timedOut || urlErr.code == .networkConnectionLost || urlErr.code == .dataNotAllowed {
-            router?.showToast("Reconnect to Wi-Fi to verify against Hugging Face. Installed weights remain ready.")
         } catch {
             lastModelOpError = error.localizedDescription
             router?.errorMessage = error.localizedDescription

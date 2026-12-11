@@ -547,7 +547,7 @@ struct CloakControlDeckSheet: View {
         case .paused(let b, _): RegentAdaptiveRow { Text("Paused (\(ByteFormatters.formatBytes(b)) saved)").font(.regentBody(13)).foregroundStyle(Color.regentWarning) } trailing: { Button("Resume") { requestInklingDownload() } }
         case .waitingForWiFi: RegentAdaptiveRow { Text("Waiting for Wi-Fi (\(target.sizeLabel))").font(.regentBody(13)).foregroundStyle(Color.regentWarning) } trailing: { Button("Download Anyway") { confirmCellularDownload = true } }
         case .failed(let msg): VStack(alignment: .leading, spacing: RegentSpacing.xs) { Text(msg).font(.regentBody(12)).foregroundStyle(Color.regentError); Button("Retry Download") { requestInklingDownload() } }
-        case .checkingManifest: HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Fetching Hugging Face manifest…") }
+        case .checkingManifest: HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Checking files…") }
         case .notInstalled: RegentAdaptiveRow { Text("Download \(target.displayName) for offline chat").font(.regentBody(13)).foregroundStyle(Color.regentTextMuted) } trailing: { Button("Download (\(target.sizeLabel))") { requestInklingDownload() }.disabled(!chat.hardwareStatus.canRunOnDevice) }
         }
     }

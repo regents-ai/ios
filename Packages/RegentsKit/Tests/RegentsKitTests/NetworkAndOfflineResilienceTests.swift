@@ -319,15 +319,6 @@ struct NetworkAndOfflineResilienceTests {
             networkPostureProvider: { .offline },
             deferDiskInspection: true
         )
-        do {
-            _ = try await manager.fetchManifest()
-            Issue.record("Expected InklingModelError.offline")
-        } catch let error as InklingModelError {
-            #expect(error == .offline)
-        } catch {
-            Issue.record("Unexpected error: \(error)")
-        }
-
         await manager.startDownload()
         let state = await manager.currentState()
         if case .failed(let msg) = state {
@@ -407,11 +398,7 @@ struct NetworkAndOfflineResilienceTests {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         let partURL = tempDir.appending(path: "weights.safetensors.part")
 
-        let entry = HuggingFaceTreeEntry(
-            type: "file",
-            path: "weights.safetensors",
-            lfs: .init(oid: expectedSHA, size: Int64(totalLength))
-        )
+        let entry = InklingPinnedFile(path: "weights.safetensors", byteCount: Int64(totalLength), sha256: expectedSHA)
 
         try await InklingParallelRangeDownloader.download(
             url: URL(string: "https://huggingface.co/test/weights.safetensors")!,

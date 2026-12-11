@@ -222,7 +222,7 @@ struct SettingsView: View {
                     .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
             }
             Button("Pause Download") { Task { await manager.pauseDownload() } }
-        case .checkingManifest: HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Fetching checkpoint manifest…") }
+        case .checkingManifest: HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Checking files…") }
         case .verifying(let file, let completed, let total):
             HStack(spacing: RegentSpacing.compact) {
                 ProgressView().controlSize(.small)

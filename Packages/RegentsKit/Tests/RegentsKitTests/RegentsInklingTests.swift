@@ -98,36 +98,29 @@ struct RegentsInklingTests {
         let tmp = FileManager.default.temporaryDirectory.appending(path: "inkling-dl-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
 
-        let spec = InklingCheckpointSpec(
-            repoID: "test/inkling-mini",
-            localFolderName: "inkling-mini-test",
-            minimumFreeDiskBytes: 1_000_000,
-            requiredFiles: ["config.json", "shard_0.bin"]
-        )
-        let storage = InklingModelStorage(baseDirectory: tmp, spec: spec)
-
         let files: [String: Data] = [
             "config.json": Data(#"{"model_type":"inkling"}"#.utf8),
             "shard_0.bin": Data(repeating: 0xAB, count: 128 * 1024),
             "shard_1.bin": Data(repeating: 0xCD, count: 64 * 1024),
             "shard_2.bin": Data(repeating: 0xEF, count: 32 * 1024),
         ]
-        let manifestEntries: [[String: Any]] = files.map { path, data in
-            let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            return [
-                "type": "file",
-                "path": path,
-                "size": data.count,
-                "lfs": ["oid": sha, "size": data.count],
-            ]
-        }
-        let manifestData = try JSONSerialization.data(withJSONObject: manifestEntries)
+        let spec = InklingCheckpointSpec(
+            repoID: "test/inkling-mini",
+            localFolderName: "inkling-mini-test",
+            minimumFreeDiskBytes: 1_000_000,
+            requiredFiles: ["config.json", "shard_0.bin"],
+            files: files.keys.sorted().map { path in
+                InklingPinnedFile(
+                    path: path,
+                    byteCount: Int64(files[path]!.count),
+                    sha256: SHA256.hash(data: files[path]!).map { String(format: "%02x", $0) }.joined()
+                )
+            }
+        )
+        let storage = InklingModelStorage(baseDirectory: tmp, spec: spec)
 
         MockHFURLProtocol.register { request in
             let url = request.url!
-            if url.path.contains("/tree/main") {
-                return (200, manifestData)
-            }
             let fileName = url.lastPathComponent
             if let body = files[fileName] {
                 return (200, body)
@@ -159,15 +152,14 @@ struct RegentsInklingTests {
         #expect(!FileManager.default.fileExists(atPath: storage.inProgressMarkerURL.path))
     }
 
-    @Test("InklingCheckpointSpec pins immutable HF SHA, verifies non-LFS JSON files, and enforces localOnly block")
+    @Test("InklingCheckpointSpec pins immutable HF SHA, verifies JSON files against pinned SHA-256, and enforces localOnly block")
     func pinnedRevisionJSONVerificationAndLocalOnlyBlock() async throws {
         // 1. Default checkpoint spec pins a 40-char hex immutable commit SHA (never mutable "main")
         let rev = InklingCheckpointSpec.inkling2Mini.revision
         #expect(rev.count == 40)
         #expect(rev != "main")
-        #expect(InklingCheckpointSpec.inkling2Mini.treeAPIURL.absoluteString.contains("/tree/\(rev)"))
 
-        // 2. Non-LFS JSON file verification checks both Git blob SHA-1 and valid JSON
+        // 2. JSON file verification checks the pinned size, the pinned SHA-256 and valid JSON
         let tmp = FileManager.default.temporaryDirectory.appending(path: "inkling-json-verify-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
@@ -175,25 +167,26 @@ struct RegentsInklingTests {
         let jsonData = Data(#"{"hidden_size":2048}"#.utf8)
         let jsonURL = tmp.appending(path: "config.json")
         try jsonData.write(to: jsonURL)
-        let blobSHA1 = try InklingModelStorage.streamingGitBlobSHA1Hex(of: jsonURL)
-        let validEntry = HuggingFaceTreeEntry(type: "file", path: "config.json", oid: blobSHA1, size: Int64(jsonData.count), lfs: nil)
+        let jsonSHA = SHA256.hash(data: jsonData).map { String(format: "%02x", $0) }.joined()
+        let validEntry = InklingPinnedFile(path: "config.json", byteCount: Int64(jsonData.count), sha256: jsonSHA)
         try InklingModelStorage.verifyDownloadedFile(at: jsonURL, entry: validEntry)
 
-        let wrongBlobEntry = HuggingFaceTreeEntry(type: "file", path: "config.json", oid: String(repeating: "0", count: 40), size: Int64(jsonData.count), lfs: nil)
-        #expect(throws: InklingModelError.self) {
-            try InklingModelStorage.verifyDownloadedFile(at: jsonURL, entry: wrongBlobEntry)
+        let wrongSHA = String(repeating: "0", count: 64)
+        let wrongHashEntry = InklingPinnedFile(path: "config.json", byteCount: Int64(jsonData.count), sha256: wrongSHA)
+        #expect(throws: InklingModelError.checksumMismatch(file: "config.json", expected: wrongSHA, actual: jsonSHA)) {
+            try InklingModelStorage.verifyDownloadedFile(at: jsonURL, entry: wrongHashEntry)
         }
 
         let badJSONData = Data("{not valid json".utf8)
         let badJSONURL = tmp.appending(path: "bad.json")
         try badJSONData.write(to: badJSONURL)
-        let badBlobSHA1 = try InklingModelStorage.streamingGitBlobSHA1Hex(of: badJSONURL)
-        let badJSONEntry = HuggingFaceTreeEntry(type: "file", path: "bad.json", oid: badBlobSHA1, size: Int64(badJSONData.count), lfs: nil)
+        let badJSONSHA = SHA256.hash(data: badJSONData).map { String(format: "%02x", $0) }.joined()
+        let badJSONEntry = InklingPinnedFile(path: "bad.json", byteCount: Int64(badJSONData.count), sha256: badJSONSHA)
         #expect(throws: InklingModelError.invalidJSON(file: "bad.json")) {
             try InklingModelStorage.verifyDownloadedFile(at: badJSONURL, entry: badJSONEntry)
         }
 
-        // 3. localOnly policy blocks downloads and manifest fetches
+        // 3. localOnly policy blocks downloads
         let storage = InklingModelStorage(baseDirectory: tmp)
         let config = URLSessionConfiguration.ephemeral
         let manager = InklingModelManager(storage: storage, session: URLSession(configuration: config))
@@ -204,8 +197,18 @@ struct RegentsInklingTests {
         } else {
             Issue.record("Expected .failed state when localOnly blocks download")
         }
-        await #expect(throws: InklingModelError.localOnlyBlocked) {
-            _ = try await manager.fetchManifest()
+    }
+
+    @Test("Built-in checkpoint specs pin every required file with a SHA-256")
+    func builtInSpecsPinEveryRequiredFile() {
+        for spec in [InklingCheckpointSpec.inkling2Mini, .nanbeige43_3B] {
+            let pinnedPaths = Set(spec.files.map(\.path))
+            for required in spec.requiredFiles {
+                #expect(pinnedPaths.contains(required), "\(spec.localFolderName) does not pin \(required)")
+            }
+            for file in spec.files {
+                #expect(file.sha256.count == 64 && file.sha256.allSatisfy { "0123456789abcdef".contains($0) }, "\(file.path) has a malformed SHA-256")
+            }
         }
     }
 
@@ -327,7 +330,7 @@ struct RegentsInklingTests {
 
         let payload = Data((0..<4096).map { UInt8($0 & 0xFF) })
         let sha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
-        let entry = HuggingFaceTreeEntry(type: "file", path: "badproxy.safetensors", size: Int64(payload.count), lfs: .init(oid: sha, size: Int64(payload.count)))
+        let entry = InklingPinnedFile(path: "badproxy.safetensors", byteCount: Int64(payload.count), sha256: sha)
         let partURL = tmp.appending(path: "badproxy.safetensors.part")
         let url = URL(string: "https://mock-200.local/badproxy.safetensors")!
 
@@ -357,16 +360,6 @@ struct RegentsInklingTests {
         let tmp = FileManager.default.temporaryDirectory.appending(path: "inkling-4way-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
 
-        let spec = InklingCheckpointSpec(
-            repoID: "test/inkling-4way",
-            revision: InklingCheckpointSpec.pinnedInkling2MiniRevision,
-            localFolderName: "inkling-4way-test",
-            minimumFreeDiskBytes: 1_000_000,
-            requiredFiles: ["weights.safetensors"]
-        )
-        let storage = InklingModelStorage(baseDirectory: tmp, spec: spec)
-        try storage.ensureModelDirectoryExcludedFromBackup()
-
         // Distinct deterministic byte pattern so any offset/overlap bug fails SHA-256 immediately
         let totalSize = 65_539
         let weightData: Data = {
@@ -380,22 +373,22 @@ struct RegentsInklingTests {
             return buf
         }()
         let weightSHA = SHA256.hash(data: weightData).map { String(format: "%02x", $0) }.joined()
-        let entry = HuggingFaceTreeEntry(
-            type: "file",
-            path: "weights.safetensors",
-            size: Int64(totalSize),
-            lfs: .init(oid: weightSHA, size: Int64(totalSize))
+
+        let spec = InklingCheckpointSpec(
+            repoID: "test/inkling-4way",
+            revision: InklingCheckpointSpec.pinnedInkling2MiniRevision,
+            localFolderName: "inkling-4way-test",
+            minimumFreeDiskBytes: 1_000_000,
+            requiredFiles: ["weights.safetensors"],
+            files: [InklingPinnedFile(path: "weights.safetensors", byteCount: Int64(totalSize), sha256: weightSHA)]
         )
-        let manifestData = try RegentsJSON.encode([entry])
+        let storage = InklingModelStorage(baseDirectory: tmp, spec: spec)
+        try storage.ensureModelDirectoryExcludedFromBackup()
 
         let recordedRanges = OSAllocatedUnfairLock(initialState: [String]())
         let sessionCount = OSAllocatedUnfairLock(initialState: 0)
 
         MockRangeURLProtocol.register { request in
-            let url = request.url!
-            if url.path.contains("/tree/") {
-                return (200, ["Content-Length": "\(manifestData.count)"], manifestData)
-            }
             if request.httpMethod == "HEAD" {
                 return (200, ["Accept-Ranges": "bytes", "Content-Length": "\(weightData.count)"], Data())
             }
@@ -490,19 +483,21 @@ struct RegentsInklingTests {
         let tmp = FileManager.default.temporaryDirectory.appending(path: "inkling-wait-wifi-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
 
+        let totalSize = 32_768
+        let payload = Data((0 ..< totalSize).map { UInt8(($0 &* 13 &+ 7) & 0xFF) })
+        let sha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+
         let spec = InklingCheckpointSpec(
             repoID: "test/inkling-wait-wifi",
             revision: InklingCheckpointSpec.pinnedInkling2MiniRevision,
             localFolderName: "inkling-wait-wifi",
             minimumFreeDiskBytes: 1_000_000,
-            requiredFiles: ["tiny.safetensors"]
+            requiredFiles: ["tiny.safetensors"],
+            files: [InklingPinnedFile(path: "tiny.safetensors", byteCount: Int64(totalSize), sha256: sha)]
         )
         let storage = InklingModelStorage(baseDirectory: tmp, spec: spec)
         try storage.ensureModelDirectoryExcludedFromBackup()
 
-        let totalSize = 32_768
-        let payload = Data((0 ..< totalSize).map { UInt8(($0 &* 13 &+ 7) & 0xFF) })
-        let sha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
         let destination = try storage.safeDestinationURL(for: "tiny.safetensors")
         let partURL = destination.appendingPathExtension("part")
         let sidecarURL = InklingParallelDownloadPlan.sidecarURL(for: partURL)
@@ -575,24 +570,20 @@ struct RegentsInklingTests {
         let tmp = FileManager.default.temporaryDirectory.appending(path: "inkling-probe-err-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
 
+        let totalSize = 32_768
+        let payload = Data((0 ..< totalSize).map { UInt8(($0 &* 29 &+ 3) & 0xFF) })
+        let sha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+
         let spec = InklingCheckpointSpec(
             repoID: "test/inkling-probe-err",
             revision: InklingCheckpointSpec.pinnedInkling2MiniRevision,
             localFolderName: "inkling-probe-err",
             minimumFreeDiskBytes: 1_000_000,
-            requiredFiles: ["tiny.safetensors"]
+            requiredFiles: ["tiny.safetensors"],
+            files: [InklingPinnedFile(path: "tiny.safetensors", byteCount: Int64(totalSize), sha256: sha)]
         )
         let storage = InklingModelStorage(baseDirectory: tmp, spec: spec)
         try storage.ensureModelDirectoryExcludedFromBackup()
-
-        let totalSize = 32_768
-        let payload = Data((0 ..< totalSize).map { UInt8(($0 &* 29 &+ 3) & 0xFF) })
-        let sha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
-        let entry = HuggingFaceTreeEntry(
-            type: "file", path: "tiny.safetensors", size: Int64(totalSize),
-            lfs: .init(oid: sha, size: Int64(totalSize))
-        )
-        let manifestData = try RegentsJSON.encode([entry])
 
         let destination = try storage.safeDestinationURL(for: "tiny.safetensors")
         let partURL = destination.appendingPathExtension("part")
@@ -614,10 +605,6 @@ struct RegentsInklingTests {
 
         let getDownloadRequests = OSAllocatedUnfairLock(initialState: 0)
         MockTransientProbeURLProtocol.register { request in
-            let url = request.url!
-            if url.path.contains("/tree/") {
-                return (200, ["Content-Length": "\(manifestData.count)"], manifestData)
-            }
             if request.httpMethod == "HEAD" {
                 return (503, [:], Data())
             }

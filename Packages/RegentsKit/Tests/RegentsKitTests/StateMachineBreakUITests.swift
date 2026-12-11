@@ -148,17 +148,23 @@ struct StateMachineBreakUITests {
         #expect(sawTruncatedError)
     }
 
-    @Test("InklingModelManager preserves .installed when verifyInstalledCheckpoint runs offline and emits .waitingForWiFi on cellular")
+    @Test("InklingModelManager verifies an installed checkpoint offline and emits .waitingForWiFi on cellular")
     func inklingOfflineVerifyAndCellularWaitingForWiFi() async throws {
         let tmp = FileManager.default.temporaryDirectory.appending(path: "inkling-breakui-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
 
+        let cfgData = Data(#"{"model_type":"inkling"}"#.utf8)
         let spec = InklingCheckpointSpec(
             repoID: "test/inkling-breakui",
             revision: InklingCheckpointSpec.pinnedInkling2MiniRevision,
             localFolderName: "inkling-breakui",
             minimumFreeDiskBytes: 1_000_000,
-            requiredFiles: ["config.json"]
+            requiredFiles: ["config.json"],
+            files: [InklingPinnedFile(
+                path: "config.json",
+                byteCount: Int64(cfgData.count),
+                sha256: SHA256.hash(data: cfgData).map { String(format: "%02x", $0) }.joined()
+            )]
         )
         let storage = InklingModelStorage(baseDirectory: tmp, spec: spec)
         try storage.ensureModelDirectoryExcludedFromBackup()
@@ -172,9 +178,8 @@ struct StateMachineBreakUITests {
         await cellularManager.startDownload(networkPolicy: .wifiOnly)
         #expect(await cellularManager.currentState() == .waitingForWiFi)
 
-        // 2. Installed checkpoint verified while offline -> throws .offline, keeps .installed intact!
+        // 2. Installed checkpoint verified while offline -> checks the pinned SHA-256 and stays .installed.
         let cfgURL = try storage.safeDestinationURL(for: "config.json")
-        let cfgData = Data(#"{"model_type":"inkling"}"#.utf8)
         try cfgData.write(to: cfgURL)
 
         let offline = RegentNetworkPosture(isOnline: false, isExpensive: false, isConstrained: false)
@@ -185,13 +190,7 @@ struct StateMachineBreakUITests {
         let initialState = await offlineManager.currentState()
         #expect(initialState == .installed(totalBytes: Int64(cfgData.count), fileCount: 1))
 
-        var threwOffline = false
-        do {
-            _ = try await offlineManager.verifyInstalledCheckpoint()
-        } catch InklingModelError.offline {
-            threwOffline = true
-        }
-        #expect(threwOffline)
+        #expect(try await offlineManager.verifyInstalledCheckpoint() == 1)
         #expect(await offlineManager.currentState() == .installed(totalBytes: Int64(cfgData.count), fileCount: 1))
     }
 
@@ -200,12 +199,15 @@ struct StateMachineBreakUITests {
         let tmp = FileManager.default.temporaryDirectory.appending(path: "inkling-paused-refresh-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
 
+        let totalBytes: Int64 = 32_768
+        let pinnedSHA = String(repeating: "a", count: 64)
         let spec = InklingCheckpointSpec(
             repoID: "test/inkling-paused",
             revision: InklingCheckpointSpec.pinnedInkling2MiniRevision,
             localFolderName: "inkling-paused",
             minimumFreeDiskBytes: 1_000_000,
-            requiredFiles: ["weights.safetensors"]
+            requiredFiles: ["weights.safetensors"],
+            files: [InklingPinnedFile(path: "weights.safetensors", byteCount: totalBytes, sha256: pinnedSHA)]
         )
         let storage = InklingModelStorage(baseDirectory: tmp, spec: spec)
         try storage.ensureModelDirectoryExcludedFromBackup()
@@ -213,11 +215,10 @@ struct StateMachineBreakUITests {
         let dest = try storage.safeDestinationURL(for: "weights.safetensors")
         let partURL = dest.appendingPathExtension("part")
         let sidecarURL = InklingParallelDownloadPlan.sidecarURL(for: partURL)
-        let totalBytes: Int64 = 32_768
         var plan = InklingParallelDownloadPlan.makePlan(
             filePath: "weights.safetensors",
             totalBytes: totalBytes,
-            expectedSHA256: String(repeating: "a", count: 64),
+            expectedSHA256: pinnedSHA,
             segmentCount: 4
         )
         plan.segments[0].completedBytes = plan.segments[0].totalBytes

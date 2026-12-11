@@ -7,46 +7,60 @@ import RegentsCore
 
 // MARK: - Hugging Face Checkpoint Metadata
 
-public struct InklingCheckpointSpec: Sendable, Equatable {
-    public static let pinnedInkling2MiniRevision = "5e4fec653bd6de51ff10bb5e1e11b4bdbe09fb45"
-    public static let pinnedNanbeige43Revision = "e6193fbd567ea24853065f9ff554557051cf2472"
+/// One checkpoint file with the exact size and SHA-256 compiled into the app.
+public struct InklingPinnedFile: Sendable, Equatable {
+    public let path: String
+    public let byteCount: Int64
+    /// Lowercase hex SHA-256 of the file's bytes.
+    public let sha256: String
 
+    public init(path: String, byteCount: Int64, sha256: String) {
+        self.path = path; self.byteCount = byteCount; self.sha256 = sha256
+    }
+
+    public var isJSONFile: Bool { path.lowercased().hasSuffix(".json") }
+}
+
+public struct InklingCheckpointSpec: Sendable, Equatable {
     public let repoID: String
     public let revision: String
     public let localFolderName: String
     public let minimumFreeDiskBytes: Int64
-    public let expectedTotalBytes: Int64
     public let requiredFiles: [String]
+    /// Every file the checkpoint downloads, with its pinned size and SHA-256.
+    public let files: [InklingPinnedFile]
 
     public init(
         repoID: String,
         revision: String = "main",
         localFolderName: String,
         minimumFreeDiskBytes: Int64,
-        expectedTotalBytes: Int64 = 9_460_000_000,
-        requiredFiles: [String]
+        requiredFiles: [String],
+        files: [InklingPinnedFile]
     ) {
         self.repoID = repoID; self.revision = revision; self.localFolderName = localFolderName
-        self.minimumFreeDiskBytes = minimumFreeDiskBytes; self.expectedTotalBytes = expectedTotalBytes
-        self.requiredFiles = requiredFiles
+        self.minimumFreeDiskBytes = minimumFreeDiskBytes
+        self.requiredFiles = requiredFiles; self.files = files
     }
 
+    public var expectedTotalBytes: Int64 { files.reduce(Int64(0)) { $0 + $1.byteCount } }
+
     public static let nanbeige43_3B = InklingCheckpointSpec(
-        repoID: "barozp/Nanbeige4.3-3B-MLX-4bit",
+        repoID: nanbeige43RepoID,
         revision: pinnedNanbeige43Revision,
         localFolderName: "nanbeige-4.3-3b-mlx-4bit",
         minimumFreeDiskBytes: 5_000_000_000,
-        expectedTotalBytes: 3_205_000_000,
-        requiredFiles: ["config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json"]
+        requiredFiles: ["config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json"],
+        files: nanbeige43Files
     )
 
     public static let inkling2Mini = InklingCheckpointSpec(
-        repoID: "shinmegamiboson/Inkling-2-Mini-LookAtMyQuant-3.9-5.6GB",
+        repoID: inkling2MiniRepoID,
         revision: pinnedInkling2MiniRevision,
         localFolderName: "inkling-2-mini-3.9-5.6gb",
         minimumFreeDiskBytes: 13_000_000_000,
-        expectedTotalBytes: 9_460_000_000,
-        requiredFiles: ["config.json", "split.json", "tokenizer.json", "tokenizer_config.json", "head_packed.safetensors", "head_meta.json"]
+        requiredFiles: ["config.json", "split.json", "tokenizer.json", "tokenizer_config.json", "head_packed.safetensors", "head_meta.json"],
+        files: inkling2MiniFiles
     )
 
     public static func spec(for modelID: OnDeviceModelID) -> InklingCheckpointSpec {
@@ -67,40 +81,10 @@ public struct InklingCheckpointSpec: Sendable, Equatable {
         return .inkling2Mini
     }
 
-    public var treeAPIURL: URL { URL(string: "https://huggingface.co/api/models/\(repoID)/tree/\(revision)?recursive=true")! }
-
     public func resolveURL(for relativePath: String) -> URL? {
         let encoded = relativePath.split(separator: "/").compactMap { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) }.joined(separator: "/")
         return URL(string: "https://huggingface.co/\(repoID)/resolve/\(revision)/\(encoded)")
     }
-}
-
-public struct HuggingFaceTreeEntry: Codable, Sendable, Equatable {
-    public struct LFSInfo: Codable, Sendable, Equatable {
-        public let oid: String
-        public let size: Int64
-        public init(oid: String, size: Int64) { self.oid = oid; self.size = size }
-    }
-
-    public let type: String
-    public let path: String
-    public let oid: String?
-    public let size: Int64?
-    public let lfs: LFSInfo?
-
-    public init(type: String, path: String, oid: String? = nil, size: Int64? = nil, lfs: LFSInfo? = nil) {
-        self.type = type; self.path = path; self.oid = oid; self.size = size; self.lfs = lfs
-    }
-
-    public var expectedByteCount: Int64 { lfs?.size ?? size ?? 0 }
-    public var expectedSHA256: String? { lfs?.oid.lowercased() }
-    public var expectedGitBlobSHA1: String? {
-        guard lfs == nil, let raw = oid?.lowercased(), raw.count == 40,
-              raw.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }) else { return nil }
-        return raw
-    }
-    public var isJSONFile: Bool { path.lowercased().hasSuffix(".json") }
-    public var isDownloadableFile: Bool { type == "file" && !path.isEmpty && !path.hasPrefix(".") }
 }
 
 // MARK: - Download State & Progress
@@ -164,7 +148,7 @@ public enum InklingModelError: Error, LocalizedError, Sendable, Equatable {
             String(format: "Not enough free storage (%.1f GB available; at least %.1f GB required for Inkling 2 Mini).",
                    Double(available) / 1_000_000_000.0, Double(required) / 1_000_000_000.0)
         case .invalidManifestPath(let path): "Rejected unsafe checkpoint path: \(path)"
-        case .emptyManifest: "Hugging Face returned an empty checkpoint file list."
+        case .emptyManifest: "The selected folder has no checkpoint files."
         case .httpFailure(let file, let statusCode): "Download failed for \(file) (HTTP \(statusCode))."
         case .rangeResponseUnsupported(let file, let statusCode): "Parallel range download rejected HTTP \(statusCode) (expected 206 Partial Content) for \(file)."
         case .invalidContentRange(let file, let header): "Parallel range download rejected invalid Content-Range '\(header)' for \(file)."
@@ -307,39 +291,16 @@ public struct InklingModelStorage: Sendable {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Computes Git blob SHA-1 (`"blob <bytes>\0" + content`) for verifying non-LFS Hugging Face files.
-    public static func streamingGitBlobSHA1Hex(of fileURL: URL, chunkSize: Int = 1_048_576) throws -> String {
-        let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
-        let size = (attrs[.size] as? Int64) ?? 0
-        let handle = try FileHandle(forReadingFrom: fileURL)
-        defer { try? handle.close() }
-        var hasher = Insecure.SHA1()
-        hasher.update(data: Data("blob \(size)\0".utf8))
-        while true {
-            let chunk: Data? = try autoreleasepool { try handle.read(upToCount: chunkSize) }
-            guard let chunk, !chunk.isEmpty else { break }
-            hasher.update(data: chunk)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// Verifies a file matches its Hugging Face tree entry (LFS SHA-256, non-LFS Git blob SHA-1, size, and JSON validity).
-    public static func verifyDownloadedFile(at fileURL: URL, entry: HuggingFaceTreeEntry) throws {
+    /// Verifies a file has exactly its pinned size and SHA-256, and that a `.json` file parses as JSON.
+    public static func verifyDownloadedFile(at fileURL: URL, entry: InklingPinnedFile) throws {
         let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
         let actualSize = (attrs[.size] as? Int64) ?? 0
-        if entry.expectedByteCount > 0 && actualSize != entry.expectedByteCount {
-            throw InklingModelError.sizeMismatch(file: entry.path, expected: entry.expectedByteCount, actual: actualSize)
+        guard actualSize == entry.byteCount else {
+            throw InklingModelError.sizeMismatch(file: entry.path, expected: entry.byteCount, actual: actualSize)
         }
-        if let expectedSHA = entry.expectedSHA256 {
-            let actualSHA = try streamingSHA256Hex(of: fileURL)
-            guard actualSHA == expectedSHA else {
-                throw InklingModelError.checksumMismatch(file: entry.path, expected: expectedSHA, actual: actualSHA)
-            }
-        } else if let expectedBlob = entry.expectedGitBlobSHA1 {
-            let actualBlob = try streamingGitBlobSHA1Hex(of: fileURL)
-            guard actualBlob == expectedBlob else {
-                throw InklingModelError.checksumMismatch(file: entry.path, expected: expectedBlob, actual: actualBlob)
-            }
+        let actualSHA = try streamingSHA256Hex(of: fileURL)
+        guard actualSHA == entry.sha256 else {
+            throw InklingModelError.checksumMismatch(file: entry.path, expected: entry.sha256, actual: actualSHA)
         }
         if entry.isJSONFile {
             let data = try Data(contentsOf: fileURL)
@@ -619,7 +580,7 @@ public enum InklingParallelRangeDownloader {
     /// and automatically retries transient segment drops from the exact checkpointed byte offset.
     public static func download(
         url: URL,
-        entry: HuggingFaceTreeEntry,
+        entry: InklingPinnedFile,
         partURL: URL,
         totalBytes: Int64,
         segmentCount: Int = InklingParallelDownloadPlan.defaultSegmentCount,
@@ -643,14 +604,14 @@ public enum InklingParallelRangeDownloader {
                from: sidecarURL,
                filePath: entry.path,
                totalBytes: totalBytes,
-               expectedSHA256: entry.expectedSHA256
+               expectedSHA256: entry.sha256
            ) {
             plan = loaded
         } else {
             plan = InklingParallelDownloadPlan.makePlan(
                 filePath: entry.path,
                 totalBytes: totalBytes,
-                expectedSHA256: entry.expectedSHA256,
+                expectedSHA256: entry.sha256,
                 segmentCount: segmentCount
             )
             if fm.fileExists(atPath: partURL.path) { try? fm.removeItem(at: partURL) }
@@ -904,7 +865,7 @@ public actor InklingModelManager {
 
     public nonisolated let storage: InklingModelStorage
     private let injectedSession: URLSession?
-    private var lazyManifestSession: URLSession?
+    private var lazyProbeSession: URLSession?
     private var lazyDownloadSession: URLSession?
     private var lazyMeteredDownloadSession: URLSession?
     private var lazyWiFiCoordinator: BackgroundDownloadCoordinator?
@@ -966,19 +927,19 @@ public actor InklingModelManager {
         }
     }
 
-    private func ensureManifestSession() -> URLSession {
+    private func ensureProbeSession() -> URLSession {
         if let injectedSession { return injectedSession }
-        if let existing = lazyManifestSession { return existing }
-        let manifestConfig = URLSessionConfiguration.ephemeral
-        manifestConfig.httpCookieStorage = nil
-        manifestConfig.httpShouldSetCookies = false
-        manifestConfig.urlCache = nil
-        manifestConfig.waitsForConnectivity = false
-        manifestConfig.allowsExpensiveNetworkAccess = true
-        manifestConfig.allowsConstrainedNetworkAccess = true
-        manifestConfig.timeoutIntervalForRequest = 30
-        let created = URLSession(configuration: manifestConfig)
-        lazyManifestSession = created
+        if let existing = lazyProbeSession { return existing }
+        let probeConfig = URLSessionConfiguration.ephemeral
+        probeConfig.httpCookieStorage = nil
+        probeConfig.httpShouldSetCookies = false
+        probeConfig.urlCache = nil
+        probeConfig.waitsForConnectivity = false
+        probeConfig.allowsExpensiveNetworkAccess = true
+        probeConfig.allowsConstrainedNetworkAccess = true
+        probeConfig.timeoutIntervalForRequest = 30
+        let created = URLSession(configuration: probeConfig)
+        lazyProbeSession = created
         return created
     }
 
@@ -1156,7 +1117,7 @@ public actor InklingModelManager {
         isWaitingForWiFiAutoResume = false
         activeRunID = nil
         activeTask?.cancel(); activeTask = nil
-        updateState(pausedOrInstalledState(fallbackTotalBytes: 9_460_000_000))
+        updateState(pausedOrInstalledState())
     }
 
     public func deleteModel() throws {
@@ -1284,9 +1245,9 @@ public actor InklingModelManager {
         }
     }
 
-    /// Re-verifies every installed checkpoint file on disk against Hugging Face's pinned manifest.
+    /// Re-verifies every installed checkpoint file on disk against the spec's pinned sizes and SHA-256 hashes.
+    /// Uses no network, so it runs offline and in local-only mode.
     public func verifyInstalledCheckpoint() async throws -> Int {
-        guard allowedConnections != .localOnly else { throw InklingModelError.localOnlyBlocked }
         guard !state.isActive else { return 0 }
         let priorState = storage.inspectInstalledState()
         let runID = UUID()
@@ -1296,8 +1257,7 @@ public actor InklingModelManager {
             if activeRunID == runID { activeRunID = nil }
         }
         do {
-            let manifest = try await fetchManifest()
-            guard activeRunID == runID else { throw CancellationError() }
+            let manifest = storage.spec.files
             var verified = 0
             for (idx, entry) in manifest.enumerated() {
                 try Task.checkCancellation()
@@ -1321,7 +1281,7 @@ public actor InklingModelManager {
                 if Self.isIntegrityError(error) {
                     updateState(.failed(error.localizedDescription))
                 } else {
-                    // Never clobber a valid installed 9.45 GB model when offline, on cellular, or on transient network errors.
+                    // Cancellation or a file read error never clobbers a valid installed model.
                     let restored = storage.inspectInstalledState()
                     updateState(restored.isInstalled ? restored : priorState)
                 }
@@ -1344,11 +1304,11 @@ public actor InklingModelManager {
         return nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled
     }
 
-    private func pausedOrInstalledState(fallbackTotalBytes: Int64) -> InklingModelInstallState {
+    private func pausedOrInstalledState() -> InklingModelInstallState {
         let snapshot = Self.inspectInstalledOrPartialState(storage: storage)
         switch snapshot {
         case .installed, .paused: return snapshot
-        default: return .paused(downloadedBytes: 0, totalBytes: fallbackTotalBytes)
+        default: return .paused(downloadedBytes: 0, totalBytes: storage.spec.expectedTotalBytes)
         }
     }
 
@@ -1385,11 +1345,8 @@ public actor InklingModelManager {
             updateState(.checkingManifest)
             try storage.ensureModelDirectoryExcludedFromBackup()
 
-            let manifest = try await fetchManifest(allowMetered: allowMetered)
-            guard activeRunID == runID else { return }
-            guard !manifest.isEmpty else { throw InklingModelError.emptyManifest }
-
-            let totalBytes = manifest.reduce(Int64(0)) { $0 + $1.expectedByteCount }
+            let manifest = storage.spec.files
+            let totalBytes = storage.spec.expectedTotalBytes
             let existingBytes = existingInstalledBytes(for: manifest)
             let remainingBytes = max(Int64(0), totalBytes - existingBytes)
             try storage.verifyFreeSpace(requiredBytes: existingBytes == 0 ? storage.spec.minimumFreeDiskBytes : (remainingBytes + 2_000_000_000))
@@ -1400,7 +1357,7 @@ public actor InklingModelManager {
 
             var alreadyCompletedBytes: Int64 = 0
             var alreadyCompletedFiles = 0
-            var pending: [(entry: HuggingFaceTreeEntry, destination: URL)] = []
+            var pending: [(entry: InklingPinnedFile, destination: URL)] = []
 
             for entry in manifest {
                 try Task.checkCancellation()
@@ -1414,7 +1371,7 @@ public actor InklingModelManager {
                     Self.isFileAlreadyComplete(at: destination, entry: entry)
                 }.value
                 if complete {
-                    alreadyCompletedBytes += entry.expectedByteCount
+                    alreadyCompletedBytes += entry.byteCount
                     alreadyCompletedFiles += 1
                 } else {
                     pending.append((entry, destination))
@@ -1422,7 +1379,7 @@ public actor InklingModelManager {
             }
 
             guard activeRunID == runID else { return }
-            pending.sort { $0.entry.expectedByteCount > $1.entry.expectedByteCount }
+            pending.sort { $0.entry.byteCount > $1.entry.byteCount }
             let tracker = DownloadProgressTracker(
                 completedBytes: alreadyCompletedBytes, completedFiles: alreadyCompletedFiles,
                 totalBytes: totalBytes, totalFiles: manifest.count
@@ -1430,7 +1387,7 @@ public actor InklingModelManager {
             updateState(.downloading(tracker.snapshot(currentFile: pending.first?.entry.path ?? "")))
 
             let (downloadSession, coordinator) = ensureDownloadSession(allowMetered: allowMetered)
-            let manifestSession = ensureManifestSession()
+            let probeSession = ensureProbeSession()
             let storage = self.storage
             let postureProvider = self.networkPostureProvider
             let eligibilityOverride = self.isParallelRangeNetworkEligibleOverride
@@ -1459,13 +1416,13 @@ public actor InklingModelManager {
 
             // Partition large eligible weight files (1 file at a time across adaptive Range streams)
             // from smaller/standard files (bounded to adaptive concurrency for slow/constrained links).
-            var parallelEligible: [(entry: HuggingFaceTreeEntry, destination: URL)] = []
-            var standardPending: [(entry: HuggingFaceTreeEntry, destination: URL)] = []
+            var parallelEligible: [(entry: InklingPinnedFile, destination: URL)] = []
+            var standardPending: [(entry: InklingPinnedFile, destination: URL)] = []
             for item in pending {
                 if isNetworkEligible(),
                    InklingParallelDownloadPlan.isEligibleWeightFile(
                        path: item.entry.path,
-                       byteCount: item.entry.expectedByteCount,
+                       byteCount: item.entry.byteCount,
                        minimumBytes: parallelThreshold
                    ) {
                     parallelEligible.append(item)
@@ -1479,7 +1436,7 @@ public actor InklingModelManager {
                 guard allowedConnections != .localOnly else { throw InklingModelError.localOnlyBlocked }
                 try await Self.downloadAndVerifyFile(
                     entry: item.entry, destination: item.destination, session: downloadSession,
-                    manifestSession: manifestSession, coordinator: coordinator, storage: storage,
+                    probeSession: probeSession, coordinator: coordinator, storage: storage,
                     tracker: tracker, allowParallelRanges: isNetworkEligible(),
                     allowMetered: allowMetered, enforcesWiFiOnlyGate: enforcesWiFiOnlyGate,
                     isNetworkEligible: isNetworkEligible,
@@ -1495,7 +1452,7 @@ public actor InklingModelManager {
                     group.addTask {
                         try await Self.downloadAndVerifyFile(
                             entry: item.entry, destination: item.destination, session: downloadSession,
-                            manifestSession: manifestSession, coordinator: coordinator, storage: storage,
+                            probeSession: probeSession, coordinator: coordinator, storage: storage,
                             tracker: tracker, allowParallelRanges: false,
                             allowMetered: allowMetered, enforcesWiFiOnlyGate: enforcesWiFiOnlyGate,
                             isNetworkEligible: isNetworkEligible,
@@ -1522,7 +1479,7 @@ public actor InklingModelManager {
         } catch {
             guard activeRunID == runID else { return }
             if Self.isCancellationError(error) {
-                updateState(pausedOrInstalledState(fallbackTotalBytes: 9_460_000_000))
+                updateState(pausedOrInstalledState())
             } else if case InklingModelError.waitingForWiFi = error {
                 isWaitingForWiFiAutoResume = true
                 updateState(waitingForWiFiState())
@@ -1533,58 +1490,7 @@ public actor InklingModelManager {
         }
     }
 
-    public func fetchManifest(allowMetered: Bool = false) async throws -> [HuggingFaceTreeEntry] {
-        guard allowedConnections != .localOnly else { throw InklingModelError.localOnlyBlocked }
-        if let posture = networkPostureProvider?(), !posture.isOnline {
-            throw InklingModelError.offline
-        }
-        if !allowMetered && enforcesWiFiOnlyGate && !currentNetworkIsWiFiEligible() {
-            throw InklingModelError.waitingForWiFi
-        }
-        let session = ensureManifestSession()
-        var request = URLRequest(url: storage.spec.treeAPIURL)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("gzip, deflate", forHTTPHeaderField: "Accept-Encoding")
-        request.allowsExpensiveNetworkAccess = allowMetered
-        request.allowsConstrainedNetworkAccess = allowMetered
-        request.timeoutInterval = networkPostureProvider?().recommendedAPIReadTimeout ?? 20
-
-        let policy = RegentsRetryPolicy.default
-        var attempt = 0
-        while true {
-            let data: Data
-            let response: URLResponse
-            do {
-                (data, response) = try await session.data(for: request)
-            } catch {
-                if Self.isCancellationError(error) { throw CancellationError() }
-                if RegentsRetryPolicy.isOfflineError(error) { throw InklingModelError.offline }
-                if attempt < policy.maxIdempotentRetries && RegentsRetryPolicy.isTransientTransportError(error) {
-                    let delay = policy.delaySeconds(attempt: attempt)
-                    attempt += 1
-                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                    continue
-                }
-                throw error
-            }
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if (200 ..< 300).contains(status) {
-                return try RegentsJSON.decode([HuggingFaceTreeEntry].self, from: data)
-                    .filter(\.isDownloadableFile)
-                    .sorted { $0.path < $1.path }
-            }
-            if attempt < policy.maxIdempotentRetries && RegentsRetryPolicy.isTransientHTTPStatus(status) {
-                let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
-                let delay = policy.delaySeconds(attempt: attempt, retryAfterHeader: retryAfter)
-                attempt += 1
-                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                continue
-            }
-            throw InklingModelError.httpFailure(file: "tree/\(storage.spec.revision)", statusCode: status)
-        }
-    }
-
-    private func existingInstalledBytes(for manifest: [HuggingFaceTreeEntry]) -> Int64 {
+    private func existingInstalledBytes(for manifest: [InklingPinnedFile]) -> Int64 {
         let fm = FileManager.default
         return manifest.reduce(Int64(0)) { sum, entry in
             guard let url = try? storage.safeDestinationURL(for: entry.path),
@@ -1594,7 +1500,7 @@ public actor InklingModelManager {
         }
     }
 
-    private nonisolated static func isFileAlreadyComplete(at url: URL, entry: HuggingFaceTreeEntry) -> Bool {
+    private nonisolated static func isFileAlreadyComplete(at url: URL, entry: InklingPinnedFile) -> Bool {
         guard FileManager.default.fileExists(atPath: url.path) else { return false }
         do {
             try InklingModelStorage.verifyDownloadedFile(at: url, entry: entry)
@@ -1607,23 +1513,22 @@ public actor InklingModelManager {
     private nonisolated static func hasCompatibleParallelCheckpoint(
         partURL: URL,
         sidecarURL: URL,
-        entry: HuggingFaceTreeEntry
+        entry: InklingPinnedFile
     ) -> Bool {
         let fm = FileManager.default
         guard fm.fileExists(atPath: sidecarURL.path),
-              entry.expectedByteCount > 0,
               let partSize = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? Int64),
-              partSize == entry.expectedByteCount else { return false }
+              partSize == entry.byteCount else { return false }
         return InklingParallelDownloadPlan.loadCompatible(
             from: sidecarURL,
             filePath: entry.path,
-            totalBytes: entry.expectedByteCount,
-            expectedSHA256: entry.expectedSHA256
+            totalBytes: entry.byteCount,
+            expectedSHA256: entry.sha256
         ) != nil
     }
 
     private static func downloadAndVerifyFile(
-        entry: HuggingFaceTreeEntry, destination: URL, session: URLSession, manifestSession: URLSession,
+        entry: InklingPinnedFile, destination: URL, session: URLSession, probeSession: URLSession,
         coordinator: BackgroundDownloadCoordinator?, storage: InklingModelStorage,
         tracker: DownloadProgressTracker, allowParallelRanges: Bool,
         allowMetered: Bool, enforcesWiFiOnlyGate: Bool,
@@ -1651,10 +1556,10 @@ public actor InklingModelManager {
         var serverRejectedRanges = false
         if allowParallelRanges,
            InklingParallelDownloadPlan.isEligibleWeightFile(
-               path: entry.path, byteCount: entry.expectedByteCount, minimumBytes: parallelThresholdBytes
+               path: entry.path, byteCount: entry.byteCount, minimumBytes: parallelThresholdBytes
            ) {
             switch await InklingParallelRangeDownloader.probeRangeSupport(
-                url: remoteURL, expectedSize: entry.expectedByteCount, session: manifestSession, allowMetered: allowMetered
+                url: remoteURL, expectedSize: entry.byteCount, session: probeSession, allowMetered: allowMetered
             ) {
             case .supported(let confirmedBytes):
                 let onProgress: @Sendable (Int64) -> Void = { written in
@@ -1740,7 +1645,7 @@ public actor InklingModelManager {
                 request.cachePolicy = .reloadIgnoringLocalCacheData
                 request.allowsExpensiveNetworkAccess = allowMetered
                 request.allowsConstrainedNetworkAccess = allowMetered
-                if existingOffset > 0 && (entry.expectedByteCount == 0 || existingOffset < entry.expectedByteCount) {
+                if existingOffset > 0 && existingOffset < entry.byteCount {
                     request.setValue("bytes=\(existingOffset)-", forHTTPHeaderField: "Range")
                 }
 
@@ -1789,15 +1694,13 @@ public actor InklingModelManager {
             throw error
         }
 
-        let actualSize = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? Int64) ?? 0
         if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
         try fm.moveItem(at: partURL, to: destination)
         try? fm.removeItem(at: sidecarURL)
         try? fm.removeItem(at: resumeURL)
         try storage.markExcludedFromBackup(destination)
 
-        let reportedBytes = entry.expectedByteCount > 0 ? entry.expectedByteCount : actualSize
-        emitProgress(tracker.markCompleted(file: filePath, bytes: reportedBytes))
+        emitProgress(tracker.markCompleted(file: filePath, bytes: entry.byteCount))
     }
 }
 

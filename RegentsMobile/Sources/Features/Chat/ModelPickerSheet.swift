@@ -286,7 +286,7 @@ struct ModelPickerSheet: View {
                 .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess).frame(maxWidth: .infinity, alignment: .leading)
             InklingWarmUpControl(modelID: modelID).buttonStyle(.bordered).controlSize(.small)
         case .checkingManifest:
-            HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Checking Hugging Face manifest…").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) }
+            HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text("Checking files…").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted) }
         case .downloading(let progress):
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 ProgressView(value: progress.fractionCompleted).regentAccentTint()

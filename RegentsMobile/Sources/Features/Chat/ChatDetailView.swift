@@ -650,7 +650,7 @@ private struct OnDeviceDownloadBanner: View {
             case .checkingManifest:
                 HStack(spacing: RegentSpacing.compact) {
                     ProgressView().controlSize(.small)
-                    Text("Checking Hugging Face manifest…").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                    Text("Checking files…").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
                 }
             case .verifying(let file, let completed, let total):
                 HStack(spacing: RegentSpacing.compact) {

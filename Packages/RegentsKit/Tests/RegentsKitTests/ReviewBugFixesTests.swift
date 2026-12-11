@@ -337,21 +337,30 @@ struct ReviewBugFixesTests {
         defer { try? fm.removeItem(at: tempRoot) }
         try fm.createDirectory(at: sourceDir, withIntermediateDirectories: true)
 
-        let spec = InklingCheckpointSpec(
-            repoID: "test/repo", revision: "main", localFolderName: "test-model",
-            minimumFreeDiskBytes: 1_024,
-            requiredFiles: ["config.json", "head_packed.safetensors"]
-        )
-        let manager = InklingModelManager(storage: InklingModelStorage(baseDirectory: destBase, spec: spec))
-
-        // 1. Corrupt JSON must be rejected before writing
-        try Data("{broken json".utf8).write(to: sourceDir.appending(path: "config.json"))
+        let validConfig = Data("{\"model_type\":\"inkling\"}".utf8)
         var validSafetensors = Data()
         let header = Data("{\"w\":{\"dtype\":\"F16\",\"shape\":[1],\"data_offsets\":[0,2]}}".utf8)
         var lenLE = UInt64(header.count).littleEndian
         validSafetensors.append(Data(bytes: &lenLE, count: 8))
         validSafetensors.append(header)
         validSafetensors.append(Data([0x00, 0x00]))
+
+        let spec = InklingCheckpointSpec(
+            repoID: "test/repo", revision: "main", localFolderName: "test-model",
+            minimumFreeDiskBytes: 1_024,
+            requiredFiles: ["config.json", "head_packed.safetensors"],
+            files: [("config.json", validConfig), ("head_packed.safetensors", validSafetensors)].map { path, data in
+                InklingPinnedFile(
+                    path: path,
+                    byteCount: Int64(data.count),
+                    sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                )
+            }
+        )
+        let manager = InklingModelManager(storage: InklingModelStorage(baseDirectory: destBase, spec: spec))
+
+        // 1. Corrupt JSON must be rejected before writing
+        try Data("{broken json".utf8).write(to: sourceDir.appending(path: "config.json"))
         try validSafetensors.write(to: sourceDir.appending(path: "head_packed.safetensors"))
 
         await #expect(throws: InklingModelError.self) {
@@ -360,7 +369,7 @@ struct ReviewBugFixesTests {
         #expect(!(await manager.currentState().isInstalled))
 
         // 2. Fix JSON, break safetensors header length -> must be rejected
-        try Data("{\"model_type\":\"inkling\"}".utf8).write(to: sourceDir.appending(path: "config.json"))
+        try validConfig.write(to: sourceDir.appending(path: "config.json"))
         try Data([0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7B, 0x7D]).write(to: sourceDir.appending(path: "head_packed.safetensors"))
         await #expect(throws: InklingModelError.self) {
             try await manager.importLocalDirectory(from: sourceDir)
