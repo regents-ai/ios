@@ -17,7 +17,7 @@ struct WorkTabView: View {
 
         var title: String {
             switch self {
-            case .pauseApps: "Stop CloakDoor Connected Apps?"
+            case .pauseApps: "Stop Cloak Incognito?"
             case .lockLocalOnly: "Lock Desktop to Local Only?"
             case .cancelTask: "Cancel Taskmarket Job?"
             }
@@ -972,7 +972,7 @@ struct WorkTabView: View {
             VStack(alignment: .leading, spacing: 0) {
                 RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
                     VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                        Text("CloakDoor Connected Apps")
+                        Text("Cloak Incognito")
                             .font(.regentSemiBold(15, relativeTo: .callout))
                             .foregroundStyle(Color.regentChrome)
                         Text(control.appsPaused ? "Paused · \(appsCountLabel) blocked" : "Running · \(appsCountLabel) · \(control.securityProfile.label)")

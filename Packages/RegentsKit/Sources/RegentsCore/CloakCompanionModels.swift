@@ -915,7 +915,7 @@ public struct CloakThreadHandoffState: Sendable, Equatable {
     }
 }
 
-// MARK: - Remote Desktop Control & Idle Earn (CloakDoor Pause, Darkbloom/Antseed, Emergency Lock)
+// MARK: - Remote Desktop Control & Idle Earn (Cloak Incognito Pause, Darkbloom/Antseed, Emergency Lock)
 
 public struct CloakEarnProviderStatus: Codable, Identifiable, Sendable, Equatable {
     public let id, name, status: String

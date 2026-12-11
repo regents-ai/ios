@@ -104,7 +104,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         case .requests:
             "Every agent payment request waits here inside Agents for your explicit human review and Face ID Slide-to-Sign."
         case .work:
-            "Remotely monitor and control Darkbloom, Antseed, Taskmarket, and CloakDoor guardrails on your paired laptop."
+            "Remotely monitor and control Darkbloom, Antseed, Taskmarket, and Cloak Incognito guardrails on your paired laptop."
         case .controlDeck:
             "Inspect on-device RAM/GPU telemetry, manage Inkling weights, and control your paired Cloak Desktop."
         case .settings:
@@ -173,7 +173,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         case .controlDeck:
             [
                 .init(id: "deck-weights", symbol: "arrow.down.circle", title: "Resumable Inkling Downloads", detail: "Downloads use 4-way parallel HTTP ranges with SHA-256 verification and Wait-for-Wi-Fi protection by default."),
-                .init(id: "deck-cloak", symbol: "laptopcomputer.and.iphone", title: "Cloak Desktop Pairing", detail: "Pair macOS, Windows, or Linux Cloak over Bonjour LAN with automatic Tailscale failover to stream desktop models and pause CloakDoor apps."),
+                .init(id: "deck-cloak", symbol: "laptopcomputer.and.iphone", title: "Cloak Desktop Pairing", detail: "Pair macOS, Windows, or Linux Cloak over Bonjour LAN with automatic Tailscale failover to stream desktop models and pause Cloak Incognito apps."),
                 .init(id: "deck-lock", symbol: "lock.fill", title: "One-Way Local-Only Lock", detail: "Emergency lock forces your paired Cloak Desktop to Local Only; re-enabling cloud requires physical confirmation on the desktop."),
             ]
         case .settings:

@@ -34,7 +34,7 @@ struct CloakControlDeckSheet: View {
         var title: String {
             switch self {
             case .lockLocalOnly: "Lock Desktop to Local Only?"
-            case .pauseApps: "Stop CloakDoor Connected Apps?"
+            case .pauseApps: "Stop Cloak Incognito?"
             case .disconnectDesktop: "Disconnect Paired Desktop?"
             }
         }
@@ -327,7 +327,7 @@ struct CloakControlDeckSheet: View {
             RegentSection {
                 RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
                     VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                        Text("CloakDoor Connected Apps").font(.regentSemiBold(14, relativeTo: .subheadline)).foregroundStyle(.regentText)
+                        Text("Cloak Incognito").font(.regentSemiBold(14, relativeTo: .subheadline)).foregroundStyle(.regentText)
                         let appsCountLabel = control.connectedAppCount == 1 ? "1 app" : "\(control.connectedAppCount) apps"
                         Text(control.appsPaused ? "Paused · \(appsCountLabel) blocked" : "Running · \(appsCountLabel) · \(control.securityProfile.label)")
                             .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(control.appsPaused ? Color.regentWarning : Color.regentTextMuted)
@@ -397,7 +397,7 @@ struct CloakControlDeckSheet: View {
             } header: {
                 Text("Remote Controls & Idle Earn")
             } footer: {
-                Text("Pause CloakDoor coding agents, start or stop idle compute earning (Darkbloom & Antseed), or lock desktop strictly to Local Only. Mobile can never weaken desktop security.")
+                Text("Pause Cloak Incognito coding agents, start or stop idle compute earning (Darkbloom & Antseed), or lock desktop strictly to Local Only. Mobile can never weaken desktop security.")
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

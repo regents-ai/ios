@@ -519,7 +519,7 @@ struct CloakCompanionTests {
         #expect(jsonInvite.deviceName == "Ubuntu Box")
     }
 
-    @Test("CloakRemoteControlStatus decodes CloakDoor + Darkbloom/Antseed JSON, verifies HMAC, and enforces cross-platform redaction")
+    @Test("CloakRemoteControlStatus decodes Cloak Incognito + Darkbloom/Antseed JSON, verifies HMAC, and enforces cross-platform redaction")
     func remoteControlStatusDecodingAndRedaction() throws {
         let json = """
         {

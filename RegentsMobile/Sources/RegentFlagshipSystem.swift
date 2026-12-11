@@ -246,20 +246,20 @@ struct RegentCommandPaletteSheet: View {
         if model.cloak.isPairedAndConfirmed, let control = model.cloak.controlStatus {
             entries.insert(.init(
                 id: "toggle-cloak-apps",
-                title: control.appsPaused ? "Start CloakDoor Connected Apps" : "Stop CloakDoor Connected Apps",
+                title: control.appsPaused ? "Start Cloak Incognito" : "Stop Cloak Incognito",
                 subtitle: "\(model.cloak.pairedDeviceName) · \(control.appsPaused ? "Currently paused" : "Currently running")",
                 symbol: control.appsPaused ? "play.circle.fill" : "pause.circle.fill", shortcutBadge: nil,
-                keywords: ["cloak", "cloakdoor", "pause", "stop", "start", "kill", "agents", "desktop"],
+                keywords: ["cloak", "incognito", "pause", "stop", "start", "kill", "agents", "desktop"],
                 accent: control.appsPaused ? Color.regentSuccess : Color.regentWarning
             ) {
                 let nextPaused = !control.appsPaused
                 Task {
                     do {
                         _ = try await model.cloak.setAppsPaused(nextPaused)
-                        router.showToast(nextPaused ? "CloakDoor apps paused." : "CloakDoor apps started.")
+                        router.showToast(nextPaused ? "Cloak Incognito apps paused." : "Cloak Incognito apps started.")
                     } catch {
                         RegentHapticEngine.shared.playCancelSnapBack()
-                        router.errorMessage = "Could not update CloakDoor: \(error.localizedDescription)"
+                        router.errorMessage = "Could not update Cloak Incognito: \(error.localizedDescription)"
                     }
                 }
             }, at: 3)

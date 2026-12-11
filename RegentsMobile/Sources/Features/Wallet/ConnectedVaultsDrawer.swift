@@ -82,7 +82,7 @@ struct ConnectedVaultsDrawer: View {
             } trailing: { cloakRouteBadge }
 
             if !transport.isPairedAndConfirmed {
-                Text("Pair Cloak Desktop (macOS, Windows, or Linux) to monitor local wallets, control CloakDoor & idle earn, refill over Base USDC, and co-sign with Face ID.")
+                Text("Pair Cloak Desktop (macOS, Windows, or Linux) to monitor local wallets, control Cloak Incognito & idle earn, refill over Base USDC, and co-sign with Face ID.")
                     .font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
                 Button("Pair Cloak Desktop & Web") { router.present(.trioSetup) }.buttonStyle(RegentSecondaryButtonStyle())
             } else {
@@ -92,7 +92,7 @@ struct ConnectedVaultsDrawer: View {
                         HStack(spacing: RegentSpacing.xs) {
                             Image(systemName: control.appsPaused ? "pause.circle.fill" : "bolt.shield.fill")
                                 .font(.regentIconSmallBold).foregroundStyle(control.appsPaused ? Color.regentWarning : Color.regentSuccess)
-                            Text(serving.map { "\(control.appsPaused ? "Apps Paused" : "CloakDoor On") · \($0.name) Serving" } ?? (control.appsPaused ? "CloakDoor Paused" : "CloakDoor Running"))
+                            Text(serving.map { "\(control.appsPaused ? "Apps Paused" : "Cloak Incognito On") · \($0.name) Serving" } ?? (control.appsPaused ? "Cloak Incognito Paused" : "Cloak Incognito Running"))
                                 .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentChrome).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         }
                     } trailing: {
@@ -105,10 +105,10 @@ struct ConnectedVaultsDrawer: View {
                                 do {
                                     _ = try await transport.setAppsPaused(nextPaused)
                                     RegentHapticEngine.shared.playPrivacyToggle()
-                                    router.showToast(nextPaused ? "CloakDoor apps paused." : "CloakDoor apps started.")
+                                    router.showToast(nextPaused ? "Cloak Incognito apps paused." : "Cloak Incognito apps started.")
                                 } catch {
                                     RegentHapticEngine.shared.playCancelSnapBack()
-                                    router.errorMessage = "Could not update CloakDoor: \(error.localizedDescription)"
+                                    router.errorMessage = "Could not update Cloak Incognito: \(error.localizedDescription)"
                                 }
                             }
                         } label: {
