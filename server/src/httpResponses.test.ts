@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { errorEnvelope } from './httpResponses.js';
+import express from 'express';
+
+import { errorEnvelope, sendError } from './httpResponses.js';
 
 test('errorEnvelope returns the mobile product error shape', () => {
   assert.deepEqual(
@@ -18,4 +20,30 @@ test('errorEnvelope returns the mobile product error shape', () => {
       },
     }
   );
+});
+
+test('sendError reports the full address of a route mounted under a prefix', async () => {
+  const app = express();
+  app.use('/agent', (_req, res) => {
+    sendError(res, 429, 'RateLimited', 'Try again shortly.');
+  });
+  app.get('/mobile/regents', (_req, res) => {
+    sendError(res, 400, 'BadRequest', 'Choose a Regent first.');
+  });
+
+  const server = app.listen(0);
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const origin = `http://127.0.0.1:${address.port}`;
+
+    const prefixed = await fetch(`${origin}/agent/pair?code=1`);
+    assert.equal(prefixed.status, 429);
+    assert.equal((await prefixed.json()).error.path, '/agent/pair');
+
+    const direct = await fetch(`${origin}/mobile/regents`);
+    assert.equal((await direct.json()).error.path, '/mobile/regents');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

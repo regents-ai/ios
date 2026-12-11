@@ -41,5 +41,5 @@ export function sendError(res: Response, statusCode: number, code: string, messa
 
   return res
     .status(statusCode)
-    .json(errorEnvelope(statusCode, res.req.path, requestId, code, message));
+    .json(errorEnvelope(statusCode, res.req.baseUrl + res.req.path, requestId, code, message));
 }
