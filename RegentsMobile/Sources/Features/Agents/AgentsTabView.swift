@@ -146,7 +146,7 @@ struct AgentsTabView: View {
                 // Yukon 2-column mineral bento for Cloak Desktop & Approved Folders
                 Section {
                     desktopAndFoldersBento
-                        .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.xs, trailing: RegentSpacing.md))
+                        .listRowInsets(RegentListInsets.padded)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
@@ -161,7 +161,7 @@ struct AgentsTabView: View {
                             Label("Base USDC balances are temporarily unavailable; showing cached agent list.", systemImage: "exclamationmark.triangle")
                                 .font(.regentBody(12)).foregroundStyle(Color.regentWarning)
                                 .regentCard(padding: RegentSpacing.cardInset)
-                                .listRowInsets(EdgeInsets(top: RegentSpacing.xxs, leading: RegentSpacing.md, bottom: RegentSpacing.xxs, trailing: RegentSpacing.md))
+                                .listRowInsets(RegentListInsets.compact)
                                 .listRowBackground(Color.clear)
                                 .listRowSeparator(.hidden)
                         }
@@ -169,7 +169,7 @@ struct AgentsTabView: View {
 
                     Section {
                         agentsSwarmSummaryTile
-                            .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.xs, trailing: RegentSpacing.md))
+                            .listRowInsets(RegentListInsets.padded)
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
 
@@ -184,7 +184,7 @@ struct AgentsTabView: View {
                                 onRemove: { agentToRemove = agent }
                             )
                             .equatable()
-                            .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.xs, trailing: RegentSpacing.md))
+                            .listRowInsets(RegentListInsets.padded)
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                         }
@@ -201,7 +201,7 @@ struct AgentsTabView: View {
                 } else {
                     Section {
                         tweetWriterComingSoonRow
-                            .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.md, trailing: RegentSpacing.md))
+                            .listRowInsets(RegentListInsets.sectionEnd)
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                     } header: {
@@ -327,7 +327,7 @@ struct AgentsTabView: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            let totalTrailing = VStack(alignment: .trailing, spacing: 1) {
+            let totalTrailing = VStack(alignment: .trailing, spacing: RegentSpacing.hairline) {
                 Text(totalAgentsUSDCDisplay)
                     .font(.regentNumeral(18, relativeTo: .headline))
                     .monospacedDigit()
@@ -362,7 +362,7 @@ struct AgentsTabView: View {
                     totalLeading
                 }
             }
-            Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+            Rectangle().fill(Color.yukonMineralRule).frame(height: RegentSpacing.hairline)
             RegentAdaptiveRow(alignment: .firstTextBaseline, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xxxs) {
                 Text("Owner-guarded Base spend limits")
                     .font(.regentBody(12, relativeTo: .caption))
@@ -405,7 +405,7 @@ struct AgentsTabView: View {
         .padding(RegentSpacing.content)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.regentSurfaceMuted, in: shape)
-        .overlay(shape.strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4])).foregroundStyle(Color.regentBorder))
+        .overlay(shape.strokeBorder(style: StrokeStyle(lineWidth: RegentSpacing.hairline, dash: [5, 4])).foregroundStyle(Color.regentBorder))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Tweet Writer, coming soon. Trains a personal writing model from your best posts so your local AI writes in your exact voice on-device. Payments are not live yet.")
     }
@@ -470,7 +470,7 @@ private struct AgentRowView: View, Equatable {
         HStack(alignment: .top, spacing: RegentSpacing.compact) {
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 HStack(alignment: .top, spacing: RegentSpacing.content) {
-                    if !typeSize.isAccessibilitySize { rankLabel.padding(.top, 3) }
+                    if !typeSize.isAccessibilitySize { rankLabel.padding(.top, RegentSpacing.pillInset) }
                     VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
                         if typeSize.isAccessibilitySize { rankLabel }
                         Text(agent.name)

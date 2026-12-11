@@ -155,7 +155,7 @@ struct RegentApprovalSheet: View {
                 Text(r.verifiedDisplayAmount).font(.regentNumeral(38, relativeTo: .largeTitle)).tracking(-0.8).monospacedDigit()
                     .foregroundStyle(Color.yukonOnMineral).lineLimit(1).minimumScaleFactor(0.5).accessibilityLabel("Amount \(r.verifiedDisplayAmount)")
                 Text(r.summary).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.yukonOnMineralMuted).fixedSize(horizontal: false, vertical: true)
-                Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+                Rectangle().fill(Color.yukonMineralRule).frame(height: RegentSpacing.hairline)
                 statusPill(expired: expired, onMineral: true)
             }.frame(maxWidth: .infinity, alignment: .leading).yukonMineralCard(mineralTone, padding: RegentSpacing.md)
         }
@@ -184,7 +184,7 @@ struct RegentApprovalSheet: View {
             Circle().fill(onMineral ? Color.yukonSpark : tone).frame(width: 6, height: 6)
             Text(label).font(.regentMono(12, relativeTo: .caption)).foregroundStyle(onMineral ? Color.yukonOnMineral : tone).monospacedDigit()
         }.padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.xs)
-            .background(onMineral ? Color.white.opacity(0.18) : Color.regentTintFill(tone), in: Capsule()).accessibilityElement(children: .combine)
+            .background(onMineral ? Color.yukonMineralRule : Color.regentTintFill(tone), in: Capsule()).accessibilityElement(children: .combine)
     }
 
     private func nonEmpty(_ s: String?) -> String? {

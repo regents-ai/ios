@@ -213,6 +213,10 @@ extension Color {
     static let regentTextMuted = adaptive(light: 0x5E5B57, dark: 0xA6A29C)
     /// Crisp architectural 1px border (#141312 @ 9% on paper; #FFFFFF @ 10% in Obsidian).
     static let regentBorder = adaptive(light: 0x141312, lightAlpha: 0.09, dark: 0xFFFFFF, darkAlpha: 0.10)
+    static let regentDraftingDot = adaptive(light: 0x000000, lightAlpha: 0.045, dark: 0xFFFFFF, darkAlpha: 0.055)
+    static let regentComposerShadow = Color.black.opacity(0.05)
+    static let regentChartBaseline = regentBorder.opacity(0.65)
+    static let regentChartBackground = regentSurfaceMuted.opacity(0.6)
     /// Primary ink & solid primary button fill (#111113 carbon on paper; #F7F5F2 in Obsidian).
     static let regentChrome = adaptive(light: 0x111113, dark: 0xF7F5F2)
     /// Foreground on primary chrome button (#FFFFFF on carbon; #121214 on light obsidian chrome).
@@ -236,6 +240,14 @@ extension Color {
     static let yukonOnMineralMuted = Color.white.opacity(0.76)
     static let yukonOnMineralSubtle = Color.white.opacity(0.56)
     static let yukonMineralRule = Color.white.opacity(0.18)
+    static let yukonMineralFill = yukonOnMineral.opacity(0.16)
+    static let yukonMineralRecess = yukonOnMineral.opacity(0.10)
+    static let yukonMineralSelected = yukonOnMineral.opacity(0.20)
+
+    // Status dots on mineral cards keep their contrast in both appearances.
+    static let yukonLive = Color(red: 0.25, green: 0.85, blue: 0.62)
+    static let yukonCritical = Color(red: 1.0, green: 0.36, blue: 0.44)
+    static let yukonInactive = yukonOnMineral.opacity(RegentOpacity.disabledControl)
 
     static func regentTintFill(_ tone: Color) -> Color { tone.opacity(RegentOpacity.tintFill) }
 }
@@ -260,6 +272,7 @@ extension Font {
     static let regentIconMicro = Font.caption2, regentIconMicroMedium = Font.caption2.weight(.medium), regentIconMicroBold = Font.caption2.weight(.semibold)
     static let regentIconSmall = Font.caption, regentIconSmallMedium = Font.caption.weight(.medium), regentIconSmallBold = Font.caption.weight(.semibold)
     static let regentIconMedium = Font.callout.weight(.medium), regentIconAction = Font.system(size: 17, weight: .semibold), regentIconLarge = Font.title3
+    static let regentIconHero = Font.system(size: 30, weight: .semibold)
 }
 
 private struct RegentEyebrowStyle: ViewModifier {
@@ -468,6 +481,9 @@ enum RegentSpacing {
 }
 enum RegentListInsets {
     static let standard = EdgeInsets(top: 0, leading: RegentSpacing.md, bottom: 0, trailing: RegentSpacing.md)
+    static let padded = EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.xs, trailing: RegentSpacing.md)
+    static let compact = EdgeInsets(top: RegentSpacing.xxs, leading: RegentSpacing.md, bottom: RegentSpacing.xxs, trailing: RegentSpacing.md)
+    static let sectionEnd = EdgeInsets(top: RegentSpacing.xs, leading: RegentSpacing.md, bottom: RegentSpacing.md, trailing: RegentSpacing.md)
     static let trailingAction = EdgeInsets(top: 0, leading: RegentSpacing.md, bottom: 0, trailing: RegentSpacing.compact)
     static let buttonRow = EdgeInsets(top: RegentSpacing.xs, leading: 0, bottom: RegentSpacing.xs, trailing: 0)
 }

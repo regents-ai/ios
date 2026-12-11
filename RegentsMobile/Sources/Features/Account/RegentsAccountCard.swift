@@ -17,7 +17,7 @@ struct RegentsAccountCard: View {
                 if !compact, let shortAddress = summary.shortPrimarySmartAccount, let fullAddress = summary.primarySmartAccount {
                     addressStrip(shortAddress: shortAddress, fullAddress: fullAddress)
                 }
-                Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+                Rectangle().fill(Color.yukonMineralRule).frame(height: RegentSpacing.hairline)
                 footerStatsRow(summary: summary)
             } else if isLoading {
                 HStack(spacing: RegentSpacing.compact) {
@@ -41,7 +41,7 @@ struct RegentsAccountCard: View {
 
     private var headerRow: some View {
         let avatar = ZStack {
-            RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous).fill(Color.white.opacity(0.14)).frame(width: 40, height: 40)
+            RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous).fill(Color.yukonMineralFill).frame(width: 40, height: 40)
             RegentEmblem().fill(Color.yukonOnMineral).frame(width: 20, height: 12)
         }.accessibilityHidden(true)
 
@@ -96,10 +96,10 @@ struct RegentsAccountCard: View {
     private func keyfleetPill(badge: KeyfleetKeyBadge?) -> some View {
         let verified = badge?.verified == true
         return HStack(spacing: RegentSpacing.xxs) {
-            Circle().fill(verified ? Color.yukonSpark : Color.white.opacity(0.4)).frame(width: 5, height: 5)
+            Circle().fill(verified ? Color.yukonSpark : Color.yukonInactive).frame(width: 5, height: 5)
             Text(verified ? (badge?.label ?? "Keyfleet Key") : "Keyfleet Unlinked").font(.regentMono(11, relativeTo: .caption2)).lineLimit(1)
         }.foregroundStyle(Color.yukonOnMineral).padding(.horizontal, RegentSpacing.sm).padding(.vertical, RegentSpacing.xs)
-            .background(Color.white.opacity(verified ? 0.20 : 0.12), in: Capsule())
+            .background(verified ? Color.yukonMineralSelected : Color.regentTintFill(.yukonOnMineral), in: Capsule())
             .accessibilityLabel(verified ? "Keyfleet Key verified: \(badge?.label ?? "Active")" : "Keyfleet Key not linked")
     }
 

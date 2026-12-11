@@ -134,7 +134,7 @@ struct AgentRequestsContentView: View {
                     .foregroundStyle(Color.yukonOnMineralMuted)
                     .fixedSize()
             }
-            Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+            Rectangle().fill(Color.yukonMineralRule).frame(height: RegentSpacing.hairline)
             RegentAdaptiveRow(alignment: .firstTextBaseline, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xxxs) {
                 Text(waitingRequests.count == 1 ? "1 request awaiting \(RegentBiometricGate.hardwareLabel)" : "\(waitingRequests.count) requests awaiting \(RegentBiometricGate.hardwareLabel)")
                     .font(.regentBody(12, relativeTo: .caption))

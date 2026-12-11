@@ -375,7 +375,7 @@ final class WalletStore {
             isUsingOfflineCache = false
             persistOfflineSnapshot()
             onSyncWidgets?()
-        } catch let apiError as RegentsAPIError where apiError.isConnectivityError && (silentOnConnectivity || portfolio != nil) {
+        } catch let apiError where apiError.isConnectivityError && (silentOnConnectivity || portfolio != nil) {
             Self.logger.debug("Portfolio refresh deferred while offline/slow: \(apiError.localizedDescription, privacy: .public)")
         } catch {
             guard state.sessionEpoch == epoch, session == owner else { return }
@@ -436,7 +436,7 @@ final class WalletStore {
             paymentRequests = result; requestsLoadState = .loaded; persistOfflineSnapshot(); onSyncWidgets?()
             router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
             await reconcilePendingPaymentRequestSubmissions(epoch: epoch)
-        } catch let apiError as RegentsAPIError where apiError.isConnectivityError && (silentOnConnectivity || !paymentRequests.isEmpty) {
+        } catch let apiError where apiError.isConnectivityError && (silentOnConnectivity || !paymentRequests.isEmpty) {
             guard state.sessionEpoch == epoch, session?.privyUserID == userID, state.latestRequestsRefresh == refreshID else { return }
             if !paymentRequests.isEmpty {
                 requestsLoadState = .loaded

@@ -23,19 +23,16 @@ extension View {
 
 /// Ultra-subtle architectural dot matrix on warm stone paper (0fps idle overhead, no glowing neon blobs).
 private struct YukonDraftingField: View {
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
         ZStack {
             Color.regentBg
             Canvas { ctx, size in
                 let step: CGFloat = 24
-                let dotColor = colorScheme == .dark ? Color.white.opacity(0.055) : Color.black.opacity(0.045)
                 var y: CGFloat = 12
                 while y < size.height {
                     var x: CGFloat = 12
                     while x < size.width {
-                        ctx.fill(Path(ellipseIn: CGRect(x: x - 0.85, y: y - 0.85, width: 1.7, height: 1.7)), with: .color(dotColor))
+                        ctx.fill(Path(ellipseIn: CGRect(x: x - 0.85, y: y - 0.85, width: 1.7, height: 1.7)), with: .color(.regentDraftingDot))
                         x += step
                     }
                     y += step

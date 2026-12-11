@@ -62,11 +62,11 @@ struct RegentPrivacyCurtainView: View {
                 Spacer()
                 ZStack {
                     RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous)
-                        .fill(Color.white.opacity(0.10))
-                        .overlay(RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous).strokeBorder(Color.yukonMineralRule, lineWidth: 1))
+                        .fill(Color.yukonMineralRecess)
+                        .overlay(RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous).strokeBorder(Color.yukonMineralRule, lineWidth: RegentSpacing.hairline))
                         .frame(width: 84, height: 84)
                     Image(systemName: isLocked ? RegentBiometricGate.hardwareSymbol : "lock.shield.fill")
-                        .font(.system(size: 30, weight: .semibold)).foregroundStyle(Color.yukonOnMineral)
+                        .font(.regentIconHero).foregroundStyle(Color.yukonOnMineral)
                         .dynamicTypeSize(...DynamicTypeSize.xxLarge).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 }
                 VStack(spacing: RegentSpacing.xs) {
@@ -121,7 +121,7 @@ struct RegentOfflineStatusPill: View {
             }
         }.padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.xs)
             .background(Color.regentSurface, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: RegentSpacing.hairline))
             .accessibilityElement(children: .combine)
     }
 }
@@ -159,7 +159,7 @@ struct RegentConnectionBanner: View {
             .padding(.horizontal, RegentSpacing.cardInset)
             .padding(.vertical, RegentSpacing.xs)
             .background(Color.regentSurface, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: RegentSpacing.hairline))
             .accessibilityElement(children: .combine)
         }
     }

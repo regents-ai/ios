@@ -92,7 +92,7 @@ struct ChatTabView: View {
                         .font(.regentSemiBold(14, relativeTo: .callout)).foregroundStyle(Color.regentChrome)
                         .padding(.horizontal, RegentSpacing.content).padding(.vertical, RegentSpacing.xs)
                         .background(Color.regentSurface, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: 1))
+                        .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: RegentSpacing.hairline))
                     }
                     .buttonStyle(RegentPressScaleButtonStyle()).disabled(chat.activeThread == nil || chat.streamingThreadID == chat.activeThread?.id)
                     .accessibilityLabel("Choose model, \(modelTitle)").accessibilityValue(localEffort.map { "\($0.label) reasoning" } ?? "")

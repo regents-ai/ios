@@ -326,11 +326,11 @@ struct DarkbloomMonitorDetailView: View {
         }
         let healthLabel = health?.label ?? provider?.statusLabel ?? "Connecting"
         let dotColor: Color = switch health?.severity {
-        case .live: Color(red: 0.25, green: 0.85, blue: 0.62)
+        case .live: Color.yukonLive
         case .attention: Color.yukonSpark
         case .working: Color.yukonSpark
-        case .offline: Color.white.opacity(0.45)
-        case nil: (provider?.isServing == true ? Color(red: 0.25, green: 0.85, blue: 0.62) : Color.white.opacity(0.45))
+        case .offline: Color.yukonInactive
+        case nil: (provider?.isServing == true ? Color.yukonLive : Color.yukonInactive)
         }
         let activeTPS = monitor?.tokensPerSecond
         let peakTPS = tpsSeries.max() ?? activeTPS
@@ -364,7 +364,7 @@ struct DarkbloomMonitorDetailView: View {
                 }
                 .padding(.horizontal, RegentSpacing.compact)
                 .padding(.vertical, RegentSpacing.xxs)
-                .background(Color.white.opacity(0.18), in: Capsule())
+                .background(Color.yukonMineralRule, in: Capsule())
             }
 
             YukonTelemetryGraphic(motif: .steppedCurve(curvePoints), height: 42)
@@ -404,7 +404,7 @@ struct DarkbloomMonitorDetailView: View {
                 }
             }
 
-            Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+            Rectangle().fill(Color.yukonMineralRule).frame(height: RegentSpacing.hairline)
 
             let statsCols = typeSize.isAccessibilitySize
                 ? [GridItem(.flexible())]
@@ -460,11 +460,11 @@ struct DarkbloomMonitorDetailView: View {
                     }
                     .foregroundStyle(Color.yukonOnMineral)
                     .frame(maxWidth: .infinity, minHeight: 42)
-                    .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                    .background(Color.yukonMineralRule, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                 }
                 .buttonStyle(RegentPressScaleButtonStyle())
                 .disabled(disabled)
-                .opacity(disabled ? 0.5 : 1)
+                .opacity(disabled ? RegentOpacity.disabledControl : 1)
                 .padding(.top, RegentSpacing.xxs)
             }
         }
@@ -473,7 +473,7 @@ struct DarkbloomMonitorDetailView: View {
     }
 
     private func heroStat(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
             Text(label)
                 .font(.regentMono(10, relativeTo: .caption2))
                 .foregroundStyle(Color.yukonOnMineralSubtle)
@@ -823,7 +823,7 @@ private struct DarkbloomSurfaceSparkline: View {
             var baseline = Path()
             baseline.move(to: CGPoint(x: 3, y: size.height - 2))
             baseline.addLine(to: CGPoint(x: size.width - 3, y: size.height - 2))
-            ctx.stroke(baseline, with: .color(Color.regentBorder.opacity(0.65)), lineWidth: 1)
+            ctx.stroke(baseline, with: .color(Color.regentChartBaseline), lineWidth: RegentSpacing.hairline)
 
             var line = Path()
             line.move(to: coords[0])
@@ -838,7 +838,7 @@ private struct DarkbloomSurfaceSparkline: View {
             ctx.fill(
                 fill,
                 with: .linearGradient(
-                    Gradient(colors: [tone.opacity(0.20), tone.opacity(0.02)]),
+                    Gradient(colors: [tone.opacity(RegentOpacity.sparklineArea), .clear]),
                     startPoint: CGPoint(x: 0, y: 0),
                     endPoint: CGPoint(x: 0, y: size.height)
                 )
@@ -853,7 +853,7 @@ private struct DarkbloomSurfaceSparkline: View {
             }
         }
         .padding(.horizontal, RegentSpacing.xxs)
-        .background(Color.regentSurfaceMuted.opacity(0.6), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+        .background(Color.regentChartBackground, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
     }
 }
 

@@ -176,9 +176,9 @@ struct CloakControlDeckSheet: View {
                 } trailing: {
                     HStack(spacing: RegentSpacing.xs) {
                         let dotColor: Color = switch snap.thermalLabel {
-                        case "Nominal": Color(red: 0.25, green: 0.85, blue: 0.62)
+                        case "Nominal": Color.yukonLive
                         case "Fair", "Warm": Color.yukonSpark
-                        default: Color(red: 1.0, green: 0.36, blue: 0.44)
+                        default: Color.yukonCritical
                         }
                         Circle().fill(dotColor).frame(width: 6, height: 6)
                         Text(snap.thermalLabel)
@@ -189,7 +189,7 @@ struct CloakControlDeckSheet: View {
                     }
                     .padding(.horizontal, RegentSpacing.compact)
                     .padding(.vertical, RegentSpacing.xxs)
-                    .background(Color.white.opacity(0.16), in: Capsule())
+                    .background(Color.yukonMineralFill, in: Capsule())
                 }
                 ViewThatFits(in: .horizontal) { HStack(spacing: RegentSpacing.md) { memoryGauge; telemetryReadings }; VStack(spacing: RegentSpacing.md) { memoryGauge; telemetryReadings } }.frame(maxWidth: .infinity)
                 if chat.telemetryHistory.count >= 2 { RuntimeTelemetrySparkline(points: chat.telemetryHistory) }
@@ -201,14 +201,14 @@ struct CloakControlDeckSheet: View {
                                 .font(.regentSemiBold(13, relativeTo: .footnote))
                                 .foregroundStyle(Color.yukonOnMineral)
                                 .frame(maxWidth: .infinity, minHeight: 42)
-                                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                                .background(Color.yukonMineralFill, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                         }.buttonStyle(RegentPressScaleButtonStyle())
                         Button { commandCount += 1; Task { await chat.clearLocalKVCache() } } label: {
                             Label("Clear KV", systemImage: "trash")
                                 .font(.regentSemiBold(13, relativeTo: .footnote))
                                 .foregroundStyle(Color.yukonOnMineral)
                                 .frame(maxWidth: .infinity, minHeight: 42)
-                                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                                .background(Color.yukonMineralFill, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                         }.buttonStyle(RegentPressScaleButtonStyle())
                     } else {
                         InklingWarmUpControl()
@@ -219,7 +219,7 @@ struct CloakControlDeckSheet: View {
                 }
             }
             .yukonMineralCard(.steel, padding: RegentSpacing.md)
-            .listRowInsets(EdgeInsets(top: RegentSpacing.xs, leading: 0, bottom: RegentSpacing.xs, trailing: 0))
+            .listRowInsets(RegentListInsets.buttonRow)
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         } header: {
@@ -480,7 +480,7 @@ struct CloakControlDeckSheet: View {
         let cap = max(snap.physicalMemoryGB, 0.01), active = min(max(snap.footprintCurrentGB / cap, 0), 1), peak = min(max(snap.footprintPeakGB / cap, 0), 1), stroke = StrokeStyle(lineWidth: 7, lineCap: .round)
         return VStack(spacing: RegentSpacing.xxxs) {
             ZStack {
-                Circle().trim(from: 0, to: 0.75).stroke(Color.white.opacity(0.18), style: stroke)
+                Circle().trim(from: 0, to: 0.75).stroke(Color.yukonMineralRule, style: stroke)
                 Circle().trim(from: 0, to: 0.75 * active).stroke(Color.white, style: stroke)
                 Circle().trim(from: max(0, 0.75 * peak - 0.004), to: min(0.75, 0.75 * peak + 0.004)).stroke(Color.yukonSpark, lineWidth: 11)
             }.rotationEffect(.degrees(135)).frame(width: min(dialSize, 200), height: min(dialSize, 200)).overlay {
@@ -497,9 +497,9 @@ struct CloakControlDeckSheet: View {
     private var telemetryReadings: some View {
         VStack(spacing: 0) {
             telemetryStat("KV Cache", value: "\(snap.kvCacheTokens.formatted()) tok")
-            Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+            Rectangle().fill(Color.yukonMineralRule).frame(height: RegentSpacing.hairline)
             telemetryStat("Decode", value: snap.lastTokensPerSecond.map { String(format: "%.1f tok/s", $0) } ?? "—")
-            Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+            Rectangle().fill(Color.yukonMineralRule).frame(height: RegentSpacing.hairline)
             telemetryStat("Expert Hit", value: snap.coldExpertHitRate.map { String(format: "%.0f%%", min(max($0, 0), 1) * 100) } ?? "—")
         }
     }

@@ -193,7 +193,7 @@ struct RootTabView: View {
             #if DEBUG
             if router.previewMode != nil && !UIPreviewMode.hideBreakToggle {
                 PreviewBreakToggleBar()
-                    .padding(.bottom, 6)
+                    .padding(.bottom, RegentSpacing.xs)
             }
             #endif
         }

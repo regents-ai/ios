@@ -159,7 +159,7 @@ struct ConnectedVaultsDrawer: View {
                                     if target.supportsDirectBaseUSDCRefill {
                                         refillPill(target)
                                             .disabled(!refillTransportVerified)
-                                            .opacity(refillTransportVerified ? 1 : 0.45)
+                                            .opacity(refillTransportVerified ? 1 : RegentOpacity.disabledControl)
                                             .accessibilityLabel("Refill \(title) from iPhone")
                                     }
                                     else { RegentCopyButton(target.depositAddress.rawValue, style: .icon).accessibilityLabel("Copy \(title) deposit address") }

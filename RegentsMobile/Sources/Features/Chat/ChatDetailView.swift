@@ -323,8 +323,8 @@ private struct ChatComposerBar: View {
                         }.buttonStyle(RegentPressScaleButtonStyle()).keyboardShortcut(.return, modifiers: .command).disabled(!canSend).accessibilityLabel("Send message")
                     }
                 }.background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous))
-                 .overlay(RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous).strokeBorder(Color.regentBorder, lineWidth: 1))
-                 .shadow(color: Color.black.opacity(0.05), radius: 6, x: 0, y: 2)
+                 .overlay(RoundedRectangle(cornerRadius: RegentRadius.mineral, style: .continuous).strokeBorder(Color.regentBorder, lineWidth: RegentSpacing.hairline))
+                 .shadow(color: Color.regentComposerShadow, radius: 6, x: 0, y: 2)
             }
         }
         .padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.xs)

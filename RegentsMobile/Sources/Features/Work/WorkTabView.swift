@@ -325,7 +325,7 @@ struct WorkTabView: View {
             } trailing: {
                 HStack(spacing: RegentSpacing.xs) {
                     Circle()
-                        .fill(cloak.activeRoute == .offline ? Color.white.opacity(0.45) : (servingCount > 0 || activeJobs > 0 ? Color.yukonSpark : Color(red: 0.25, green: 0.85, blue: 0.62)))
+                        .fill(cloak.activeRoute == .offline ? Color.yukonInactive : (servingCount > 0 || activeJobs > 0 ? Color.yukonSpark : Color.yukonLive))
                         .frame(width: 6, height: 6)
                     Text(cloak.activeRoute.shortLabel)
                         .font(.regentMono(10, relativeTo: .caption2))
@@ -334,7 +334,7 @@ struct WorkTabView: View {
                 }
                 .padding(.horizontal, RegentSpacing.compact)
                 .padding(.vertical, RegentSpacing.xxs)
-                .background(Color.white.opacity(0.18), in: Capsule())
+                .background(Color.yukonMineralRule, in: Capsule())
             }
 
             YukonTelemetryGraphic(motif: .steppedCurve(curveSeries), height: 32)
@@ -359,7 +359,7 @@ struct WorkTabView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(preferences.hideBalances ? "Laptop earnings hidden" : "Laptop earnings \(earnedText)")
 
-            Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+            Rectangle().fill(Color.yukonMineralRule).frame(height: RegentSpacing.hairline)
 
             RegentAdaptiveRow(alignment: .firstTextBaseline, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xxxs) {
                 Text(liveSummary)
@@ -407,7 +407,7 @@ struct WorkTabView: View {
         }
         .buttonStyle(RegentPressScaleButtonStyle())
         .disabled(bannerDisabled)
-        .opacity(bannerDisabled ? 0.55 : 1)
+        .opacity(bannerDisabled ? RegentOpacity.disabledControl : 1)
     }
 
     private var connectingDesktopCard: some View {
@@ -557,7 +557,7 @@ struct WorkTabView: View {
                         }
                         .buttonStyle(RegentPressScaleButtonStyle())
                         .disabled(disabled)
-                        .opacity(disabled ? 0.45 : 1)
+                        .opacity(disabled ? RegentOpacity.disabledControl : 1)
                     }
                 }
 
@@ -570,7 +570,7 @@ struct WorkTabView: View {
                             Image(systemName: "waveform.path.ecg")
                                 .font(.regentIconSmallBold)
                                 .foregroundStyle(YukonTileTone.olive.topColor)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                                 Text("Live Monitor")
                                     .font(.regentSemiBold(14, relativeTo: .callout))
                                     .foregroundStyle(Color.regentChrome)
@@ -610,7 +610,7 @@ struct WorkTabView: View {
                 cardBody
                     .padding(RegentSpacing.content)
                     .background(Color.regentSurfaceMuted, in: shape)
-                    .overlay(shape.strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4])).foregroundStyle(Color.regentBorder))
+                    .overlay(shape.strokeBorder(style: StrokeStyle(lineWidth: RegentSpacing.hairline, dash: [5, 4])).foregroundStyle(Color.regentBorder))
             } else {
                 cardBody.regentCard(padding: RegentSpacing.content)
             }
@@ -706,7 +706,7 @@ struct WorkTabView: View {
                         runRemote { _ = try await cloak.setTaskmarketWorker(action: "configure", autoAccept: next) }
                     }
                 )) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                         Text("Auto-claim eligible jobs")
                             .font(.regentMedium(13, relativeTo: .footnote))
                             .foregroundStyle(Color.regentChrome)
@@ -737,7 +737,7 @@ struct WorkTabView: View {
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .disabled(controlDisabled)
-                    .opacity(controlDisabled ? 0.45 : 1)
+                    .opacity(controlDisabled ? RegentOpacity.disabledControl : 1)
                 }
             }
         }
@@ -849,7 +849,7 @@ struct WorkTabView: View {
                         }
                         .buttonStyle(RegentPressScaleButtonStyle())
                         .disabled(disabled)
-                        .opacity(disabled ? 0.45 : 1)
+                        .opacity(disabled ? RegentOpacity.disabledControl : 1)
 
                         Button {
                             commandCount += 1
@@ -891,7 +891,7 @@ struct WorkTabView: View {
                     .font(.regentMono(10, relativeTo: .caption2))
                     .foregroundStyle(YukonTileTone.cobalt.topColor)
                     .padding(.horizontal, RegentSpacing.xs)
-                    .padding(.vertical, 2)
+                    .padding(.vertical, RegentSpacing.xxxs)
                     .background(Color.regentTintFill(YukonTileTone.cobalt.topColor), in: Capsule())
             }
             Text(task.title)
@@ -959,7 +959,7 @@ struct WorkTabView: View {
         .padding(RegentSpacing.content)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.regentSurfaceMuted, in: shape)
-        .overlay(shape.strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4])).foregroundStyle(Color.regentBorder))
+        .overlay(shape.strokeBorder(style: StrokeStyle(lineWidth: RegentSpacing.hairline, dash: [5, 4])).foregroundStyle(Color.regentBorder))
     }
 
     // MARK: - Desktop Guardrails

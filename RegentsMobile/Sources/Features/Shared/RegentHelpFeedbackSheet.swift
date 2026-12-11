@@ -51,7 +51,7 @@ struct RegentHelpButton: View {
                 .foregroundStyle(Color.regentChrome)
                 .frame(width: 24, height: 24)
                 .background(Color.regentSurface, in: Circle())
-                .overlay(Circle().stroke(Color.regentBorder, lineWidth: 1))
+                .overlay(Circle().stroke(Color.regentBorder, lineWidth: RegentSpacing.hairline))
                 .frame(minWidth: 36, minHeight: 36)
                 .contentShape(Rectangle())
         }
@@ -234,7 +234,7 @@ struct RegentHelpFeedbackSheet: View {
                         .background(Color.regentSurface, in: RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: RegentRadius.card, style: .continuous)
-                                .stroke(Color.regentBorder, lineWidth: 1)
+                                .stroke(Color.regentBorder, lineWidth: RegentSpacing.hairline)
                         )
                         .accessibilityLabel("Feedback message")
 
@@ -397,7 +397,7 @@ struct RegentHelpFeedbackSheet: View {
                                 .clipShape(RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous)
-                                        .stroke(Color.regentBorder, lineWidth: 1)
+                                        .stroke(Color.regentBorder, lineWidth: RegentSpacing.hairline)
                                 )
                             Text(item.isCurrentScreen ? "This screen" : item.name)
                                 .font(.regentMono(10, relativeTo: .caption2))

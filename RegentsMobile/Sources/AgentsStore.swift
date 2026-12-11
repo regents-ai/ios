@@ -60,7 +60,7 @@ final class AgentsStore {
             let response = try await api.listAgents()
             guard wallet?.session?.privyUserID == ownerID, latestRefreshID == refreshID else { return }
             agents = response.agents; agentBalancesAvailable = response.balancesAvailable; onAgentsChanged?()
-        } catch let apiError as RegentsAPIError where apiError.isConnectivityError && (silentOnConnectivity || !agents.isEmpty) {
+        } catch let apiError where apiError.isConnectivityError && (silentOnConnectivity || !agents.isEmpty) {
             return
         } catch {
             guard wallet?.session?.privyUserID == ownerID, latestRefreshID == refreshID else { return }

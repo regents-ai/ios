@@ -190,7 +190,7 @@ private struct CodeBlockCard: View {
             .textSelection(.disabled)
             .padding(.horizontal, RegentSpacing.cardInset)
             .padding(.vertical, RegentSpacing.xs)
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.yukonMineralRule).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Color.yukonMineralRule).frame(height: RegentSpacing.hairline) }
 
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(verbatim: code)

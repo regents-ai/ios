@@ -125,7 +125,7 @@ struct WalletTabView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(preferences.hideBalances ? "Balance hidden" : (wallet.primaryHoldings.map { "\($0.usdcBalance) USDC" } ?? "Balance unavailable"))
 
-                Rectangle().fill(Color.yukonMineralRule).frame(height: 1).padding(.top, RegentSpacing.xxs)
+                Rectangle().fill(Color.yukonMineralRule).frame(height: RegentSpacing.hairline).padding(.top, RegentSpacing.xxs)
 
                 RegentAdaptiveRow(alignment: .firstTextBaseline, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xxxs) {
                     Text("Gasless paymaster · owner-signed")
@@ -161,7 +161,7 @@ struct WalletTabView: View {
     private func walletAction(_ title: String, symbol: String) -> some View {
         VStack(spacing: RegentSpacing.compact) {
             Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.regentIconAction)
                 .foregroundStyle(Color.regentChrome)
                 .frame(width: 36, height: 36)
                 .background(Color.regentBg, in: Circle())
@@ -257,7 +257,7 @@ struct WalletTabView: View {
                 }
                 .buttonStyle(RegentPressScaleButtonStyle())
                 .disabled(wallet.session?.ownerEOAAddress == nil)
-                .opacity(wallet.session?.ownerEOAAddress == nil ? 0.45 : 1)
+                .opacity(wallet.session?.ownerEOAAddress == nil ? RegentOpacity.disabledControl : 1)
                 Spacer(minLength: 0)
                 Text("x402 · base")
                     .font(.regentMono(11, relativeTo: .caption2))

@@ -245,7 +245,7 @@ struct RegentTransferSheet: View {
                     }
                     .foregroundStyle(Color.yukonOnMineral)
                     .accessibilityElement(children: .combine)
-                    Rectangle().fill(Color.yukonMineralRule).frame(height: 1)
+                    Rectangle().fill(Color.yukonMineralRule).frame(height: RegentSpacing.hairline)
                     Text("Requested by \(request.agentName)")
                         .font(.regentBody(13, relativeTo: .footnote))
                         .foregroundStyle(Color.yukonOnMineralMuted)

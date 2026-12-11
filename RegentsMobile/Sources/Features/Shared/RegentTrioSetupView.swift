@@ -86,7 +86,7 @@ struct RegentTrioSetupCard: View {
                                 .font(.regentIconMicroBold)
                                 .foregroundStyle(Color.yukonOnMineralMuted)
                                 .frame(width: 26, height: 26)
-                                .background(Color.white.opacity(0.14), in: Circle())
+                                .background(Color.yukonMineralFill, in: Circle())
                                 .frame(minWidth: 36, minHeight: 36)
                                 .contentShape(Rectangle())
                         }
@@ -125,7 +125,7 @@ struct RegentTrioSetupCard: View {
                             .foregroundStyle(Color.yukonOnMineral)
                             .padding(.horizontal, RegentSpacing.content)
                             .frame(minHeight: 38)
-                            .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                            .background(Color.yukonMineralFill, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                     }
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .accessibilityLabel("Scan pairing or sign-in QR code")
@@ -139,7 +139,7 @@ struct RegentTrioSetupCard: View {
     private func stepPill(title: String, connected: Bool) -> some View {
         HStack(spacing: RegentSpacing.xxs) {
             Circle()
-                .fill(connected ? Color.yukonSpark : Color.white.opacity(0.35))
+                .fill(connected ? Color.yukonSpark : Color.yukonInactive)
                 .frame(width: 6, height: 6)
             Text(title)
                 .font(.regentMono(11, relativeTo: .caption2))
@@ -148,7 +148,7 @@ struct RegentTrioSetupCard: View {
         }
         .padding(.horizontal, RegentSpacing.compact)
         .padding(.vertical, RegentSpacing.xxs)
-        .background(Color.white.opacity(connected ? 0.20 : 0.10), in: Capsule())
+        .background(connected ? Color.yukonMineralSelected : Color.yukonMineralRecess, in: Capsule())
     }
 }
 
