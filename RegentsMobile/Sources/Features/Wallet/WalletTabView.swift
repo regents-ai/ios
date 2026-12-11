@@ -552,11 +552,9 @@ private struct RampSellTransferSignSheet: View {
     let onDismiss: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// Transfers still signing; every slide counts, so a repeat slide keeps the spinner up.
-    @State private var signing = 0
-    @State private var confirmed = false
+    @State private var slidePhase: RegentSlideToSignControl.Phase = .ready
+    @State private var isWorking = false
     @State private var localError: String?
-    private var slidePhase: RegentSlideToSignControl.Phase { confirmed ? .confirmed : (signing > 0 ? .signing : .ready) }
 
     var body: some View {
         let expiryDate = RampTransaction.date(reviewed.transfer?.expiresAt)
@@ -590,13 +588,13 @@ private struct RampSellTransferSignSheet: View {
                         RegentSlideToSignControl(
                             label: "Slide to send \(t.amount) USDC",
                             biometricEnabled: requireBiometric,
-                            isDisabled: !allowsLiveActions || isExpired,
+                            isDisabled: !allowsLiveActions || isWorking || isExpired,
                             phase: slidePhase
                         ) {
-                            guard !isExpired else { return }
-                            signing += 1; localError = nil
+                            guard !isWorking, slidePhase == .ready, !isExpired else { return }
+                            isWorking = true; slidePhase = .signing; localError = nil
                             Task {
-                                defer { signing -= 1 }
+                                defer { isWorking = false }
                                 do {
                                     _ = try await RegentBiometricGate.authorize(
                                         reason: "Sign \(t.amount) USDC sell transfer to Coinbase on Base",
@@ -606,11 +604,12 @@ private struct RampSellTransferSignSheet: View {
                                         throw RegentsWalletError.invalidPreparedAction
                                     }
                                     try await onSign()
-                                    confirmed = true
+                                    slidePhase = .confirmed
                                     try? await Task.sleep(for: .milliseconds(550))
                                     onDismiss()
                                 } catch {
                                     localError = error.localizedDescription
+                                    slidePhase = .ready
                                 }
                             }
                         }
@@ -621,13 +620,13 @@ private struct RampSellTransferSignSheet: View {
             .navigationTitle("Review transfer").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("Cancel", action: onDismiss).disabled(slidePhase != .ready)
-                    RegentHelpButton(topic: .transfer).disabled(slidePhase != .ready)
+                    Button("Cancel", action: onDismiss).disabled(isWorking || slidePhase != .ready)
+                    RegentHelpButton(topic: .transfer).disabled(isWorking || slidePhase != .ready)
                 }
             }
         }
-        .interactiveDismissDisabled(slidePhase != .ready)
-        .overlay { RegentSettlementBurstView(active: confirmed) }
+        .interactiveDismissDisabled(isWorking || slidePhase != .ready)
+        .overlay { RegentSettlementBurstView(active: slidePhase == .confirmed) }
         .regentSheet(detents: typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     }
 }

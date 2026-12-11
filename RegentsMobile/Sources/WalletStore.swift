@@ -91,6 +91,7 @@ final class WalletStore {
     private(set) var rampActivity: [RampTransaction] = []
     private(set) var rampActivityError: String?
     private(set) var rampActivityLoading = false
+    private(set) var rampSigningIDs: Set<UUID> = []
     var rampBuyDraft = RampDraft(direction: .buy)
     var rampSellDraft = RampDraft(direction: .sell)
     @ObservationIgnored private var state = InternalState()
@@ -679,7 +680,8 @@ final class WalletStore {
     }
     func signRampTransfer(_ reviewed: RampTransaction) async throws {
         try requireExternalNetwork()
-        guard let owner = session, let wallet = owner.smartAccountAddress, let walletController, let api = apiClient else { throw RegentsWalletError.walletNotReady }
+        guard !rampSigningIDs.contains(reviewed.id), let owner = session, let wallet = owner.smartAccountAddress, let walletController, let api = apiClient else { throw RegentsWalletError.walletNotReady }
+        rampSigningIDs.insert(reviewed.id); defer { rampSigningIDs.remove(reviewed.id) }
         let fresh = try await reviewRampTransfer(reviewed)
         guard session == owner, fresh.walletAddress.lowercased == wallet.lowercased else { throw RampFlowError.changedTransfer }
         let previous = try await localSubmission(fresh); try await saveSubmission(nil, for: fresh)

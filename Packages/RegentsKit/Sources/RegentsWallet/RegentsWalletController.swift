@@ -268,7 +268,7 @@ public actor RegentsWalletController {
         do {
             let operation = try await client.sendEvmSmartAccountUsdc(SendEvmSmartAccountUsdcOptions(
                 evmSmartAccount: account.rawValue, to: transfer.address.rawValue, amount: amount.decimalString,
-                network: .base, useCdpPaymaster: true, idempotencyKey: UUID().uuidString
+                network: .base, useCdpPaymaster: true, idempotencyKey: receipt.id.uuidString.lowercased()
             ))
             return operation.userOperationHash
         } catch CDPCoreError.mfa(.cancelled, _) {
