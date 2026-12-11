@@ -515,8 +515,7 @@ struct CloakControlDeckSheet: View {
     private var memoryColor: Color { let r = snap.footprintCurrentGB / max(snap.physicalMemoryGB, 1); return (snap.thermalLabel == "Hot" || r > 0.72) ? .regentError : ((snap.thermalLabel == "Warm" || r > 0.55) ? .regentWarning : .regentSuccess) }
 
     private var activeLocalModel: OnDeviceModelID {
-        if chat.nanbeigeInstallState.isActive { return .nanbeige43_3B }
-        if chat.modelInstallState.isActive { return .inkling2Mini }
+        if let transfer = chat.pendingModelTransfer { return transfer }
         if let selected = chat.activeThread?.route.onDeviceModelID { return selected }
         if case .failed = chat.modelInstallState { return .inkling2Mini }
         if case .failed = chat.nanbeigeInstallState { return .nanbeige43_3B }

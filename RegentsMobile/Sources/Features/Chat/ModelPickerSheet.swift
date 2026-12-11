@@ -263,6 +263,7 @@ struct ModelTransferControls: View {
     private var restriction: String? {
         if !chat.hardwareStatus.canRunOnDevice { return chat.hardwareStatus.summaryText }
         if preferences.allowedConnections == .localOnly { return InklingModelError.localOnlyBlocked.localizedDescription }
+        if !model.networkMonitor.hasInitialPath { return "Checking connection…" }
         if !model.networkMonitor.posture.isOnline { return InklingModelError.offline.localizedDescription }
         return nil
     }
@@ -334,7 +335,8 @@ struct ModelTransferControls: View {
     @ViewBuilder private func downloadButton(_ title: String) -> some View {
         Button(title) {
             chat.lastModelOpError = nil
-            if model.networkMonitor.posture.shouldWarnBeforeLargeDownload {
+            let posture = model.networkMonitor.posture
+            if !posture.isWiFi || posture.shouldWarnBeforeLargeDownload {
                 confirmCellular = true
             } else {
                 Task { await manager.startDownload() }

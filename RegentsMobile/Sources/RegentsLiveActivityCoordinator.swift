@@ -58,9 +58,9 @@ final class RegentsLiveActivityCoordinator {
         let latestSummary = hide ? nil : wallet.paymentRequests.first { $0.status == .waiting }.map { req in
             "\(req.agentName) · \(BaseUSDC.parse(req.amount, allowZero: true)?.decimalValue.formatted(.currency(code: "USD")) ?? "$\(req.amount)")"
         }
-        let activeState: InklingModelInstallState = chat.nanbeigeInstallState.isActive
-            ? chat.nanbeigeInstallState
-            : (chat.modelInstallState.isActive ? chat.modelInstallState : (chat.nanbeigeInstallState.isInstalled ? chat.nanbeigeInstallState : chat.modelInstallState))
+        let fallback = chat.nanbeigeInstallState.isInstalled || chat.modelInstallState == .notInstalled
+            ? chat.nanbeigeInstallState : chat.modelInstallState
+        let activeState = chat.pendingModelTransfer.map { chat.installState(for: $0) } ?? fallback
         let inklingLabel: String = switch activeState {
         case .installed: "On-Device Ready"; case .downloading(let p): "Downloading \(Int((p.fractionCompleted * 100).rounded()))%"
         case .verifying(_, let done, let total): "Verifying \(done)/\(total)"; case .paused: "Download Paused"
@@ -120,7 +120,12 @@ final class RegentsLiveActivityCoordinator {
         case .notInstalled:
             lastDownloadPercent = -1
             Task(priority: .utility) { await LiveActivityOpQueue.shared.endAll(kind: .modelDownload) }
-        case .checkingManifest: break
+        case .checkingManifest:
+            lastDownloadPercent = -1
+            if activeActivity(for: .modelDownload) != nil {
+                upsert(kind: .modelDownload, title: "On-device model", deepLinkURL: "regentsmobile://chat",
+                       state: .init(subtitle: "Checking model files", progress: 0, metricText: "", badgeText: "Check", isComplete: false, isFailed: false))
+            }
         }
     }
 

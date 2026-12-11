@@ -231,6 +231,14 @@ final class ChatStore {
         nanbeigeInstallState.isInstalled || modelInstallState.isInstalled
     }
 
+    var pendingModelTransfer: OnDeviceModelID? {
+        if nanbeigeInstallState.isActive { return .nanbeige43_3B }
+        if modelInstallState.isActive { return .inkling2Mini }
+        if nanbeigeInstallState == .waitingForWiFi { return .nanbeige43_3B }
+        if modelInstallState == .waitingForWiFi { return .inkling2Mini }
+        return nil
+    }
+
     var preferredInstalledOnDeviceModel: OnDeviceModelID {
         if nanbeigeInstallState.isInstalled { return .nanbeige43_3B }
         if modelInstallState.isInstalled { return .inkling2Mini }
@@ -334,13 +342,13 @@ final class ChatStore {
         state.modelStateTask?.cancel(); state.modelStateTask = Task { [weak self] in guard let self else { return }
             for await next in await self.modelManager.stateStream() where !Task.isCancelled {
                 self.modelInstallState = next
-                self.onModelStateChanged?(self.nanbeigeInstallState.isActive ? self.nanbeigeInstallState : next)
+                self.onModelStateChanged?(next)
             }
         }
         state.nanbeigeModelStateTask?.cancel(); state.nanbeigeModelStateTask = Task { [weak self] in guard let self else { return }
             for await next in await self.nanbeigeModelManager.stateStream() where !Task.isCancelled {
                 self.nanbeigeInstallState = next
-                self.onModelStateChanged?(self.modelInstallState.isActive ? self.modelInstallState : next)
+                self.onModelStateChanged?(next)
             }
         }
         state.telemetryTask?.cancel(); state.telemetryTask = Task { [weak self] in guard let self else { return }

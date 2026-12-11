@@ -57,6 +57,10 @@ struct ChatDetailView: View {
     private var isStreamingThisThread: Bool { chat.streamingThreadID == thread.id }
     private var displayedRoute: InferenceRoute { isStreamingThisThread ? (chat.activeStreamingRoute ?? thread.route) : thread.route }
     private var isLocalRoute: Bool { !displayedRoute.privacyBoundary.leavesDevice }
+    private var downloadModel: OnDeviceModelID? {
+        guard let modelID = thread.route.onDeviceModelID, chat.hardwareStatus.canRunOnDevice else { return nil }
+        return chat.installState(for: modelID).isInstalled ? nil : modelID
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -82,8 +86,7 @@ struct ChatDetailView: View {
                 ) { chat.requestRouteChange(chat.preferredOnDeviceRoute(effort: .medium), for: thread.id) }
                     .padding(.horizontal, RegentSpacing.content).padding(.top, RegentSpacing.xxs).transition(RegentMotion.transition(reduceMotion: reduceMotion))
             }
-            if let modelID = thread.route.onDeviceModelID, chat.hardwareStatus.canRunOnDevice,
-               !chat.installState(for: modelID).isInstalled {
+            if let modelID = downloadModel {
                 OnDeviceDownloadBanner(modelID: modelID, openControlDeck: openControlDeck)
                     .id(modelID)
                     .padding(.horizontal, RegentSpacing.content).padding(.top, RegentSpacing.sm).transition(RegentMotion.transition(reduceMotion: reduceMotion))
@@ -150,7 +153,7 @@ struct ChatDetailView: View {
             if composerFocused { ToolbarItem(placement: .topBarTrailing) { Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { composerFocused = false } } }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: sentCount)
-        .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: needsModelDownload)
+        .animation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion), value: downloadModel)
         .fileImporter(isPresented: $showingFileImporter, allowedContentTypes: [.pdf, .plainText, .sourceCode, .json, .image], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): importAttachment { for u in urls { do { draft.attachments.append(try await LocalDocumentExtractor.extractFromFile(at: u)) } catch { router.errorMessage = error.localizedDescription } } }

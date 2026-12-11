@@ -518,6 +518,7 @@ public enum InklingParallelRangeDownloader {
         req.httpMethod = "HEAD"
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 15
+        req.allowsCellularAccess = allowMetered
         req.allowsExpensiveNetworkAccess = allowMetered
         req.allowsConstrainedNetworkAccess = allowMetered
         do {
@@ -576,6 +577,7 @@ public enum InklingParallelRangeDownloader {
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.httpMaximumConnectionsPerHost = 1
         cfg.waitsForConnectivity = true
+        cfg.allowsCellularAccess = allowsExpensive
         cfg.allowsExpensiveNetworkAccess = allowsExpensive
         cfg.allowsConstrainedNetworkAccess = allowsConstrained
         cfg.timeoutIntervalForRequest = allowsConstrained ? 90 : 60
@@ -886,8 +888,6 @@ public actor InklingModelManager {
     private let parallelRangeThresholdBytes: Int64
     private let parallelSegmentCount: Int
     private var allowedConnections: AllowedConnectionsPolicy = .cloudAllowed
-    private var networkPolicy: InklingDownloadNetworkPolicy = .wifiOnly
-    private var isWaitingForWiFiAutoResume = false
     private var activeTask: Task<Void, Never>?
     private var activeRunID: UUID?
     private var hasInspectedDisk: Bool
@@ -957,6 +957,7 @@ public actor InklingModelManager {
         bgConfig.isDiscretionary = false
         bgConfig.sessionSendsLaunchEvents = true
         bgConfig.waitsForConnectivity = true
+        bgConfig.allowsCellularAccess = allowMetered
         bgConfig.allowsExpensiveNetworkAccess = allowMetered
         bgConfig.allowsConstrainedNetworkAccess = allowMetered
         bgConfig.httpMaximumConnectionsPerHost = 4
@@ -1011,10 +1012,10 @@ public actor InklingModelManager {
         return (created, coordinator)
     }
 
-    private func currentNetworkIsWiFiEligible() -> Bool {
+    private nonisolated func currentNetworkIsWiFiEligible() -> Bool {
         if let override = isParallelRangeNetworkEligibleOverride { return override() }
         if let posture = networkPostureProvider?() {
-            return posture.isOnline && !posture.isExpensive && !posture.isConstrained
+            return posture.isOnline && posture.isWiFi && !posture.isLowBandwidth
         }
         return false
     }
@@ -1031,20 +1032,25 @@ public actor InklingModelManager {
 
     public func setAllowedConnections(_ policy: AllowedConnectionsPolicy) {
         allowedConnections = policy
-        if policy == .localOnly && (activeTask != nil || isWaitingForWiFiAutoResume) {
+        if policy == .localOnly && (activeTask != nil || state == .waitingForWiFi) {
             pauseDownload()
         }
     }
 
     public func currentState() -> InklingModelInstallState {
         ensureDiskStateInspectedIfNeeded()
+        // A snapshot includes saved bytes. The live stream keeps the pending Wi-Fi action visible.
+        if state == .waitingForWiFi {
+            let saved = Self.inspectInstalledOrPartialState(storage: storage)
+            if case .paused = saved { return saved }
+        }
         return state
     }
 
     @discardableResult
     public func refreshLocalState() -> InklingModelInstallState {
         hasInspectedDisk = true
-        guard !state.isActive else { return state }
+        guard activeRunID == nil, state != .waitingForWiFi else { return state }
         let refreshed = Self.inspectInstalledOrPartialState(storage: storage)
         if case .failed = state, refreshed.isInstalled { return state }
         updateState(refreshed)
@@ -1082,7 +1088,8 @@ public actor InklingModelManager {
     }
 
     public func startDownload(networkPolicy: InklingDownloadNetworkPolicy = .wifiOnly) {
-        guard activeRunID == nil else { return }
+        ensureDiskStateInspectedIfNeeded()
+        guard activeRunID == nil, !state.isInstalled else { return }
         guard allowedConnections != .localOnly else {
             updateState(.failed(InklingModelError.localOnlyBlocked.localizedDescription))
             return
@@ -1091,48 +1098,41 @@ public actor InklingModelManager {
             updateState(.failed(InklingModelError.offline.localizedDescription))
             return
         }
-        self.networkPolicy = networkPolicy
         if networkPolicy == .wifiOnly && enforcesWiFiOnlyGate && !currentNetworkIsWiFiEligible() {
-            // Wait for Wi-Fi: start zero network transfers and preserve any paused parallel checkpoints intact.
-            isWaitingForWiFiAutoResume = true
-            updateState(waitingForWiFiState())
+            updateState(.waitingForWiFi)
             return
         }
-        isWaitingForWiFiAutoResume = false
         let runID = UUID()
         activeRunID = runID
+        updateState(.checkingManifest)
         activeTask = Task {
             await self.runDownloadPipeline(runID: runID, networkPolicy: networkPolicy)
-            self.finishActiveTask(runID: runID)
         }
     }
 
     /// Resumes a Wi-Fi-deferred download automatically when unconstrained Wi-Fi returns.
     public func resumeIfWaitingForWiFi() {
-        guard isWaitingForWiFiAutoResume || state == .waitingForWiFi else { return }
-        guard activeTask == nil, allowedConnections != .localOnly, currentNetworkIsWiFiEligible() else { return }
-        isWaitingForWiFiAutoResume = false
+        guard state == .waitingForWiFi, allowedConnections != .localOnly, currentNetworkIsWiFiEligible() else { return }
         startDownload(networkPolicy: .wifiOnly)
     }
 
     /// Explicitly honors "Wait for Wi-Fi": cancels any active transfer without touching `.part` or `.part.json` checkpoints.
     public func waitForWiFi() {
-        networkPolicy = .wifiOnly
-        isWaitingForWiFiAutoResume = true
-        activeRunID = nil
-        activeTask?.cancel(); activeTask = nil
-        updateState(waitingForWiFiState())
+        ensureDiskStateInspectedIfNeeded()
+        if allowedConnections != .localOnly && !state.isInstalled && (activeRunID == nil || activeTask != nil) {
+            activeRunID = nil
+            activeTask?.cancel(); activeTask = nil
+            updateState(.waitingForWiFi)
+        }
     }
 
     public func pauseDownload() {
-        isWaitingForWiFiAutoResume = false
         activeRunID = nil
         activeTask?.cancel(); activeTask = nil
         updateState(Self.inspectInstalledOrPartialState(storage: storage))
     }
 
     public func deleteModel() throws {
-        isWaitingForWiFiAutoResume = false
         activeRunID = nil
         activeTask?.cancel(); activeTask = nil
         try storage.deleteInstalledFiles()
@@ -1236,7 +1236,6 @@ public actor InklingModelManager {
         try Task.checkCancellation()
         let runID = UUID()
         activeRunID = runID
-        isWaitingForWiFiAutoResume = false
         updateState(.checkingManifest)
         defer { if activeRunID == runID { activeRunID = nil } }
         do {
@@ -1290,14 +1289,6 @@ public actor InklingModelManager {
         }
     }
 
-    private func waitingForWiFiState() -> InklingModelInstallState {
-        let snapshot = Self.inspectInstalledOrPartialState(storage: storage)
-        switch snapshot {
-        case .installed, .paused: return snapshot
-        default: return .waitingForWiFi
-        }
-    }
-
     private func updateProgressIfActive(runID: UUID, progress: InklingDownloadProgress) {
         guard activeRunID == runID else { return }
         if case .downloading(let previous) = state,
@@ -1312,6 +1303,7 @@ public actor InklingModelManager {
     }
 
     private func runDownloadPipeline(runID: UUID, networkPolicy: InklingDownloadNetworkPolicy) async {
+        defer { finishActiveTask(runID: runID) }
         do {
             guard activeRunID == runID else { return }
             guard allowedConnections != .localOnly else { throw InklingModelError.localOnlyBlocked }
@@ -1322,7 +1314,6 @@ public actor InklingModelManager {
             if !allowMetered && enforcesWiFiOnlyGate && !currentNetworkIsWiFiEligible() {
                 throw InklingModelError.waitingForWiFi
             }
-            updateState(.checkingManifest)
             try storage.ensureModelDirectoryExcludedFromBackup()
 
             let manifest = storage.spec.files
@@ -1370,15 +1361,8 @@ public actor InklingModelManager {
             let probeSession = ensureProbeSession()
             let storage = self.storage
             let postureProvider = self.networkPostureProvider
-            let eligibilityOverride = self.isParallelRangeNetworkEligibleOverride
             let enforcesWiFiOnlyGate = self.enforcesWiFiOnlyGate
-            let isNetworkEligible: @Sendable () -> Bool = {
-                if let eligibilityOverride { return eligibilityOverride() }
-                if let posture = postureProvider?() {
-                    return posture.isOnline && !posture.isExpensive && !posture.isConstrained
-                }
-                return false
-            }
+            let isNetworkEligible: @Sendable () -> Bool = { self.currentNetworkIsWiFiEligible() }
             let currentPosture = postureProvider?() ?? .onlineWiFi
             let effectiveParallelSegments = max(1, min(self.parallelSegmentCount, max(1, currentPosture.recommendedDownloadSegments)))
             let effectiveStandardConcurrency = max(1, min(Self.maxConcurrentDownloads, max(1, currentPosture.recommendedDownloadSegments)))
@@ -1461,8 +1445,7 @@ public actor InklingModelManager {
             if Self.isCancellationError(error) {
                 updateState(pausedOrInstalledState())
             } else if case InklingModelError.waitingForWiFi = error {
-                isWaitingForWiFiAutoResume = true
-                updateState(waitingForWiFiState())
+                updateState(.waitingForWiFi)
             } else {
                 Self.logger.error("Inkling download failed: \(error.localizedDescription, privacy: .public)")
                 updateState(.failed(error.localizedDescription))
@@ -1623,6 +1606,7 @@ public actor InklingModelManager {
                 }
                 var request = URLRequest(url: remoteURL)
                 request.cachePolicy = .reloadIgnoringLocalCacheData
+                request.allowsCellularAccess = allowMetered
                 request.allowsExpensiveNetworkAccess = allowMetered
                 request.allowsConstrainedNetworkAccess = allowMetered
                 if existingOffset > 0 && existingOffset < entry.byteCount {
@@ -1726,6 +1710,7 @@ private final class BackgroundDownloadCoordinator: NSObject, URLSessionDownloadD
         } else {
             var request = URLRequest(url: url)
             request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.allowsCellularAccess = allowMetered
             request.allowsExpensiveNetworkAccess = allowMetered
             request.allowsConstrainedNetworkAccess = allowMetered
             task = session.downloadTask(with: request)

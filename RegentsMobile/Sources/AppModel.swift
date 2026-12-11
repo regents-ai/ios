@@ -56,7 +56,10 @@ final class AppModel {
             if self.cloak.isPairedAndConfirmed {
                 Task { await self.cloak.refreshCompanionState() }
             }
-            Task {
+        }
+        networkMonitor.onDownloadWiFiAvailable = { [weak self] in
+            Task { [weak self] in
+                guard let self, self.allowsLiveActions, self.preferences.allowedConnections != .localOnly else { return }
                 await self.chat.nanbeigeModelManager.resumeIfWaitingForWiFi()
                 await self.chat.modelManager.resumeIfWaitingForWiFi()
             }
@@ -99,10 +102,12 @@ final class AppModel {
         wallet.onBeforeRampCheckout = { [weak chat] in await chat?.inklingEngine.unload() }
         wallet.onSignOutExtra = { [weak chat] in chat?.clearCloudOnSignOut() }
         chat.onModelStateChanged = { [weak self] state in
-            self?.liveActivityCoordinator.syncModelDownloadActivity(state: state)
-            self?.syncWidgets()
+            guard let self else { return }
+            let displayed = self.chat.pendingModelTransfer.map { self.chat.installState(for: $0) } ?? state
+            self.liveActivityCoordinator.syncModelDownloadActivity(state: displayed)
+            self.syncWidgets()
             if state.isInstalled {
-                Task { await self?.chat.inklingEngine.clearFailureIfInstalled() }
+                Task { await self.chat.inklingEngine.clearFailureIfInstalled() }
             }
         }
         chat.onRequestCloudReview = { [weak router] in router?.present(.cloudInspector) }

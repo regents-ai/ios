@@ -9,6 +9,7 @@ final class RegentNetworkMonitor {
     private(set) var hasInitialPath = false
     @ObservationIgnored var onConnectivityRestored: (@MainActor () -> Void)?
     @ObservationIgnored var onWiFiRestored: (@MainActor () -> Void)?
+    @ObservationIgnored var onDownloadWiFiAvailable: (@MainActor () -> Void)?
     @ObservationIgnored private var monitor: NWPathMonitor?
     @ObservationIgnored private let queue = DispatchQueue(label: "com.regentslabs.mobile.network", qos: .utility)
 
@@ -35,6 +36,9 @@ final class RegentNetworkMonitor {
                         self.onConnectivityRestored?()
                     } else if !previous.isWiFi && next.isWiFi {
                         self.onWiFiRestored?()
+                    }
+                    if next.isOnline && next.isWiFi && !next.isLowBandwidth {
+                        self.onDownloadWiFiAvailable?()
                     }
                 }
             }

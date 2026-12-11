@@ -134,14 +134,17 @@ struct CloakAndLMStudioTests {
         let dstBase = tmpRoot.appending(path: "app-support-models", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
 
-        // Pin this tiny checkpoint to its own bytes, not the production Inkling weights.
+        // Use the existing fixture bytes for all six required files.
+        let checkpoint = InklingCheckpointSpec.inkling2Mini
         let header = Data(#"{"w":{"dtype":"F16","shape":[1],"data_offsets":[0,2]}}"#.utf8)
         var length = UInt64(header.count).littleEndian
         let weights = Data(bytes: &length, count: 8) + header + Data([0, 0])
-        let files = ["config.json": Data(#"{"ok":true}"#.utf8), "head_packed.safetensors": weights]
+        let files = checkpoint.requiredFiles.map { path in
+            (path, path.hasSuffix(".safetensors") ? weights : Data(#"{"ok":true}"#.utf8))
+        }
         let spec = InklingCheckpointSpec(
-            repoID: "test/local", localFolderName: "model", minimumFreeDiskBytes: 1024,
-            requiredFiles: files.keys.sorted(),
+            repoID: checkpoint.repoID, revision: checkpoint.revision, localFolderName: checkpoint.localFolderName,
+            minimumFreeDiskBytes: checkpoint.minimumFreeDiskBytes, requiredFiles: checkpoint.requiredFiles,
             files: files.map { path, data in
                 InklingPinnedFile(path: path, byteCount: Int64(data.count),
                                   sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
