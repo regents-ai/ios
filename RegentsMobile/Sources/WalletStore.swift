@@ -253,6 +253,9 @@ final class WalletStore {
             let restored = try await wc.restoreSession()
             guard state.sessionEpoch == epoch else { return }
             if let restored {
+                if restored.smartAccountAddress?.lowercased != session?.smartAccountAddress?.lowercased {
+                    pendingPaymentRequestSubmissions.removeAll() // saved payments below merge in, so never keep another wallet's
+                }
                 session = restored
                 hasVerifiedLiveSession = true
                 isUsingOfflineCache = false
@@ -762,7 +765,12 @@ final class WalletStore {
         guard allowsLiveActions else { return }
         let saved = await Self.paymentSubmissions.saved(forWallet: wallet.lowercased)
         guard state.sessionEpoch == epoch else { return }
-        pendingPaymentRequestSubmissions = Dictionary(saved.map { ($0.submission.userOperationHash, $0.submission) }) { $1 }
+        addSavedPayments(saved)
+    }
+
+    /// Adds saved payments to the pending list and keeps any entry already there, whose file may still be writing.
+    private func addSavedPayments(_ saved: [(file: URL, submission: PaymentRequestLocalSubmission)]) {
+        pendingPaymentRequestSubmissions.merge(saved.map { ($0.submission.userOperationHash, $0.submission) }) { current, _ in current }
     }
 
     /// Reports every saved payment on its own, whatever state its request is in, so each one is counted.
@@ -773,7 +781,7 @@ final class WalletStore {
               let api = apiClient, let walletController else { return }
         let saved = await Self.paymentSubmissions.saved(forWallet: smart.lowercased)
         guard state.sessionEpoch == epoch else { return }
-        pendingPaymentRequestSubmissions = Dictionary(saved.map { ($0.submission.userOperationHash, $0.submission) }) { $1 }
+        addSavedPayments(saved)
         guard !saved.isEmpty else { return }
         state.isReconcilingPaymentRequests = true
         defer { state.isReconcilingPaymentRequests = false }
