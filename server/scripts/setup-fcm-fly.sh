@@ -222,10 +222,11 @@ say "This sets FCM_PROJECT_ID, FCM_CLIENT_EMAIL, and FCM_PRIVATE_KEY on Fly"
 say "and triggers a rolling restart of ${FLY_APP}."
 if confirm "Apply FCM secrets to Fly app '${FLY_APP}' now?"; then
   if command -v fly >/dev/null 2>&1; then
-    fly secrets set -a "$FLY_APP" \
+    # Values go over standard input (printf is a builtin), never on a command line.
+    printf '%s\n' \
       "FCM_PROJECT_ID=${FCM_PROJECT_ID}" \
       "FCM_CLIENT_EMAIL=${FCM_CLIENT_EMAIL}" \
-      "FCM_PRIVATE_KEY=${FCM_PRIVATE_KEY_ESCAPED}"
+      "FCM_PRIVATE_KEY=${FCM_PRIVATE_KEY_ESCAPED}" | fly secrets import -a "$FLY_APP"
     WRITTEN_SECRET+=("fly:${FLY_APP}:FCM_PROJECT_ID" "fly:${FLY_APP}:FCM_CLIENT_EMAIL" "fly:${FLY_APP}:FCM_PRIVATE_KEY")
     say "Checking live /readyz..."
     curl -fsS "https://${FLY_APP}.fly.dev/readyz" && printf '\n'
