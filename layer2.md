@@ -52,7 +52,7 @@ Regents Mobile is the native SwiftUI iPhone app for Regent. It owns the iOS app,
 
 ## Secret Boundary
 
-- The iPhone app holds only public mobile configuration values (`RegentsAPIBaseURL`, `RegentsPrivyAppID`, `RegentsPrivyClientID`, `RegentsCDPProjectID`) and user-supplied private cloud keys in the device-only iOS Keychain (`AfterFirstUnlockThisDeviceOnly`).
+- The iPhone app holds only public mobile configuration values (`RegentsAPIBaseURL`, `RegentsPrivyAppID`, `RegentsPrivyClientID`, `RegentsCDPProjectID`) and user-supplied private cloud keys in the device-only iOS Keychain (`WhenUnlockedThisDeviceOnly`; every save, add or update, sets that protection).
 - The backend verifies Privy access tokens against the configured app's published signing keys. It holds CDP API keys, JWT signing keys, webhook secrets, APNs credentials, and Redis connection details.
 - Every transfer and payment request requires explicit human signing on the phone.
 

@@ -49,7 +49,7 @@ public enum PrivateCloudKeychain {
 
     @discardableResult
     public static func saveData(_ data: Data, for key: SecretKey) -> Bool {
-        let status = SecItemUpdate(baseQuery(key) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        let status = SecItemUpdate(baseQuery(key) as CFDictionary, storedAttributes(data) as CFDictionary)
         return (status == errSecItemNotFound ? addData(data, for: key) : status) == errSecSuccess
     }
 
@@ -71,10 +71,12 @@ public enum PrivateCloudKeychain {
         return data
     }
 
+    /// What every save writes, so an update also moves an older item to the device-only protection.
+    private static func storedAttributes(_ data: Data) -> [String: Any] {
+        [kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly, kSecValueData as String: data]
+    }
+
     private static func addData(_ data: Data, for key: SecretKey, account: String = "default") -> OSStatus {
-        var query = baseQuery(key, account: account)
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        query[kSecValueData as String] = data
-        return SecItemAdd(query as CFDictionary, nil)
+        SecItemAdd(baseQuery(key, account: account).merging(storedAttributes(data)) { $1 } as CFDictionary, nil)
     }
 }
