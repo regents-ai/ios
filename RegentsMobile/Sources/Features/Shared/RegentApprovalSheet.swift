@@ -286,7 +286,7 @@ struct RegentApprovalSheet: View {
                 } else {
                     Button { Task { await perform(approve: false) } } label: {
                         HStack(spacing: RegentSpacing.xs) { if isDenying { ProgressView().controlSize(.small).tint(Color.regentChrome) }; Text(isDenying ? "Denying…" : "Deny Sign-In") }
-                    }.buttonStyle(RegentSecondaryButtonStyle()).disabled(!canAct || isActionLocked)
+                    }.buttonStyle(RegentSecondaryButtonStyle()).disabled(!canAct)
                 }
             }
         }

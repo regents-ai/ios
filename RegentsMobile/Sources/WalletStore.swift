@@ -535,6 +535,9 @@ final class WalletStore {
             await refreshPortfolio()
             return nil
         } catch let refusal as RegentsAPIError where refusal.isFinalPaymentRefusal {
+            // The USDC left the wallet even though the server will not count it, so say so before its reason.
+            router?.showToast("Sent \(BaseUSDC.formatUSD(request.amount)) USDC on Base.")
+            await refreshPortfolio(silentOnConnectivity: true)
             throw refusal
         } catch is CancellationError {
             return hash // reporting stopped, e.g. the paying wallet signed out; the record stays and is reported later
@@ -568,6 +571,8 @@ final class WalletStore {
     }
     private func forgetPayment(_ submission: PaymentRequestLocalSubmission, file: URL) async {
         pendingPaymentRequestSubmissions.removeValue(forKey: submission.userOperationHash)
+        router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
+        onSyncWidgets?()
         await Self.paymentSubmissions.remove(file)
     }
     func declinePaymentRequest(id: String) async throws { _ = try await requireAPI().declinePaymentRequest(id: id); router?.showToast("Payment request declined."); await refreshPaymentRequests() }
