@@ -33,7 +33,6 @@ struct RegentApprovalSheet: View {
 
     private enum ApprovalState: Equatable {
         case ready
-        case denying
         case approved
         case denied
     }
@@ -41,6 +40,8 @@ struct RegentApprovalSheet: View {
     @State private var approvalState: ApprovalState = .ready
     /// Approvals still signing. A Cloak approval takes every press, so a repeat press keeps the spinner up.
     @State private var signing = 0
+    /// Kept apart from `signing`, so an approve and a reject in flight together each keep their own spinner.
+    @State private var isDenying = false
     @State private var isDismissingAfterConfirm = false
     @State private var approvedDevice: RegentsPairedDevice?
     @State private var errorMessage: String?
@@ -48,9 +49,8 @@ struct RegentApprovalSheet: View {
 
     private var slidePhase: RegentSlideToSignControl.Phase { approvalState == .approved ? .confirmed : (signing > 0 ? .signing : .ready) }
 
-    private var isDenying: Bool { approvalState == .denying }
     private var denied: Bool { approvalState == .denied }
-    private var isActionLocked: Bool { signing > 0 || approvalState == .denying || isDismissingAfterConfirm }
+    private var isActionLocked: Bool { signing > 0 || isDenying || isDismissingAfterConfirm }
 
     private var cloakSafetyBlock: String? {
         if case .cloakRemote(let r) = target { return r.safetyBlockReason }
@@ -59,7 +59,7 @@ struct RegentApprovalSheet: View {
 
     private var canAct: Bool {
         switch target {
-        case .qrSignIn(let c): !isExpired && c.status == .pending && approvalState == .ready && signing == 0
+        case .qrSignIn(let c): !isExpired && c.status == .pending && approvalState == .ready && !isActionLocked
         case .cloakRemote(let r): !isExpired && r.safetyBlockReason == nil && cloak.isPairedAndConfirmed
         }
     }
@@ -282,7 +282,7 @@ struct RegentApprovalSheet: View {
                                          isDisabled: !canAct, phase: slidePhase) { Task { await perform(approve: true) } }
                 if target.isCloak {
                     RegentHoldToConfirmButton(title: "Hold to Reject on Desktop", holdingTitle: "Keep Holding to Reject…", symbol: "xmark.circle",
-                                              isWorking: isDenying, isDisabled: approvalState != .ready || signing > 0 || expired || !cloak.isPairedAndConfirmed) { Task { await perform(approve: false) } }
+                                              isWorking: isDenying, isDisabled: expired || !cloak.isPairedAndConfirmed) { Task { await perform(approve: false) } }
                 } else {
                     Button { Task { await perform(approve: false) } } label: {
                         HStack(spacing: RegentSpacing.xs) { if isDenying { ProgressView().controlSize(.small).tint(Color.regentChrome) }; Text(isDenying ? "Denying…" : "Deny Sign-In") }
@@ -293,7 +293,7 @@ struct RegentApprovalSheet: View {
     }
 
     private func perform(approve: Bool) async {
-        guard (approve && target.isCloak) || (approvalState == .ready && signing == 0) else { return }
+        guard target.isCloak || (approvalState == .ready && !isActionLocked) else { return }
         if target.isExpired(at: .now) {
             isExpired = true
             errorMessage = "This approval request has expired."
@@ -301,8 +301,8 @@ struct RegentApprovalSheet: View {
             return
         }
         errorMessage = nil
-        if approve { signing += 1 } else { approvalState = .denying }
-        defer { if approve { signing -= 1 } }
+        if approve { signing += 1 } else { isDenying = true }
+        defer { if approve { signing -= 1 } else { isDenying = false } }
         do {
             switch (target, approve) {
             case (.qrSignIn(let c), true):
@@ -363,7 +363,6 @@ struct RegentApprovalSheet: View {
                 dismiss()
             }
         } catch {
-            if approvalState == .denying { approvalState = .ready }
             if approve { RegentHapticEngine.shared.playCancelSnapBack() }
             if target.isExpired(at: .now) { isExpired = true }
             let desc = error.localizedDescription
