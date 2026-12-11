@@ -87,12 +87,10 @@ final class WalletStore {
     private(set) var isLoadingUnifiedActivity = false
     private(set) var paymentRequests: [MobilePaymentRequest] = []
     private(set) var requestsLoadState: RequestsLoadState = .idle
-    private(set) var payingRequestIDs: Set<String> = []
     private(set) var pendingPaymentRequestSubmissions: [String: String] = [:]
     private(set) var rampActivity: [RampTransaction] = []
     private(set) var rampActivityError: String?
     private(set) var rampActivityLoading = false
-    private(set) var rampSigningIDs: Set<UUID> = []
     var rampBuyDraft = RampDraft(direction: .buy)
     var rampSellDraft = RampDraft(direction: .sell)
     @ObservationIgnored private var state = InternalState()
@@ -312,7 +310,6 @@ final class WalletStore {
         enqueueSnapshotClear()
         session = nil; portfolio = nil; router?.walletPath = []; rampActivity = []; rampActivityError = nil; rampActivityLoading = false
         rampBuyDraft = RampDraft(direction: .buy); rampSellDraft = RampDraft(direction: .sell); state.transferCheckCache.removeAll()
-        payingRequestIDs.removeAll()
         pendingPaymentRequestSubmissions.removeAll()
         state.pendingDeviceTokenHex = nil
         state.isReconcilingPaymentRequests = false
@@ -445,9 +442,8 @@ final class WalletStore {
 
     // MARK: - Transfers, Requests, Spend Policies & QR Sign-In
 
-    func sendBaseUSDC(to recipient: EVMAddress, amount: BaseUSDC, idempotencyKey: String? = nil) async throws -> TransferExecutionResult {
-        let key = idempotencyKey ?? UUID().uuidString
-        let result = try await requireController().sendBaseUSDC(to: recipient, amount: amount, idempotencyKey: key)
+    func sendBaseUSDC(to recipient: EVMAddress, amount: BaseUSDC) async throws -> TransferExecutionResult {
+        let result = try await requireController().sendBaseUSDC(to: recipient, amount: amount)
         if result.status.lowercased() == "complete" {
             router?.showToast("Sent \(amount.formattedUSD) USDC on Base.")
         } else {
@@ -461,12 +457,7 @@ final class WalletStore {
         authorizeBiometric: (@MainActor (String) async throws -> Bool)? = nil
     ) async throws -> MobilePaymentRequest {
         try requireExternalNetwork()
-        guard !isPaymentRequestPendingOnChain(id: request.id) else {
-            throw RegentsWalletError.userOperationFailed("Payment was already submitted on Base and is awaiting confirmation. Pull to refresh instead of paying again.")
-        }
-        guard !payingRequestIDs.contains(request.id) else { throw RegentsWalletError.invalidPreparedAction }
         guard let api = apiClient, let walletController, let smart = session?.smartAccountAddress else { throw RegentsWalletError.walletNotReady }
-        payingRequestIDs.insert(request.id); defer { payingRequestIDs.remove(request.id) }
         let preparedResponse = try await api.preparePaymentRequestWithPolicy(id: request.id, walletAddress: smart)
         // Verify server-prepared calldata matches the exact payment request displayed to the user (W20).
         let expectedRecipient = EVMAddress(request.to)
@@ -498,9 +489,9 @@ final class WalletStore {
                 }
             }
         }
-        let exec = try await walletController.executePreparedPaymentRequest(preparedResponse.walletAction, idempotencyKey: request.id)
-        // Persist submission locally immediately after broadcast so slow confirmations or server
-        // reporting failures can never leave the pay slider live for a duplicate spend (W1).
+        let exec = try await walletController.executePreparedPaymentRequest(preparedResponse.walletAction)
+        // Persist submission locally immediately after broadcast so a slow confirmation or a failed
+        // server report is reconciled on the next refresh.
         let submission = PaymentRequestLocalSubmission(
             requestId: request.id,
             smartAccount: smart.lowercased,
@@ -531,7 +522,7 @@ final class WalletStore {
             return updated
         } catch {
             // Transfer already landed on Base; keep local submission persisted so reconciliation
-            // retries confirmation on next refresh and prevents a duplicate spend.
+            // retries confirmation on next refresh.
             Self.logger.error("Payment landed on Base (\(exec.userOperationHash, privacy: .public)) but server confirmation failed: \(error.localizedDescription, privacy: .public)")
             router?.showToast("Paid on Base — syncing receipt with server shortly.")
             await refreshPortfolio(silentOnConnectivity: true)
@@ -688,8 +679,7 @@ final class WalletStore {
     }
     func signRampTransfer(_ reviewed: RampTransaction) async throws {
         try requireExternalNetwork()
-        guard !rampSigningIDs.contains(reviewed.id), let owner = session, let wallet = owner.smartAccountAddress, let walletController, let api = apiClient else { throw RegentsWalletError.walletNotReady }
-        rampSigningIDs.insert(reviewed.id); defer { rampSigningIDs.remove(reviewed.id) }
+        guard let owner = session, let wallet = owner.smartAccountAddress, let walletController, let api = apiClient else { throw RegentsWalletError.walletNotReady }
         let fresh = try await reviewRampTransfer(reviewed)
         guard session == owner, fresh.walletAddress.lowercased == wallet.lowercased else { throw RampFlowError.changedTransfer }
         let previous = try await localSubmission(fresh); try await saveSubmission(nil, for: fresh)
@@ -727,7 +717,7 @@ final class WalletStore {
         var v = URLResourceValues(); v.isExcludedFromBackup = true; var m = dir; try m.setResourceValues(v)
     }
 
-    // MARK: - Persisted Agent Payment Request Submissions (W1 Anti-Double-Spend Reconciliation)
+    // MARK: - Persisted Agent Payment Request Submissions
 
     private func paymentRequestSubmissionsDirectory() -> URL {
         URL.applicationSupportDirectory.appending(path: "RegentsPaymentRequestSubmissions", directoryHint: .isDirectory)

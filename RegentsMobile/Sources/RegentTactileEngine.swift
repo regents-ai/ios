@@ -80,6 +80,7 @@ enum RegentBiometricGate {
     @MainActor static var hardwareSymbol: String { CapabilityCache.shared.warmUp(); return CapabilityCache.shared.biometricKind.symbol }
 }
 
+/// Only `.confirmed` ends the control. While `.signing` it shows progress and still takes another slide.
 struct RegentSlideToSignControl: View {
     enum Phase: Equatable { case ready, signing, confirmed }
     let label: String, biometricEnabled: Bool, isDisabled: Bool, phase: Phase
@@ -100,7 +101,7 @@ struct RegentSlideToSignControl: View {
 
     private var accessibleDirectButton: some View {
         Button {
-            guard phase == .ready, !isDisabled else { return }
+            guard phase != .confirmed, !isDisabled else { return }
             RegentHapticEngine.shared.playSignatureLock(); onCommit()
         } label: {
             HStack(spacing: RegentSpacing.compact) {
@@ -110,14 +111,14 @@ struct RegentSlideToSignControl: View {
                 case .confirmed: Image(systemName: "checkmark.circle.fill").font(.regentIconMedium); Text("Confirmed")
                 }
             }
-        }.buttonStyle(RegentPrimaryButtonStyle()).disabled(isDisabled || phase != .ready)
+        }.buttonStyle(RegentPrimaryButtonStyle()).disabled(isDisabled || phase == .confirmed)
             .accessibilityHint("Authenticates and signs this Base USDC transaction.")
     }
 
     private var sliderControl: some View {
         GeometryReader { proxy in
             let maxTravel = max(1, proxy.size.width - thumbSize - trackInset * 2)
-            let effectiveOffset: CGFloat = phase == .ready ? dragOffset : maxTravel
+            let effectiveOffset: CGFloat = phase == .confirmed ? maxTravel : dragOffset
             let progress = min(max(Double(effectiveOffset / maxTravel), 0), 1), totalWidth = max(1, proxy.size.width)
             let fillScale = min(1, max((thumbSize + trackInset * 2) / totalWidth, (effectiveOffset + thumbSize + trackInset * 2) / totalWidth))
 
@@ -133,9 +134,9 @@ struct RegentSlideToSignControl: View {
                     }
                 }
                 .font(.regentDisplay(14, relativeTo: .callout)).frame(maxWidth: .infinity)
-                .padding(.leading, phase == .ready ? (thumbSize + trackInset + RegentSpacing.sm) : RegentSpacing.md)
-                .padding(.trailing, phase == .ready ? RegentSpacing.md : (thumbSize + trackInset + RegentSpacing.sm))
-                .opacity(phase == .ready ? max(RegentOpacity.fadedLabel, 1.0 - progress * 1.15) : 1.0).allowsHitTesting(false)
+                .padding(.leading, phase == .confirmed ? RegentSpacing.md : (thumbSize + trackInset + RegentSpacing.sm))
+                .padding(.trailing, phase == .confirmed ? (thumbSize + trackInset + RegentSpacing.sm) : RegentSpacing.md)
+                .opacity(phase == .confirmed ? 1.0 : max(RegentOpacity.fadedLabel, 1.0 - progress * 1.15)).allowsHitTesting(false)
 
                 Circle().fill(phase == .confirmed ? Color.regentSuccess : Color.regentChrome).frame(width: thumbSize, height: thumbSize)
                     .overlay {
@@ -152,7 +153,7 @@ struct RegentSlideToSignControl: View {
                         DragGesture(minimumDistance: 0)
                             .updating($gestureActive) { _, state, _ in state = true }
                             .onChanged { value in
-                                guard phase == .ready, !isDisabled else { return }
+                                guard phase != .confirmed, !isDisabled else { return }
                                 if !isDragging { isDragging = true; lastDetentStep = 0 }
                                 let raw = value.translation.width
                                 dragOffset = raw < 0 ? raw * 0.14 : (raw > maxTravel ? maxTravel + (raw - maxTravel) * 0.14 : raw)
@@ -161,7 +162,7 @@ struct RegentSlideToSignControl: View {
                             }
                             .onEnded { value in
                                 isDragging = false
-                                guard phase == .ready, !isDisabled else {
+                                guard phase != .confirmed, !isDisabled else {
                                     withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { dragOffset = 0 }
                                     return
                                 }
@@ -170,10 +171,10 @@ struct RegentSlideToSignControl: View {
                                     RegentHapticEngine.shared.playSignatureLock()
                                     withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { dragOffset = maxTravel }
                                     onCommit()
-                                    // If onCommit rejected synchronously and left phase == .ready, snap back on next tick.
+                                    // Return the thumb to the start on the next tick so another slide can follow.
                                     Task { @MainActor in
                                         try? await Task.sleep(for: .milliseconds(50))
-                                        if phase == .ready, !isDragging, dragOffset != 0 {
+                                        if !isDragging, dragOffset != 0 {
                                             withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { dragOffset = 0 }
                                         }
                                     }
@@ -185,33 +186,33 @@ struct RegentSlideToSignControl: View {
                     )
             }
         }
-        .frame(height: trackHeight).opacity(isDisabled && phase == .ready ? RegentOpacity.disabledControl : 1.0)
+        .frame(height: trackHeight).opacity(isDisabled && phase != .confirmed ? RegentOpacity.disabledControl : 1.0)
         .onChange(of: phase) { _, next in
-            if next == .ready { withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { dragOffset = 0 } }
-            else if next == .confirmed { RegentHapticEngine.shared.playTransactionConfirmed() }
+            if next == .confirmed { RegentHapticEngine.shared.playTransactionConfirmed() }
+            else if !isDragging { withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { dragOffset = 0 } }
         }
         .onChange(of: isDisabled) { _, disabled in
-            if disabled, phase == .ready {
+            if disabled, phase != .confirmed {
                 isDragging = false
                 withAnimation(RegentMotion.animation(RegentMotion.snappy, reduceMotion: reduceMotion)) { dragOffset = 0 }
             }
         }
         .onChange(of: scenePhase) { _, next in
-            if next != .active, phase == .ready {
+            if next != .active, phase != .confirmed {
                 isDragging = false
                 dragOffset = 0
             }
         }
         .onChange(of: gestureActive) { _, active in
             // If iOS interrupts the DragGesture without firing onEnded, snap the thumb cleanly back.
-            if !active, isDragging, phase == .ready {
+            if !active, isDragging, phase != .confirmed {
                 isDragging = false
                 withAnimation(RegentMotion.animation(RegentMotion.momentum, reduceMotion: reduceMotion)) { dragOffset = 0 }
             }
         }
         .accessibilityElement(children: .ignore).accessibilityLabel(label)
         .accessibilityValue(phase == .signing ? "Signing" : phase == .confirmed ? "Confirmed" : "Ready").accessibilityAddTraits(.isButton)
-        .accessibilityAction { guard phase == .ready, !isDisabled else { return }; RegentHapticEngine.shared.playSignatureLock(); onCommit() }
+        .accessibilityAction { guard phase != .confirmed, !isDisabled else { return }; RegentHapticEngine.shared.playSignatureLock(); onCommit() }
     }
 }
 

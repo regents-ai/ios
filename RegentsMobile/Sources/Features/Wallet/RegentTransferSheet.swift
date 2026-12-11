@@ -30,9 +30,10 @@ struct RegentTransferSheet: View {
     @Environment(ChatStore.self) private var chat; @Environment(AgentsStore.self) private var agentsStore; @Environment(RegentPreferences.self) private var preferences
     @Environment(\.dismiss) private var dismiss; @Environment(\.locale) private var locale; @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var recipientAddress: String; @State private var amountText: String
-    @State private var slidePhase: RegentSlideToSignControl.Phase = .ready; @State private var isWorking = false
+    /// On-chain presses still signing; every press counts, so a repeat press keeps the spinner up.
+    @State private var signing = 0; @State private var confirmed = false; @State private var isWorking = false
     @State private var localError: String?; @State private var shortfallContext: RegentFundingShortfallContext?
-    @State private var transferAttemptID = UUID(); @State private var pendingSubmissionHash: String?
+    @State private var pendingSubmissionHash: String?
 
     init(mode: RegentTransferMode, onCompleted: (() -> Void)? = nil) {
         self.mode = mode; self.onCompleted = onCompleted
@@ -73,6 +74,7 @@ struct RegentTransferSheet: View {
         if case .veniceTopUp = mode { return ownerUSDC > .zero ? ownerUSDC.decimalString.replacingOccurrences(of: ".", with: sep) : nil }
         return wallet.primaryHoldings.flatMap { BaseUSDC.parse($0.usdcBalance, allowZero: false)?.decimalString.replacingOccurrences(of: ".", with: sep) }
     }
+    private var slidePhase: RegentSlideToSignControl.Phase { confirmed ? .confirmed : (signing > 0 ? .signing : .ready) }
     private var isPaymentRequest: Bool { if case .paymentRequest = mode { return true }; return false }
     private var sheetTitle: String { switch mode { case .directSend: "Send Base USDC"; case .veniceTopUp: "Top Up Venice"; case .cloakRefill(let t): "Refill \(t.title)"; case .paymentRequest: "Payment Request" } }
 
@@ -96,9 +98,7 @@ struct RegentTransferSheet: View {
                 }
         }.interactiveDismissDisabled(slidePhase == .signing || isWorking)
         .regentFastSheet(item: $shortfallContext) { RegentFundingSheet(mode: .shortfall($0)) { Task { await wallet.refreshPortfolio() } } }
-        .overlay { RegentSettlementBurstView(active: slidePhase == .confirmed) }.regentSheet(detents: isPaymentRequest ? [.large] : [.medium, .large])
-        .onChange(of: recipientAddress) { _, _ in transferAttemptID = UUID() }
-        .onChange(of: amountText) { _, _ in transferAttemptID = UUID() }
+        .overlay { RegentSettlementBurstView(active: confirmed) }.regentSheet(detents: isPaymentRequest ? [.large] : [.medium, .large])
         .onDisappear { if case .directSend = mode { router.pendingScannedPaymentQR = nil } }
     }
 
@@ -109,7 +109,7 @@ struct RegentTransferSheet: View {
                     Label("Submitted on Base", systemImage: "clock.badge.checkmark")
                         .font(.regentDisplay(22, relativeTo: .title2))
                         .foregroundStyle(Color.regentChrome)
-                    Text("Your transfer has been broadcast to Base mainnet and is awaiting final confirmation. Check Wallet Activity shortly — do not resend.")
+                    Text("Your transfer has been broadcast to Base mainnet and is awaiting final confirmation. Check Wallet Activity shortly.")
                         .font(.regentBody(14, relativeTo: .subheadline))
                         .foregroundStyle(Color.regentTextMuted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -131,13 +131,11 @@ struct RegentTransferSheet: View {
             if let localError { RegentSection { Text(localError).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentError) } }
             RegentSection {
                 RegentSlideToSignControl(label: slideLabel, biometricEnabled: preferences.requireBiometricForSigning, isDisabled: slideDisabled, phase: slidePhase) {
-                    guard !isWorking, slidePhase == .ready else { return }
-                    slidePhase = .signing; isWorking = true
                     Task { await submitFormTransfer() }
                 }
                     .listRowInsets(RegentListInsets.buttonRow).listRowBackground(Color.clear)
             }
-        }.regentGroupedList(.plain).disabled(slidePhase == .signing || isWorking)
+        }.regentGroupedList(.plain)
     }
 
     @ViewBuilder private var directSendSections: some View {
@@ -186,19 +184,16 @@ struct RegentTransferSheet: View {
                     shortfallBanner(.veniceTopUp(requiredAmount: target, signerBalance: ownerUSDC, smartAccountBalance: smartUSDC, signerAddress: ownerEOA, smartAccountAddress: smartAccount)).listRowInsets(RegentListInsets.buttonRow).listRowBackground(Color.clear)
                     if separateSigner && smartUSDC.microUnits >= needed.microUnits {
                         Button {
-                            guard !isWorking, slidePhase == .ready else { return }
-                            isWorking = true
-                            let key = transferAttemptID.uuidString
                             Task {
-                                await runBiometric("Move \(needed.description) to your Venice signing wallet", alreadyLatched: true) { _ in
-                                    let res = try await wallet.sendBaseUSDC(to: ownerEOA, amount: needed, idempotencyKey: key)
+                                signing += 1; defer { signing -= 1 }
+                                await runBiometric("Move \(needed.description) to your Venice signing wallet") { _ in
+                                    let res = try await wallet.sendBaseUSDC(to: ownerEOA, amount: needed)
                                     if res.status.lowercased() != "complete" { pendingSubmissionHash = res.userOperationHash }
-                                    transferAttemptID = UUID()
                                 }
                             }
                         } label: {
-                            if isWorking { ProgressView() } else { Text("Move \(needed.formattedUSD) USDC from Smart Account").frame(maxWidth: .infinity) }
-                        }.disabled(!router.allowsLiveActions || isWorking || slidePhase == .signing)
+                            if signing > 0 { ProgressView() } else { Text("Move \(needed.formattedUSD) USDC from Smart Account").frame(maxWidth: .infinity) }
+                        }.disabled(!router.allowsLiveActions)
                     }
                 }
             }
@@ -266,12 +261,13 @@ struct RegentTransferSheet: View {
                 }
                 if let localError { Text(localError).font(.regentBody(13)).foregroundStyle(Color.regentError) }
                 if request.status == .waiting {
-                    if let submittedHash = wallet.pendingPaymentRequestHash(for: request.id) {
+                    let submittedHash = wallet.pendingPaymentRequestHash(for: request.id)
+                    if let submittedHash {
                         VStack(alignment: .leading, spacing: RegentSpacing.sm) {
                             Label("Submitted on Base · Confirming", systemImage: "clock.badge.checkmark")
                                 .font(.regentSemiBold(15, relativeTo: .headline))
                                 .foregroundStyle(Color.regentChrome)
-                            Text("This request was already broadcast to Base mainnet and is awaiting final confirmation. Do not pay again.")
+                            Text("This request was broadcast to Base mainnet and is awaiting final confirmation.")
                                 .font(.regentBody(13, relativeTo: .footnote))
                                 .foregroundStyle(Color.regentTextMuted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -289,38 +285,40 @@ struct RegentTransferSheet: View {
                             .disabled(isWorking)
                         }
                         .regentCard(padding: RegentSpacing.md)
-                    } else {
-                        let localPolicy = wallet.spendPolicies.first(where: { $0.subjectId == request.agentId })
-                        let policyDecision = localPolicy?.evaluate(amountString: request.amount)
-                        let isPolicyBlocked = policyDecision?.isDenied == true
-                        if isPolicyBlocked {
-                            Text(localPolicy?.isPaused == true ? "Spending for \(request.agentName) is paused by your spend policy." : "Blocked by your spend policy.")
-                                .font(.regentBody(13)).foregroundStyle(Color.regentError)
-                        }
-                        VStack(spacing: RegentSpacing.sm) {
-                            RegentSlideToSignControl(
-                                label: "Slide to Pay \(BaseUSDC.formatUSD(request.amount)) USDC",
-                                biometricEnabled: preferences.requireBiometricForSigning || (policyDecision?.requiresFaceID ?? false),
-                                isDisabled: isWorking || isPolicyBlocked || !router.allowsLiveActions || wallet.payingRequestIDs.contains(request.id),
-                                phase: slidePhase
-                            ) {
-                                guard !isWorking, slidePhase == .ready else { return }
-                                slidePhase = .signing; isWorking = true
-                                Task {
-                                    await executeAuthorizedTransfer(reason: "Sign and pay \(BaseUSDC.formatUSD(request.amount)) USDC to \(request.agentName)", alreadyLatched: true) { verified in
-                                        _ = try await wallet.payPaymentRequest(
-                                            request,
-                                            biometricAlreadyVerified: verified,
-                                            authorizeBiometric: { reason in try await RegentBiometricGate.authorize(reason: reason, required: true) }
-                                        )
-                                        return wallet.pendingPaymentRequestHash(for: request.id)
-                                    }
+                    }
+                    let localPolicy = wallet.spendPolicies.first(where: { $0.subjectId == request.agentId })
+                    let policyDecision = localPolicy?.evaluate(amountString: request.amount)
+                    let isPolicyBlocked = policyDecision?.isDenied == true
+                    if isPolicyBlocked {
+                        Text(localPolicy?.isPaused == true ? "Spending for \(request.agentName) is paused by your spend policy." : "Blocked by your spend policy.")
+                            .font(.regentBody(13)).foregroundStyle(Color.regentError)
+                    }
+                    VStack(spacing: RegentSpacing.sm) {
+                        RegentSlideToSignControl(
+                            label: "Slide to Pay \(BaseUSDC.formatUSD(request.amount)) USDC",
+                            biometricEnabled: preferences.requireBiometricForSigning || (policyDecision?.requiresFaceID ?? false),
+                            isDisabled: isPolicyBlocked || !router.allowsLiveActions,
+                            phase: slidePhase
+                        ) {
+                            Task {
+                                await executeAuthorizedTransfer(reason: "Sign and pay \(BaseUSDC.formatUSD(request.amount)) USDC to \(request.agentName)") { verified in
+                                    _ = try await wallet.payPaymentRequest(
+                                        request,
+                                        biometricAlreadyVerified: verified,
+                                        authorizeBiometric: { reason in try await RegentBiometricGate.authorize(reason: reason, required: true) }
+                                    )
+                                    return wallet.pendingPaymentRequestHash(for: request.id)
                                 }
                             }
+                        }
+                        if submittedHash == nil {
                             Button("Decline Request") {
                                 guard !isWorking, slidePhase == .ready else { return }
                                 isWorking = true
-                                Task { await runAction(alreadyLatched: true) { try await wallet.declinePaymentRequest(id: request.id); onCompleted?(); dismiss() } }
+                                Task {
+                                    defer { isWorking = false }
+                                    await runAction { try await wallet.declinePaymentRequest(id: request.id); onCompleted?(); dismiss() }
+                                }
                             }.buttonStyle(RegentSecondaryButtonStyle()).disabled(isWorking || slidePhase != .ready || !router.allowsLiveActions)
                         }
                     }
@@ -338,73 +336,61 @@ struct RegentTransferSheet: View {
         }
     }
     private var slideDisabled: Bool {
-        guard router.allowsLiveActions, !isWorking else { return true }
+        guard router.allowsLiveActions else { return true }
         switch mode { case .directSend: return EVMAddress(recipientAddress) == nil || recipientValidationError != nil || enteredAmount == nil; case .veniceTopUp: return enteredAmount == nil; case .cloakRefill(let t): return enteredAmount == nil || !t.supportsDirectBaseUSDCRefill; case .paymentRequest: return false }
     }
     private func submitFormTransfer() async {
         guard let amount = enteredAmount else {
-            localError = "Enter a valid positive USDC amount (up to 6 decimals)."; slidePhase = .ready; isWorking = false; return
+            localError = "Enter a valid positive USDC amount (up to 6 decimals)."; return
         }
-        let key = transferAttemptID.uuidString
         switch mode {
         case .directSend:
             if let recipientValidationError {
-                localError = recipientValidationError; slidePhase = .ready; isWorking = false; return
+                localError = recipientValidationError; return
             }
             guard let to = EVMAddress(recipientAddress) else {
-                localError = "Enter a valid Base 0x address."; slidePhase = .ready; isWorking = false; return
+                localError = "Enter a valid Base 0x address."; return
             }
-            await executeAuthorizedTransfer(reason: "Sign \(amount.description) transfer on Base Mainnet", alreadyLatched: true) { _ in
-                let res = try await wallet.sendBaseUSDC(to: to, amount: amount, idempotencyKey: key)
+            await executeAuthorizedTransfer(reason: "Sign \(amount.description) transfer on Base Mainnet") { _ in
+                let res = try await wallet.sendBaseUSDC(to: to, amount: amount)
                 return res.status.lowercased() == "complete" ? nil : res.userOperationHash
             }
         case .veniceTopUp:
-            await executeAuthorizedTransfer(reason: "Sign \(amount.description) Venice x402 top-up", alreadyLatched: true) { _ in
+            await executeAuthorizedTransfer(reason: "Sign \(amount.description) Venice x402 top-up") { _ in
                 _ = try await chat.topUpVeniceWithBaseUSDC(amount: amount)
                 return nil
             }
         case .cloakRefill(let t):
-            guard t.supportsDirectBaseUSDCRefill else { slidePhase = .ready; isWorking = false; return }
-            await executeAuthorizedTransfer(reason: "Refill \(t.title) with \(amount.description) on Base", alreadyLatched: true) { _ in
-                let res = try await wallet.sendBaseUSDC(to: t.depositAddress, amount: amount, idempotencyKey: key)
+            guard t.supportsDirectBaseUSDCRefill else { return }
+            await executeAuthorizedTransfer(reason: "Refill \(t.title) with \(amount.description) on Base") { _ in
+                let res = try await wallet.sendBaseUSDC(to: t.depositAddress, amount: amount)
                 return res.status.lowercased() == "complete" ? nil : res.userOperationHash
             }
         case .paymentRequest:
-            slidePhase = .ready; isWorking = false
+            break
         }
     }
-    private func executeAuthorizedTransfer(reason: String, alreadyLatched: Bool = false, action: (Bool) async throws -> String?) async {
-        if !alreadyLatched {
-            guard !isWorking, slidePhase == .ready else { return }
-            slidePhase = .signing; isWorking = true
-        }
-        let ok = await runBiometric(reason, alreadyLatched: true) { verified in
-            let pendingHash = try await action(verified)
-            transferAttemptID = UUID()
-            if let pendingHash {
-                // Decision 4 & W1: Show neutral submitted/pending state instead of celebrating Confirmed on Base.
-                slidePhase = .ready
+    private func executeAuthorizedTransfer(reason: String, action: (Bool) async throws -> String?) async {
+        signing += 1; defer { signing -= 1 }
+        await runBiometric(reason) { verified in
+            if let pendingHash = try await action(verified) {
+                // Show a neutral submitted state instead of celebrating Confirmed on Base.
                 pendingSubmissionHash = pendingHash
                 return
             }
-            slidePhase = .confirmed
+            confirmed = true
             try? await Task.sleep(for: .milliseconds(550))
             onCompleted?(); dismiss()
         }
-        if !ok { slidePhase = .ready }
     }
-    @discardableResult private func runBiometric(_ reason: String, alreadyLatched: Bool = false, action: (Bool) async throws -> Void) async -> Bool {
-        await runAction(alreadyLatched: alreadyLatched) {
+    private func runBiometric(_ reason: String, action: (Bool) async throws -> Void) async {
+        await runAction {
             let verified = try await RegentBiometricGate.authorize(reason: reason, required: preferences.requireBiometricForSigning)
             try await action(verified)
         }
     }
-    @discardableResult private func runAction(alreadyLatched: Bool = false, _ action: () async throws -> Void) async -> Bool {
-        if !alreadyLatched {
-            guard !isWorking else { return false }
-            isWorking = true
-        }
-        localError = nil; defer { isWorking = false }
-        do { try await action(); return true } catch { localError = error.localizedDescription; return false }
+    private func runAction(_ action: () async throws -> Void) async {
+        localError = nil
+        do { try await action() } catch { localError = error.localizedDescription }
     }
 }

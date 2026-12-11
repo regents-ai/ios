@@ -247,17 +247,13 @@ public actor RegentsWalletController {
 
     // MARK: - Base USDC Transfers (Gasless CDP Smart Account)
 
-    public func sendBaseUSDC(
-        to recipient: EVMAddress,
-        amount: BaseUSDC,
-        idempotencyKey: String = UUID().uuidString
-    ) async throws -> TransferExecutionResult {
+    public func sendBaseUSDC(to recipient: EVMAddress, amount: BaseUSDC) async throws -> TransferExecutionResult {
         let client = try await ensureCDPClient()
         guard let smartAccount = smartAccountAddress() else { throw RegentsWalletError.walletNotReady }
 
         let op = try await client.sendEvmSmartAccountUsdc(SendEvmSmartAccountUsdcOptions(
             evmSmartAccount: smartAccount.rawValue, to: recipient.rawValue, amount: amount.decimalString,
-            network: .base, useCdpPaymaster: true, idempotencyKey: idempotencyKey
+            network: .base, useCdpPaymaster: true, idempotencyKey: UUID().uuidString
         ))
         return try await awaitUserOperation(client: client, userOpHash: op.userOperationHash, smartAccount: smartAccount)
     }
@@ -272,7 +268,7 @@ public actor RegentsWalletController {
         do {
             let operation = try await client.sendEvmSmartAccountUsdc(SendEvmSmartAccountUsdcOptions(
                 evmSmartAccount: account.rawValue, to: transfer.address.rawValue, amount: amount.decimalString,
-                network: .base, useCdpPaymaster: true, idempotencyKey: receipt.id.uuidString.lowercased()
+                network: .base, useCdpPaymaster: true, idempotencyKey: UUID().uuidString
             ))
             return operation.userOperationHash
         } catch CDPCoreError.mfa(.cancelled, _) {
@@ -291,10 +287,7 @@ public actor RegentsWalletController {
 
     /// Executes a server-prepared payment-request USDC transfer after strictly verifying
     /// Base mainnet chain ID, USDC contract, and expected signer match our smart account.
-    public func executePreparedPaymentRequest(
-        _ prepared: PreparedUsdcTransfer,
-        idempotencyKey: String = UUID().uuidString
-    ) async throws -> TransferExecutionResult {
+    public func executePreparedPaymentRequest(_ prepared: PreparedUsdcTransfer) async throws -> TransferExecutionResult {
         let client = try await ensureCDPClient()
         guard let smartAccount = smartAccountAddress() else { throw RegentsWalletError.walletNotReady }
         guard prepared.validate(forSignedInWallet: smartAccount) else { throw RegentsWalletError.invalidPreparedAction }
@@ -302,7 +295,7 @@ public actor RegentsWalletController {
         let op = try await client.sendUserOperation(SendUserOperationOptions(
             evmSmartAccount: smartAccount.rawValue, network: .base,
             calls: [EvmCall(to: prepared.to, value: prepared.value, data: prepared.data)],
-            useCdpPaymaster: true, idempotencyKey: idempotencyKey
+            useCdpPaymaster: true, idempotencyKey: UUID().uuidString
         ))
         return try await awaitUserOperation(client: client, userOpHash: op.userOperationHash, smartAccount: smartAccount)
     }

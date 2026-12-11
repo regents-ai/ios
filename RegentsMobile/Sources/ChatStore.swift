@@ -124,7 +124,8 @@ final class ChatStore {
     private(set) var streamingThreadID: UUID?
     private(set) var streamingMessageID: UUID?
     private(set) var activeStreamingRoute: InferenceRoute?
-    private(set) var signingApprovalIDs: Set<String> = []
+    /// One entry per press still signing, so repeat presses of one approval each keep the spinner up.
+    private(set) var signingApprovalIDs: [String] = []
     var lastModelOpError: String?
 
     @ObservationIgnored private var state = InternalState()
@@ -1147,14 +1148,14 @@ final class ChatStore {
     func approveWalletDraft(threadID: UUID, messageID: UUID) async {
         guard let approval = threads.first(where: { $0.id == threadID })?.messages.first(where: { $0.id == messageID })?.walletApproval, approval.state == .awaitingUser, let wallet else { return }
         guard let recipient = EVMAddress(approval.recipientAddress), let amount = BaseUSDC.parse(approval.amountUSDC) else { router?.errorMessage = "Draft transfer parameters are invalid."; return }
-        guard signingApprovalIDs.insert(approval.id).inserted else { return }
+        signingApprovalIDs.append(approval.id)
         state.pendingChatWalletApprovals += 1
         defer {
-            signingApprovalIDs.remove(approval.id)
+            if let i = signingApprovalIDs.firstIndex(of: approval.id) { signingApprovalIDs.remove(at: i) }
             state.pendingChatWalletApprovals -= 1
         }
         do {
-            let res = try await wallet.sendBaseUSDC(to: recipient, amount: amount, idempotencyKey: approval.id)
+            let res = try await wallet.sendBaseUSDC(to: recipient, amount: amount)
             guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID), threads[t].messages[m].walletApproval?.id == approval.id else { return }
             threads[t].messages[m].walletApproval?.state = .signed
             threads[t].messages[m].walletApproval?.txHash = res.transactionHash ?? res.userOperationHash

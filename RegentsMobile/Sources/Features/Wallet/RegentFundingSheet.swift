@@ -61,10 +61,10 @@ struct RegentFundingSheet: View {
     @State private var onboardingAmount = "25"; @State private var selectedShortfallAmount: BaseUSDC?; @State private var draft: RampDraft
     @State private var countryCode = Locale.current.region?.identifier ?? "US"; @State private var subdivision = ""
     @State private var options: RampOptions?; @State private var optionsLoadedKey: String?; @State private var optionsError: String?; @State private var optionsRetry = 0; @State private var loadingOptions = false
-    @State private var slidePhase: RegentSlideToSignControl.Phase = .ready; @State private var isBusy = false; @State private var celebratedFunding = false
+    /// Moves still signing; every slide counts, so a repeat slide keeps the spinner up.
+    @State private var signing = 0; @State private var confirmed = false; @State private var isBusy = false; @State private var celebratedFunding = false
     @State private var localError: String?; @State private var guestCheckoutURL: CheckoutURL?; @State private var lastGuestOutcome: GuestCheckoutOutcome = .cancelled
     @State private var hydratedDraft = false; @State private var isHydratingDraft = false; @State private var didFinish = false
-    @State private var atomicAttemptID = UUID()
 
     init(mode: RegentFundingMode, onFunded: (() -> Void)? = nil) { self.mode = mode; self.onFunded = onFunded; self.initialDraft = nil; self.onQuote = nil; _draft = State(initialValue: RampDraft(direction: { if case .ramp(let d) = mode { return d }; return .buy }())) }
     init(mode: RegentFundingMode, initialDraft: RampDraft, onQuote: @escaping (RampTransaction) -> Void) { self.mode = mode; self.onFunded = nil; self.initialDraft = initialDraft; self.onQuote = onQuote; _draft = State(initialValue: initialDraft) }
@@ -80,6 +80,7 @@ struct RegentFundingSheet: View {
         return clean.count == 2 ? clean : nil
     }
     private var expressOptionsKey: String { "\(countryCode)/\(effectiveSubdivision ?? "")" }
+    private var slidePhase: RegentSlideToSignControl.Phase { confirmed ? .confirmed : (signing > 0 ? .signing : .ready) }
     private var isInteractionLocked: Bool { slidePhase != .ready || isBusy }
 
     var body: some View {
@@ -168,9 +169,7 @@ struct RegentFundingSheet: View {
                     RegentFactRow("Move from Smart Account", value: "\(transfer.formattedUSD) USDC", mono: true); RegentFactRow("Smart Account after", value: "\(remaining.formattedUSD) USDC", mono: true)
                 }
                 RegentSlideToSignControl(label: "Slide to move \(transfer.formattedUSD)", biometricEnabled: preferences.requireBiometricForSigning,
-                    isDisabled: !router.allowsLiveActions || isInteractionLocked || context.destinationAddress == nil, phase: slidePhase) {
-                    guard !isBusy, slidePhase == .ready else { return }
-                    isBusy = true; slidePhase = .signing
+                    isDisabled: !router.allowsLiveActions || context.destinationAddress == nil, phase: slidePhase) {
                     Task { await executeAtomicTransfer(transfer, context: context) }
                 }
             }
@@ -311,23 +310,19 @@ struct RegentFundingSheet: View {
         Task { defer { isBusy = false }; do { let r = try await wallet.createRampQuote(draft: reviewed, amount: parsed); draft.id = UUID(); if let onQuote { onQuote(r) } else { finish(); router.openRampReceipt(id: r.id) } } catch { localError = error.localizedDescription } }
     }
     private func executeAtomicTransfer(_ amount: BaseUSDC, context: RegentFundingShortfallContext) async {
-        localError = nil; isBusy = true; slidePhase = .signing
-        defer { isBusy = false }
-        let key = atomicAttemptID.uuidString
+        localError = nil; signing += 1
+        defer { signing -= 1 }
         do {
             try await RegentBiometricGate.authorize(reason: "Move \(amount.description) to \(context.targetRail.displayName)", required: preferences.requireBiometricForSigning)
             guard let dst = context.destinationAddress else { throw RegentsWalletError.walletNotReady }
-            let result = try await wallet.sendBaseUSDC(to: dst, amount: amount, idempotencyKey: key)
-            atomicAttemptID = UUID()
+            let result = try await wallet.sendBaseUSDC(to: dst, amount: amount)
             if result.status.lowercased() == "complete" {
-                slidePhase = .confirmed
+                confirmed = true
                 try? await Task.sleep(for: .milliseconds(550))
-            } else {
-                slidePhase = .ready
             }
             finish()
         } catch {
-            localError = error.localizedDescription; slidePhase = .ready
+            localError = error.localizedDescription
         }
     }
     private func launchExternalCheckout(amount: BaseUSDC, method: RegentExpressFundingMethod, side: RampAmountSide, markOnboarding: Bool, alreadyLatched: Bool = false) async {

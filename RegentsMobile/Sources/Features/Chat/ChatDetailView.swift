@@ -582,9 +582,9 @@ struct ToolApprovalCard: View {
             if approval.state == .awaitingUser {
                 HStack(spacing: RegentSpacing.sm) {
                     Button("Dismiss", action: onDismiss).buttonStyle(RegentSecondaryButtonStyle()).disabled(isSigning)
-                    Button { guard isSignedIn else { onRequireSignIn(); return }; guard !isSigning else { return }; onApprove() } label: {
+                    Button { guard isSignedIn else { onRequireSignIn(); return }; onApprove() } label: {
                         if isSigning { ProgressView().tint(Color.regentOnAccent) } else { Text(isSignedIn ? "Sign & Send" : "Sign In to Send") }
-                    }.buttonStyle(RegentPrimaryButtonStyle()).disabled(isSigning)
+                    }.buttonStyle(RegentPrimaryButtonStyle())
                 }
             }
         }.regentCard()
