@@ -533,6 +533,8 @@ final class WalletStore {
             return nil
         } catch let refusal as RegentsAPIError where refusal.isFinalPaymentRefusal {
             throw refusal
+        } catch is CancellationError {
+            return hash // reporting stopped, e.g. the paying wallet signed out; the record stays and is reported later
         } catch {
             // The payment landed on Base and stays saved, so the next refresh reports it again.
             Self.logger.error("Payment landed on Base (\(hash, privacy: .public)) but server confirmation failed: \(error.localizedDescription, privacy: .public)")
@@ -542,17 +544,24 @@ final class WalletStore {
         }
     }
     /// Reports one saved payment. Its record is cleared once the server has taken this exact payment or
-    /// refused it for good; any other answer keeps it for the next refresh.
+    /// refused it for good; any other answer keeps it for the next refresh. An answer that arrives after the
+    /// wallet that paid has signed out was given to another sign-in, so the record stays and this throws
+    /// `CancellationError`.
     private func reportPayment(
         _ submission: PaymentRequestLocalSubmission, txHash: String, file: URL, api: RegentsAPIClient, walletController: RegentsWalletController
     ) async throws {
+        let epoch = state.sessionEpoch
+        var refusal: RegentsAPIError?
         do {
             _ = try await api.confirmPaymentRequestPaid(id: submission.requestId, txHash: txHash, walletAccessToken: try await walletController.cdpAccessToken())
-        } catch let refusal as RegentsAPIError where refusal.isFinalPaymentRefusal {
-            await forgetPayment(submission, file: file)
-            throw refusal
+        } catch let error as RegentsAPIError where error.isFinalPaymentRefusal {
+            refusal = error
+        }
+        guard state.sessionEpoch == epoch, session?.smartAccountAddress?.lowercased == submission.smartAccount else {
+            throw CancellationError()
         }
         await forgetPayment(submission, file: file)
+        if let refusal { throw refusal }
     }
     private func forgetPayment(_ submission: PaymentRequestLocalSubmission, file: URL) async {
         pendingPaymentRequestSubmissions.removeValue(forKey: submission.userOperationHash)
