@@ -1,10 +1,17 @@
 import CryptoKit
 import Foundation
-import RegentsCore
+@testable import RegentsCore
 import Testing
 
 @Suite("RegentsCore")
 struct RegentsCoreTests {
+    @Test("BIP-39 wordlist holds all 2,048 words, including those at line breaks in the source")
+    func bip39WordlistIsComplete() {
+        #expect(BIP39EnglishWordlist.words.count == 2048)
+        #expect(BIP39EnglishWordlist.words.contains("acid"))
+        #expect(BIP39EnglishWordlist.words.contains("acoustic"))
+    }
+
     // MARK: - BaseUSDC & EVMAddress
 
     @Test("BaseUSDC parses valid human amounts and rejects invalid inputs")

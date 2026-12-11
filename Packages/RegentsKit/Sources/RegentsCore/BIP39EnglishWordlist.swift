@@ -3,7 +3,7 @@ import Foundation
 /// Official 2,048-word English BIP-39 wordlist used by `SecretTripwire` to detect
 /// bare 12/15/18/21/24-word recovery phrases without false-positiving on normal prose.
 enum BIP39EnglishWordlist {
-    static let words: Set<String> = Set(raw.split(separator: " ").map(String.init))
+    static let words: Set<String> = Set(raw.split(whereSeparator: \.isWhitespace).map(String.init))
     private static let raw = """
     abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid
     acoustic acquire across act action actor actress actual adapt add addict address adjust admit adult advance
