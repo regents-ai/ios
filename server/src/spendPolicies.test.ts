@@ -347,17 +347,23 @@ test('spend policy is wired into payment request prepare (blocks paused, evaluat
   assert.equal(prepared.body.policyEvaluation.decision, 'auto_approve');
   assert.equal(prepared.body.policyEvaluation.remainingDailyAutoApproveMicroUSDC, 2_000_000);
 
-  // Confirm paid -> records $3.00 spend today
-  const paid = await request({
-    method: 'POST',
-    url: `/mobile/payment-requests/${requestId}/paid`,
-    userId: 'did:privy:owner',
-    body: { txHash: TX_HASH, walletAccessToken: `did:privy:owner|${PHONE_WALLET}` },
-  });
-  assert.equal(paid.status, 200);
+  // Confirm paid -> records $3.00 spend today, once per transaction however often it is confirmed
+  const markPaid = (txHash: string) =>
+    request({
+      method: 'POST',
+      url: `/mobile/payment-requests/${requestId}/paid`,
+      userId: 'did:privy:owner',
+      body: { txHash, walletAccessToken: `did:privy:owner|${PHONE_WALLET}` },
+    });
+  const spentToday = async () =>
+    (await request({ method: 'GET', url: '/mobile/spend-policies', userId: 'did:privy:owner' })).body.policies[0].spentTodayMicroUSDC;
+  assert.equal((await markPaid(TX_HASH)).status, 200);
+  assert.equal((await markPaid(TX_HASH)).status, 200);
+  assert.equal(await spentToday(), 3_000_000);
 
-  const afterPay = await request({ method: 'GET', url: '/mobile/spend-policies', userId: 'did:privy:owner' });
-  assert.equal(afterPay.body.policies[0].spentTodayMicroUSDC, 3_000_000);
+  // Paying the same request again with another transaction is a second spend
+  assert.equal((await markPaid(`0x${'d4'.repeat(32)}`)).status, 200);
+  assert.equal(await spentToday(), 6_000_000);
 
   // Second $3.00 ask exceeds remaining $2.00 daily limit -> require_face_id
   const asked2 = await request({

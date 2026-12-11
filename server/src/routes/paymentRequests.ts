@@ -302,7 +302,7 @@ export function createPaymentRequestRoutes(input: {
     if (paid.kind === 'transaction_used') {
       return sendError(res, 409, 'PaymentAlreadyUsed', 'This payment was already used for another request.');
     }
-    if (input.spendPolicies) {
+    if (paid.newlyPaid && input.spendPolicies) {
       await input.spendPolicies.recordSpend(userId, request.agentId, BigInt(request.amountRaw));
     }
     return res.json({ request: requestJson(paid.request) });

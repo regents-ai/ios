@@ -308,12 +308,12 @@ test('a transaction pays one request only', async () => {
   const deps = { kv };
   const markPaid = async (userId: string, id: string, txHash: string) => {
     const result = await markPaymentRequestPaid(userId, id, txHash, deps);
-    return result?.kind === 'paid' ? [result.kind, result.request.status, result.request.txHash] : result?.kind;
+    return result?.kind === 'paid' ? [result.kind, result.request.status, result.request.txHash, result.newlyPaid] : result?.kind;
   };
 
-  // The first claim wins, and the same request confirming it again is fine.
-  assert.deepEqual(await markPaid('owner', ownerId, TX_HASH), ['paid', 'paid', TX_HASH]);
-  assert.deepEqual(await markPaid('owner', ownerId, TX_HASH), ['paid', 'paid', TX_HASH]);
+  // The first claim wins, and the same request confirming it again is fine but not new.
+  assert.deepEqual(await markPaid('owner', ownerId, TX_HASH), ['paid', 'paid', TX_HASH, true]);
+  assert.deepEqual(await markPaid('owner', ownerId, TX_HASH), ['paid', 'paid', TX_HASH, false]);
   assert.equal(entries.state.entries[`regents:payment-requests:v1:tx:${TX_HASH}`]?.value, ownerId);
 
   // Another request cannot use it, however the hash is written.
@@ -323,7 +323,7 @@ test('a transaction pays one request only', async () => {
   assert.deepEqual([partnerRequest.status, partnerRequest.txHash], ['waiting', null]);
 
   // A different transaction pays the other request.
-  assert.deepEqual(await markPaid('partner', partnerId, OTHER_TX_HASH), ['paid', 'paid', OTHER_TX_HASH]);
+  assert.deepEqual(await markPaid('partner', partnerId, OTHER_TX_HASH), ['paid', 'paid', OTHER_TX_HASH, true]);
 });
 
 test('checking a payment without a Base connection is plainly unavailable', async () => {

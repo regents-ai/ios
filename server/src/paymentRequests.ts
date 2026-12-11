@@ -181,20 +181,24 @@ function updateRequestForUser<R>(
 
 /**
  * Claims the transaction for this request. The first claim wins for good;
- * the same request claiming it again is the same claim.
+ * the same request claiming it again is the same claim, made once already.
  */
-async function claimTransaction(kv: MobileAgentsKv, txHash: string, id: string): Promise<boolean> {
+async function claimTransaction(kv: MobileAgentsKv, txHash: string, id: string): Promise<'claimed' | 'already_claimed' | 'used'> {
   const key = transactionKey(txHash);
-  return (await kv.compareAndSwap(key, null, id)) || (await kv.get(key)) === id;
+  if (await kv.compareAndSwap(key, null, id)) {
+    return 'claimed';
+  }
+  return (await kv.get(key)) === id ? 'already_claimed' : 'used';
 }
 
 export type MarkPaymentRequestPaidResult =
-  | { kind: 'paid'; request: PaymentRequestRecord }
+  | { kind: 'paid'; request: PaymentRequestRecord; newlyPaid: boolean }
   | { kind: 'transaction_used' };
 
 /**
  * Records a payment Base has shown, once the transaction is claimed for this
- * request; the latest payment's transaction is kept.
+ * request; the latest payment's transaction is kept. `newlyPaid` is true only
+ * for the call that first claimed the transaction.
  */
 export async function markPaymentRequestPaid(
   userId: string,
@@ -202,7 +206,8 @@ export async function markPaymentRequestPaid(
   txHash: string,
   deps: MobileAgentsDeps,
 ): Promise<MarkPaymentRequestPaidResult | null> {
-  if (!(await claimTransaction(deps.kv, txHash, id))) {
+  const claim = await claimTransaction(deps.kv, txHash, id);
+  if (claim === 'used') {
     return { kind: 'transaction_used' };
   }
   const request = await updateRequestForUser(userId, id, deps, (request) => {
@@ -210,7 +215,7 @@ export async function markPaymentRequestPaid(
     request.txHash = txHash;
     return { write: true, result: request };
   });
-  return request && { kind: 'paid', request };
+  return request && { kind: 'paid', request, newlyPaid: claim === 'claimed' };
 }
 
 export type DeclinePaymentRequestResult = { kind: 'declined'; request: PaymentRequestRecord } | { kind: 'already_paid' };
