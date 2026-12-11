@@ -53,6 +53,7 @@ final class RegentUniversalPrivacyController {
             let desired: AllowedConnectionsPolicy = next.cloakLocalOnly ? .localOnly : .cloudAllowed
             if model.allowedConnections != desired { model.allowedConnections = desired }
             model.liveActivityCoordinator.syncWidgetSnapshot(from: model)
+            model.liveActivityCoordinator.syncRampSettlementActivity(transactions: model.wallet.rampActivity, hideBalances: model.hideBalances || next.maskWidgets)
         }
     }
 
