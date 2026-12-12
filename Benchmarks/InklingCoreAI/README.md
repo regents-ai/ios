@@ -20,7 +20,7 @@ uv pip install --python "$work/venv/bin/python" coreai-core==1.0.0 coreai-torch=
 "$work/venv/bin/python" prepare.py "$work/checkpoint" "$work/assets"
 ```
 
-An existing copy of that checkpoint can be used as the `checkpoint` directory. The exporter reads its learned norm weight, epsilon, embedding width and tokenizer, and writes two Core AI models for prefill and single-token decode. To test a different turn, pass `--prompt 'Count from one to thirty in words.' --max-tokens 64` and regenerate the assets for both runs. The benchmark supports prompts that fit the app's 64-token split-checkpoint prefill chunk.
+An existing copy of that checkpoint can be used as the `checkpoint` directory. The exporter reads its learned norm weight, epsilon, embedding width and tokenizer, and writes two Core AI models for prefill and single-token decode. To test a different turn, pass `--prompt 'Count from one to thirty in words.' --max-tokens 64` and regenerate the assets for both runs. The exporter accepts up to 64 tokens including the chat template. The benchmark uses the 64-token split configuration even on a phone where the app would use 32.
 
 ## Run on a Mac
 
@@ -61,6 +61,10 @@ xcrun devicectl device copy from --device "$device" --domain-type appDataContain
 Alternatively, select the common parent folder in Files on each launch. A successful run can share its measurements, and a failed command-line run writes a mode-specific error file in Documents. A phone receipt is needed to determine performance on that phone.
 
 ## Scope of the comparison
+
+The two warm runs start with empty attention caches and the same loaded model and expert store. In Chat, a follow-up can reuse the previous turn’s attention state if the thread and token prefix match. Chat clears the expert cache after each turn. Measure follow-ups in Chat separately, including an edited earlier turn, a different thread, and a retry after Stop. Compare each answer with a fresh conversation containing the same history. Record first visible text separately from the first sampled token. A run can finish its token budget while still thinking.
+
+For split-checkpoint measurements, count one group per distinct routed expert per layer visit. Repeated visits to the same layer can choose different experts. The store’s read count measures expert fetches and its byte count measures requested expert payload. Neither measures physical storage traffic. Use a device trace for actual I/O. A higher reported hit rate can also reflect more tokens sharing a single fetch within a prompt.
 
 The typed Core AI model loader specializes the exported assets in process. A full Core AI decoder would also need the checkpoint's mixed bit-packed expert and head kernels, dynamic top-eight selection and cold-shard access, loop-specific KV caches and layer-18 flash memory. They remain in the production MLX decoder in both runs. This experiment measures a specific hybrid path and cannot establish the speed, memory or model quality of a future full port.
 

@@ -539,13 +539,16 @@ final class InklingSplitMoE: InklingMoELayer {
     /// returning `[m, H]` weighted by each token's router weight.
     private func runSingleExpert(
         gu: InklingSplitStore.Side, dn: InklingSplitStore.Side,
-        xRawM: MLXArray, xRotM: MLXArray, weights: [Float]
+        xRaw: MLXArray, xRot: MLXArray, rows: MLXArray? = nil, weights: [Float]
     ) -> MLXArray {
         let mCount = weights.count
+        // Gather only the representation this expert uses. Decode already has one row.
+        let input = gu.fid == Self.nvfp4Fid ? xRaw : xRot
+        let x = rows.map { input[$0] } ?? input
         let yGu: MLXArray
         if gu.fid == Self.nvfp4Fid {
             yGu = InklingKernels.nvfp4Matvec(
-                x: xRawM, codesU32: gu.codes, scalesU8: gu.scales, outerF32: gu.outer!,
+                x: x, codesU32: gu.codes, scalesU8: gu.scales, outerF32: gu.outer!,
                 e2m1F32: e2m1!, e4m3F32: e4m3!,
                 expertIds: MLXArray([UInt32](repeating: 0, count: mCount)),
                 m: 2 * cfg.intermediateSize, n: cfg.hiddenSize, xDiv: 1
@@ -553,13 +556,12 @@ final class InklingSplitMoE: InklingMoELayer {
         } else {
             let f = formats[gu.fid]!
             yGu = InklingKernels.trellisDenseMatmul(
-                xRot: xRotM, codes: gu.codes, scalesF16: gu.scales, lutF16: f.lut,
+                xRot: x, codes: gu.codes, scalesF16: gu.scales, lutF16: f.lut,
                 m: 2 * cfg.intermediateSize, n: cfg.hiddenSize,
                 k: f.k, g: f.g, lutEntries: f.K, hashMult: f.hashMult
             )
         }
         let act = InklingOps.softcappedSwiglu(yGu, gateCap: cfg.mlpGateSoftcap, upCap: cfg.mlpUpSoftcap)
-        let actRot = InklingKernels.rhtApplyIn(act, signsF32: dnSignsIn)
         let yDn: MLXArray
         if dn.fid == Self.nvfp4Fid {
             yDn = InklingKernels.nvfp4Matvec(
@@ -570,6 +572,7 @@ final class InklingSplitMoE: InklingMoELayer {
             )
         } else {
             let f = formats[dn.fid]!
+            let actRot = InklingKernels.rhtApplyIn(act, signsF32: dnSignsIn)
             yDn = InklingKernels.trellisDenseMatmul(
                 xRot: actRot, codes: dn.codes, scalesF16: dn.scales, lutF16: f.lut,
                 m: cfg.hiddenSize, n: cfg.intermediateSize,
@@ -640,7 +643,7 @@ final class InklingSplitMoE: InklingMoELayer {
                 let contrib = runSingleExpert(
                     gu: keptSide(guSlabByFid, info.gu),
                     dn: keptSide(dnSlabByFid, info.dn),
-                    xRawM: flat[idx], xRotM: xRot[idx], weights: grp.weights
+                    xRaw: flat, xRot: xRot, rows: idx, weights: grp.weights
                 )
                 accOut = accOut.at[idx].add(contrib)
             }
@@ -656,7 +659,7 @@ final class InklingSplitMoE: InklingMoELayer {
                 let idx = MLXArray(grp.toks)
                 let contrib = runSingleExpert(
                     gu: entry.gu, dn: entry.dn,
-                    xRawM: flat[idx], xRotM: xRot[idx], weights: grp.weights
+                    xRaw: flat, xRot: xRot, rows: idx, weights: grp.weights
                 )
                 accOut = accOut.at[idx].add(contrib)
             }
@@ -686,7 +689,7 @@ final class InklingSplitMoE: InklingMoELayer {
                 let idx = MLXArray(grp.toks)
                 let contrib = runSingleExpert(
                     gu: entry.gu, dn: entry.dn,
-                    xRawM: flat[idx], xRotM: xRot[idx], weights: grp.weights
+                    xRaw: flat, xRot: xRot, rows: idx, weights: grp.weights
                 )
                 accOut = accOut.at[idx].add(contrib)
             }
@@ -782,7 +785,7 @@ final class InklingSplitMoE: InklingMoELayer {
                 nextJob = nil
             }
             let contrib = runSingleExpert(
-                gu: entry.gu, dn: entry.dn, xRawM: flat, xRotM: xRot, weights: [uncached[i].weight]
+                gu: entry.gu, dn: entry.dn, xRaw: flat, xRot: xRot, weights: [uncached[i].weight]
             )
             acc = acc.map { $0 + contrib } ?? contrib
             if i + 1 < uncached.count {
