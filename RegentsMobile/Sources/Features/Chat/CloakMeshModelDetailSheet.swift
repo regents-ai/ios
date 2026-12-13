@@ -127,7 +127,7 @@ struct CloakMeshModelDetailSheet: View {
                     RegentFactRow("Mirror", value: host, mono: true)
                 }
                 if let repo = openface?.repoId, !repo.isEmpty {
-                    RegentFactRow("Repository") {
+                    RegentFactRow(label: "Repository") {
                         Text(verbatim: repo)
                             .font(.regentMono(13, relativeTo: .footnote))
                             .foregroundStyle(Color.regentChrome)
@@ -150,7 +150,7 @@ struct CloakMeshModelDetailSheet: View {
                         RegentFactRow("Signature", value: sigSummary)
                     }
                     if let audit = formattedSecurityAudit(of.securityAuditStatus) {
-                        RegentFactRow("Security Audit") {
+                        RegentFactRow(label: "Security Audit") {
                             Label(audit.label, systemImage: audit.symbol)
                                 .font(.regentMedium(14, relativeTo: .subheadline))
                                 .foregroundStyle(audit.isSafe ? Color.regentSuccess : Color.regentWarning)
@@ -197,7 +197,7 @@ struct CloakMeshModelDetailSheet: View {
     private var quantAndFitSection: some View {
         RegentSection("Quantization & Desktop Fit") {
             RegentHairlines {
-                RegentFactRow("Model ID") {
+                RegentFactRow(label: "Model ID") {
                     Text(verbatim: model.id)
                         .font(.regentMono(13, relativeTo: .footnote))
                         .foregroundStyle(Color.regentChrome)
@@ -209,7 +209,7 @@ struct CloakMeshModelDetailSheet: View {
                     RegentFactRow("Quantization", value: quant, mono: true)
                 }
                 if let include = hardwareFit?.selectiveQuantInclude {
-                    RegentFactRow("Selective Include") {
+                    RegentFactRow(label: "Selective Include") {
                         Text(verbatim: include)
                             .font(.regentMono(12, relativeTo: .footnote))
                             .foregroundStyle(Color.regentChrome)
