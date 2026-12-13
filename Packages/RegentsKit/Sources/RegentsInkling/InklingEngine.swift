@@ -215,14 +215,45 @@ public actor InklingEngine {
         return .inkling2Mini
     }
 
+    private nonisolated static func normalizedDirectoryKey(_ url: URL) -> String {
+        let fm = FileManager.default
+        let standardized = url.standardizedFileURL
+        var current = standardized
+        var missingComponents: [String] = []
+        while current.path != "/" && !fm.fileExists(atPath: current.path) {
+            missingComponents.append(current.lastPathComponent)
+            let parent = current.deletingLastPathComponent()
+            if parent.path == current.path { break }
+            current = parent
+        }
+        var resolved = current.resolvingSymlinksInPath().standardizedFileURL
+        for component in missingComponents.reversed() {
+            resolved.appendPathComponent(component)
+        }
+        var path = resolved.standardizedFileURL.path
+        while path.count > 1 && path.hasSuffix("/") {
+            path.removeLast()
+        }
+        for prefix in ["/private/var", "/private/tmp", "/private/etc"] {
+            if path == prefix {
+                path = String(path.dropFirst("/private".count))
+                break
+            } else if path.hasPrefix(prefix + "/") {
+                path = String(path.dropFirst("/private".count))
+                break
+            }
+        }
+        return path
+    }
+
     private func isDirectoryLocked(_ modelDirectory: URL) -> Bool {
-        storageUpdateLockCount > 0 || (lockedDirectoryCounts[modelDirectory.standardizedFileURL.path] ?? 0) > 0
+        storageUpdateLockCount > 0 || (lockedDirectoryCounts[Self.normalizedDirectoryKey(modelDirectory)] ?? 0) > 0
     }
 
     public func isUsing(modelDirectory: URL) -> Bool {
-        let path = modelDirectory.standardizedFileURL.path
-        if loadedDirectory?.standardizedFileURL.path == path { return true }
-        if loadingDirectory?.standardizedFileURL.path == path { return true }
+        let path = Self.normalizedDirectoryKey(modelDirectory)
+        if loadedDirectory.map(Self.normalizedDirectoryKey) == path { return true }
+        if loadingDirectory.map(Self.normalizedDirectoryKey) == path { return true }
         if activeGenerationDirectories.values.contains(path) { return true }
         #if !targetEnvironment(simulator)
         if activeDetachedLoader?.directoryPath == path { return true }
@@ -340,12 +371,8 @@ public actor InklingEngine {
         }
         // Prevent double-loading 4+ GB weights while a previously cancelled detached loader is still unwinding.
         #if !targetEnvironment(simulator)
-        while let pending = activeDetachedLoader {
-            _ = try? await pending.task.value
-            MLX.Memory.clearCache()
-            if activeDetachedLoader?.id == pending.id {
-                activeDetachedLoader = nil
-            }
+        while let pendingID = activeDetachedLoader?.id {
+            await awaitAndDropDetachedLoader(id: pendingID, cancel: false)
             try Task.checkCancellation()
         }
         #endif
@@ -353,9 +380,11 @@ public actor InklingEngine {
             throw InklingEngineError.modelUpdating
         }
         let targetModelID = Self.resolveModelID(for: modelDirectory)
-        if loadedDirectory?.standardizedFileURL.path == modelDirectory.standardizedFileURL.path, isLoaded() {
+        if loadedDirectory.map(Self.normalizedDirectoryKey) == Self.normalizedDirectoryKey(modelDirectory), isLoaded() {
+            let changed = snapshot.loadedModelID != targetModelID || snapshot.activeModelID != targetModelID
             snapshot.loadedModelID = targetModelID
             snapshot.activeModelID = targetModelID
+            if changed { publishSnapshot() }
             scheduleIdleUnload()
             return
         }
@@ -473,54 +502,55 @@ public actor InklingEngine {
         let compactPrefill = memoryGB < Double(InklingHardwareGate.highMemoryThresholdBytes) / 1e9
         maxGlobalKVLen = compactPrefill ? 2048 : 4096
         let currentLoadID = loadID
-        let modelLoader = Task.detached(priority: .userInitiated) { [weak self] () throws -> UncheckedBox<LoadedModel> in
-            let loadedModel: LoadedModel
-            if isNanbeige {
-                let m = try NanbeigeModel(directory: modelDirectory, compactPrefill: compactPrefill) { loaded, total in
-                    if let currentLoadID {
-                        Task { await self?.recordLoadProgress(id: currentLoadID, loaded: loaded, total: total) }
-                    }
-                }
-                loadedModel = .nanbeige(m)
-            } else {
-                let m = try Inkling2Model(directory: modelDirectory, compactPrefill: compactPrefill) { loaded, total in
-                    if let currentLoadID {
-                        Task { await self?.recordLoadProgress(id: currentLoadID, loaded: loaded, total: total) }
-                    }
-                }
-                loadedModel = .inkling(m)
+        var committed = false
+        defer {
+            // Runs after the inner loader scope releases `modelLoader` and `loadedModelBox`.
+            if !committed {
+                MLX.Memory.clearCache()
             }
-            return UncheckedBox(value: loadedModel)
         }
-        let loaderID = UUID()
-        let directoryPath = modelDirectory.standardizedFileURL.path
-        activeDetachedLoader = (id: loaderID, directoryPath: directoryPath, task: modelLoader)
-        let loadedModelBox: UncheckedBox<LoadedModel>
-        do {
-            loadedModelBox = try await withTaskCancellationHandler {
-                try await modelLoader.value
-            } onCancel: {
-                modelLoader.cancel()
-                Task { await self.finishDetachedLoaderCleanup(id: loaderID, loader: modelLoader) }
+        try await { () async throws in
+            let modelLoader = Task.detached(priority: .userInitiated) { [weak self] () throws -> UncheckedBox<LoadedModel> in
+                let loadedModel: LoadedModel
+                if isNanbeige {
+                    let m = try NanbeigeModel(directory: modelDirectory, compactPrefill: compactPrefill) { loaded, total in
+                        if let currentLoadID {
+                            Task { await self?.recordLoadProgress(id: currentLoadID, loaded: loaded, total: total) }
+                        }
+                    }
+                    loadedModel = .nanbeige(m)
+                } else {
+                    let m = try Inkling2Model(directory: modelDirectory, compactPrefill: compactPrefill) { loaded, total in
+                        if let currentLoadID {
+                            Task { await self?.recordLoadProgress(id: currentLoadID, loaded: loaded, total: total) }
+                        }
+                    }
+                    loadedModel = .inkling(m)
+                }
+                return UncheckedBox(value: loadedModel)
             }
-            if activeDetachedLoader?.id == loaderID {
-                activeDetachedLoader = nil
-            }
-        } catch {
-            if !Task.isCancelled && !(error is CancellationError) {
+            let loaderID = UUID()
+            let directoryPath = Self.normalizedDirectoryKey(modelDirectory)
+            activeDetachedLoader = (id: loaderID, directoryPath: directoryPath, task: modelLoader)
+            defer {
                 if activeDetachedLoader?.id == loaderID {
                     activeDetachedLoader = nil
                 }
             }
-            throw error
-        }
-        try Task.checkCancellation()
-        guard !isDirectoryLocked(modelDirectory) else {
-            MLX.Memory.clearCache()
-            throw InklingEngineError.modelUpdating
-        }
-        tokenizer = loadedTokenizer; model = loadedModelBox.value
-        snapshot.loadDurationSeconds = ProcessInfo.processInfo.systemUptime - loadStart
+            let loadedModelBox = try await withTaskCancellationHandler {
+                try await modelLoader.value
+            } onCancel: {
+                modelLoader.cancel()
+                Task { await self.finishDetachedLoaderCleanup(id: loaderID) }
+            }
+            try Task.checkCancellation()
+            guard !isDirectoryLocked(modelDirectory) else {
+                throw InklingEngineError.modelUpdating
+            }
+            tokenizer = loadedTokenizer; model = loadedModelBox.value
+            snapshot.loadDurationSeconds = ProcessInfo.processInfo.systemUptime - loadStart
+            committed = true
+        }()
         #endif
     }
 
@@ -528,7 +558,7 @@ public actor InklingEngine {
     /// and prevents reloading until `endStorageUpdate(for:)` is called.
     /// Pass `modelDirectory` to scope locking and unloading to a single checkpoint folder, or `nil` for all models.
     public func beginStorageUpdate(for modelDirectory: URL? = nil) async {
-        let targetPath = modelDirectory?.standardizedFileURL.path
+        let targetPath = modelDirectory.map(Self.normalizedDirectoryKey)
         if let targetPath {
             lockedDirectoryCounts[targetPath, default: 0] += 1
         } else {
@@ -537,7 +567,7 @@ public actor InklingEngine {
 
         func matchesTarget(_ url: URL?) -> Bool {
             guard let targetPath else { return true }
-            return url?.standardizedFileURL.path == targetPath
+            return url.map(Self.normalizedDirectoryKey) == targetPath
         }
         func matchesTargetPath(_ path: String?) -> Bool {
             guard let targetPath else { return true }
@@ -581,13 +611,8 @@ public actor InklingEngine {
             _ = try? await pendingLoad.value
         }
         #if !targetEnvironment(simulator)
-        while let pending = activeDetachedLoader, matchesTargetPath(pending.directoryPath) {
-            pending.task.cancel()
-            _ = try? await pending.task.value
-            MLX.Memory.clearCache()
-            if activeDetachedLoader?.id == pending.id {
-                activeDetachedLoader = nil
-            }
+        while let pendingID = activeDetachedLoader.flatMap({ matchesTargetPath($0.directoryPath) ? $0.id : nil }) {
+            await awaitAndDropDetachedLoader(id: pendingID, cancel: true)
         }
         #endif
         if targetPath == nil || matchesTarget(loadedDirectory) || matchesTarget(loadingDirectory) {
@@ -597,7 +622,7 @@ public actor InklingEngine {
 
     /// Releases a storage-update lock acquired by `beginStorageUpdate(for:)`.
     public func endStorageUpdate(for modelDirectory: URL? = nil) {
-        if let targetPath = modelDirectory?.standardizedFileURL.path {
+        if let targetPath = modelDirectory.map(Self.normalizedDirectoryKey) {
             if let current = lockedDirectoryCounts[targetPath], current > 1 {
                 lockedDirectoryCounts[targetPath] = current - 1
             } else {
@@ -609,12 +634,26 @@ public actor InklingEngine {
     }
 
     #if !targetEnvironment(simulator)
-    private func finishDetachedLoaderCleanup(id: UUID, loader: Task<UncheckedBox<LoadedModel>, any Error>) async {
-        _ = try? await loader.value
-        MLX.Memory.clearCache()
-        if activeDetachedLoader?.id == id {
-            activeDetachedLoader = nil
+    private func awaitAndDropDetachedLoader(id: UUID, cancel: Bool) async {
+        var dropped = false
+        do {
+            guard let pending = activeDetachedLoader, pending.id == id else { return }
+            if cancel { pending.task.cancel() }
+            _ = try? await pending.task.value
+            if activeDetachedLoader?.id == id {
+                activeDetachedLoader = nil
+            }
+            dropped = true
         }
+        // `pending` and `activeDetachedLoader` have dropped their references to the detached Task
+        // (and its 4+ GB LoadedModel result) before flushing the MLX buffer cache.
+        if dropped {
+            MLX.Memory.clearCache()
+        }
+    }
+
+    private func finishDetachedLoaderCleanup(id: UUID) async {
+        await awaitAndDropDetachedLoader(id: id, cancel: true)
     }
     #endif
 
@@ -739,7 +778,7 @@ public actor InklingEngine {
     ) async throws {
         try Task.checkCancellation()
         guard !isDirectoryLocked(modelDirectory) else { throw InklingEngineError.modelUpdating }
-        activeGenerationDirectories[generationID] = modelDirectory.standardizedFileURL.path
+        activeGenerationDirectories[generationID] = Self.normalizedDirectoryKey(modelDirectory)
         generationAbortError = nil
         pendingKVCacheClear = false
         snapshot.generationID = generationID; snapshot.lastTTFTSeconds = nil; snapshot.lastTokensPerSecond = nil

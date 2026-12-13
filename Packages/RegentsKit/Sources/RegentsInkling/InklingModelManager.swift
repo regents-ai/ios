@@ -1027,6 +1027,9 @@ public actor InklingModelManager {
         if let existing = backgroundDownloads[identifier] { return existing }
         let config = Self.makeBackgroundSessionConfiguration(identifier: identifier, allowMetered: allowMetered)
         let coordinator = BackgroundDownloadCoordinator(storage: storage)
+        if deletingCount > 0 {
+            coordinator.setDeleting(true)
+        }
         let session = URLSession(configuration: config, delegate: coordinator, delegateQueue: nil)
         backgroundDownloads[identifier] = (session, coordinator)
         return (session, coordinator)
@@ -1404,6 +1407,9 @@ public actor InklingModelManager {
     ) async throws -> Int {
         defer { finishRun(runID) }
         do {
+            await awaitCancellingTasks()
+            try Task.checkCancellation()
+            guard activeRunID == runID else { throw CancellationError() }
             for (idx, entry) in manifest.enumerated() {
                 try Task.checkCancellation()
                 guard activeRunID == runID else { throw CancellationError() }
