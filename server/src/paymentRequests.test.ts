@@ -326,6 +326,45 @@ test('a transaction pays one request only', async () => {
   assert.deepEqual(await markPaid('partner', partnerId, OTHER_TX_HASH), ['paid', 'paid', OTHER_TX_HASH, true]);
 });
 
+// Invariant: marking a missing or another user's request paid never burns the
+// transaction hash, and an eviction right after claiming releases the fresh claim.
+test('markPaymentRequestPaid does not burn txHash on missing, unowned, or concurrently evicted requests', async () => {
+  const { pair, ask, kv, entries } = createHarness();
+  await pair('owner', 'Muse');
+  const ownerId = (await ask({ to: ELSEWHERE, amount: '5', note: 'Hosting' })).body.requestIds[0] as string;
+  const deps = { kv };
+
+  // Wrong user and non-existent id both return null and leave txHash unclaimed.
+  assert.equal(await markPaymentRequestPaid('stranger', ownerId, TX_HASH, deps), null);
+  assert.equal(await markPaymentRequestPaid('owner', 'missing-request-id', TX_HASH, deps), null);
+  assert.equal(entries.state.entries[`regents:payment-requests:v1:tx:${TX_HASH}`], undefined);
+
+  // Concurrent eviction after pre-check but before update releases the freshly claimed txHash.
+  let evictedOnce = false;
+  const racingKv = {
+    async get(key: string) {
+      if (key === `regents:payment-requests:v1:request:${ownerId}` && evictedOnce) {
+        return null;
+      }
+      const value = await kv.get(key);
+      if (key === `regents:payment-requests:v1:request:${ownerId}` && value !== null) {
+        evictedOnce = true;
+      }
+      return value;
+    },
+    setIfAbsent: kv.setIfAbsent.bind(kv),
+    compareAndSwap: kv.compareAndSwap.bind(kv),
+    del: kv.del.bind(kv),
+  };
+  assert.equal(await markPaymentRequestPaid('owner', ownerId, TX_HASH, { kv: racingKv }), null);
+  assert.equal(entries.state.entries[`regents:payment-requests:v1:tx:${TX_HASH}`], undefined);
+
+  // Now the legitimate owner can claim and settle with TX_HASH cleanly.
+  const paid = await markPaymentRequestPaid('owner', ownerId, TX_HASH, deps);
+  assert.equal(paid?.kind, 'paid');
+  assert.equal(paid?.newlyPaid, true);
+});
+
 test('checking a payment without a Base connection is plainly unavailable', async () => {
   const { pair, ask, receipts, checkPaid } = createHarness();
   await pair('owner', 'Muse');

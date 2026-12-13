@@ -28,7 +28,7 @@ private actor LiveActivityOpQueue {
         await current.update(content)
     }
 
-    func end(id: String, content: ActivityContent<RegentsLiveActivityAttributes.ContentState>, policy: ActivityUIDismissalPolicy) async {
+    func end(id: String, content: ActivityContent<RegentsLiveActivityAttributes.ContentState>?, policy: ActivityUIDismissalPolicy) async {
         guard let current = Activity<RegentsLiveActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
         await current.end(content, dismissalPolicy: policy)
     }
@@ -156,7 +156,7 @@ final class RegentsLiveActivityCoordinator {
             // If a different ramp became active, end the old activity so title/deepLink attributes stay accurate.
             if let prevRamp = activeRampID, prevRamp != active.id, let oldID = activeActivity(for: .rampSettlement)?.id {
                 Task(priority: .utility) {
-                    await LiveActivityOpQueue.shared.end(id: oldID, content: ActivityContent(state: contentState, staleDate: nil), policy: .immediate)
+                    await LiveActivityOpQueue.shared.end(id: oldID, content: nil, policy: .immediate)
                 }
                 activeRampID = active.id
                 let content = ActivityContent(state: contentState, staleDate: Date().addingTimeInterval(600))

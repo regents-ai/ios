@@ -20,6 +20,7 @@ import {
   parseUsdcAmount,
   paymentRequestForAgent,
   paymentRequestForUser,
+  recordSpendOnceForTransaction,
   txHashSchema,
   type PaymentRequestRecord,
 } from '../paymentRequests.js';
@@ -302,8 +303,10 @@ export function createPaymentRequestRoutes(input: {
     if (paid.kind === 'transaction_used') {
       return sendError(res, 409, 'PaymentAlreadyUsed', 'This payment was already used for another request.');
     }
-    if (paid.newlyPaid && input.spendPolicies) {
-      await input.spendPolicies.recordSpend(userId, request.agentId, BigInt(request.amountRaw));
+    if (input.spendPolicies) {
+      await recordSpendOnceForTransaction(deps.kv, body.data.txHash, async () => {
+        await input.spendPolicies!.recordSpend(userId, request.agentId, BigInt(request.amountRaw));
+      });
     }
     return res.json({ request: requestJson(paid.request) });
   }));

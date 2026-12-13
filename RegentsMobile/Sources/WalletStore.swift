@@ -471,6 +471,7 @@ final class WalletStore {
     ) async throws -> String? {
         try requireExternalNetwork()
         guard let api = apiClient, let walletController, let smart = session?.smartAccountAddress else { throw RegentsWalletError.walletNotReady }
+        let epoch = state.sessionEpoch
         let preparedResponse = try await api.preparePaymentRequestWithPolicy(id: request.id, walletAddress: smart)
         // Verify server-prepared calldata matches the exact payment request displayed to the user (W20).
         let expectedRecipient = EVMAddress(request.to)
@@ -502,6 +503,9 @@ final class WalletStore {
                 }
             }
         }
+        guard state.sessionEpoch == epoch, session?.smartAccountAddress == smart else {
+            throw CancellationError()
+        }
         let hash = try await walletController.submitPreparedPaymentRequest(preparedResponse.walletAction)
         // Save this payment under its own hash as soon as it is sent, before waiting on Base, so it is
         // reported even if the app stops, and another payment for the same request never replaces it.
@@ -513,8 +517,10 @@ final class WalletStore {
             submittedAt: Date()
         )
         let file = Self.paymentSubmissions.file(for: submission)
-        pendingPaymentRequestSubmissions[hash] = submission
-        router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
+        if state.sessionEpoch == epoch, session?.smartAccountAddress == smart {
+            pendingPaymentRequestSubmissions[hash] = submission
+            router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
+        }
         try? await Self.paymentSubmissions.save(submission)
 
         let exec: TransferExecutionResult
@@ -523,6 +529,9 @@ final class WalletStore {
         } catch RegentsWalletError.userOperationFailed(let status) {
             await forgetPayment(submission, file: file) // it never landed, so there is nothing to report
             throw RegentsWalletError.userOperationFailed(status)
+        }
+        guard state.sessionEpoch == epoch, session?.smartAccountAddress == smart else {
+            return hash
         }
         guard exec.status.lowercased() == "complete", let txHash = exec.transactionHash else {
             router?.showToast("Submitted \(BaseUSDC.formatUSD(request.amount)) USDC on Base — awaiting confirmation.")
@@ -570,9 +579,11 @@ final class WalletStore {
         if let refusal { throw refusal }
     }
     private func forgetPayment(_ submission: PaymentRequestLocalSubmission, file: URL) async {
-        pendingPaymentRequestSubmissions.removeValue(forKey: submission.userOperationHash)
-        router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
-        onSyncWidgets?()
+        if session?.smartAccountAddress?.lowercased == submission.smartAccount {
+            pendingPaymentRequestSubmissions.removeValue(forKey: submission.userOperationHash)
+            router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
+            onSyncWidgets?()
+        }
         await Self.paymentSubmissions.remove(file)
     }
     func declinePaymentRequest(id: String) async throws { _ = try await requireAPI().declinePaymentRequest(id: id); router?.showToast("Payment request declined."); await refreshPaymentRequests() }
@@ -784,12 +795,12 @@ final class WalletStore {
               !state.isReconcilingPaymentRequests,
               let smart = session?.smartAccountAddress,
               let api = apiClient, let walletController else { return }
+        state.isReconcilingPaymentRequests = true
+        defer { state.isReconcilingPaymentRequests = false }
         let saved = await Self.paymentSubmissions.saved(forWallet: smart.lowercased)
         guard state.sessionEpoch == epoch else { return }
         addSavedPayments(saved)
         guard !saved.isEmpty else { return }
-        state.isReconcilingPaymentRequests = true
-        defer { state.isReconcilingPaymentRequests = false }
 
         var confirmedAny = false
         for (file, sub) in saved {
@@ -798,6 +809,7 @@ final class WalletStore {
                 var txHash = sub.transactionHash
                 if txHash == nil {
                     let op = try await walletController.rampOperation(hash: sub.userOperationHash, wallet: smart)
+                    guard state.sessionEpoch == epoch else { return }
                     switch op.status.lowercased() {
                     case "complete": txHash = op.transactionHash
                     case "failed", "dropped": await forgetPayment(sub, file: file); continue // never landed, nothing to report
@@ -822,7 +834,7 @@ final class WalletStore {
             router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
             await refreshPortfolio(silentOnConnectivity: true)
             await refreshSpendPolicies()
-        } else {
+        } else if state.sessionEpoch == epoch {
             router?.refreshHomeScreenQuickActions(waitingPaymentRequestCount: waitingPaymentRequestCount)
         }
     }

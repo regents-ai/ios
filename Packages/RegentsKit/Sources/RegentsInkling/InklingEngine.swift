@@ -107,10 +107,42 @@ public struct InklingRuntimeSnapshot: Sendable, Equatable {
 /// LookAtMyQuant's streaming cold-expert Apple Silicon Metal (MLX) runtime.
 public actor InklingEngine {
     private struct UncheckedBox<T>: @unchecked Sendable { let value: T }
+    private final class GenerationHandle: @unchecked Sendable {
+        private struct State {
+            var task: Task<Void, Never>?
+            var cancelled = false
+        }
+        private let state = OSAllocatedUnfairLock(initialState: State())
+
+        func attach(_ task: Task<Void, Never>) {
+            let shouldCancel = state.withLock { s -> Bool in
+                s.task = task
+                return s.cancelled
+            }
+            if shouldCancel {
+                task.cancel()
+            }
+        }
+
+        func cancel() {
+            let taskToCancel = state.withLock { s -> Task<Void, Never>? in
+                s.cancelled = true
+                return s.task
+            }
+            taskToCancel?.cancel()
+        }
+    }
+    private struct ActiveLoad {
+        let id: UUID
+        let directoryPath: String
+        let task: Task<Void, Never>
+        var waiters: [UUID: CheckedContinuation<Void, Never>]
+    }
     private static let logger = Logger(subsystem: "dev.regents.mobile", category: "InklingEngine")
     private static let minAvailableMemoryBytes: UInt64 = 384 * 1024 * 1024
     private static let decodeMemoryCheckInterval = 16
-    private var loadTask: Task<Void, Error>?
+    private var activeLoad: ActiveLoad?
+    private var lastLoadOutcomes: [UUID: Result<Void, Error>] = [:]
     private var idleUnload: Task<Void, Never>?
     private var thermalMonitorTask: Task<Void, Never>?
     private var loadID: UUID?
@@ -121,7 +153,8 @@ public actor InklingEngine {
     private var pendingKVCacheClear = false
     private var storageUpdateLockCount = 0
     private var lockedDirectoryCounts: [String: Int] = [:]
-    private var activeGenerationDirectories: [UUID: String] = [:]
+    private var activeGenerations: [UUID: (directoryPath: String, handle: GenerationHandle)] = [:]
+    private var storageAbortedGenerationIDs: Set<UUID> = []
     private var generationWaiters: [CheckedContinuation<Void, Never>] = []
 
     #if !targetEnvironment(simulator)
@@ -215,7 +248,7 @@ public actor InklingEngine {
         return .inkling2Mini
     }
 
-    private nonisolated static func normalizedDirectoryKey(_ url: URL) -> String {
+    internal nonisolated static func normalizedDirectoryKey(_ url: URL) -> String {
         let fm = FileManager.default
         let standardized = url.standardizedFileURL
         var current = standardized
@@ -226,7 +259,14 @@ public actor InklingEngine {
             if parent.path == current.path { break }
             current = parent
         }
-        var resolved = current.resolvingSymlinksInPath().standardizedFileURL
+        let symlinkResolved = current.resolvingSymlinksInPath().standardizedFileURL
+        let values = try? symlinkResolved.resourceValues(forKeys: [.canonicalPathKey, .volumeSupportsCaseSensitiveNamesKey])
+        var resolved: URL
+        if let canonical = values?.canonicalPath {
+            resolved = URL(fileURLWithPath: canonical).standardizedFileURL
+        } else {
+            resolved = symlinkResolved
+        }
         for component in missingComponents.reversed() {
             resolved.appendPathComponent(component)
         }
@@ -243,6 +283,9 @@ public actor InklingEngine {
                 break
             }
         }
+        if values?.volumeSupportsCaseSensitiveNames == false {
+            path = path.lowercased()
+        }
         return path
     }
 
@@ -254,7 +297,7 @@ public actor InklingEngine {
         let path = Self.normalizedDirectoryKey(modelDirectory)
         if loadedDirectory.map(Self.normalizedDirectoryKey) == path { return true }
         if loadingDirectory.map(Self.normalizedDirectoryKey) == path { return true }
-        if activeGenerationDirectories.values.contains(path) { return true }
+        if activeGenerations.values.contains(where: { $0.directoryPath == path }) { return true }
         #if !targetEnvironment(simulator)
         if activeDetachedLoader?.directoryPath == path { return true }
         #endif
@@ -354,16 +397,13 @@ public actor InklingEngine {
         }
         try Task.checkCancellation()
         idleUnload?.cancel()
-        while let existingLoad = loadTask {
-            do {
-                try await withTaskCancellationHandler {
-                    try await existingLoad.value
-                } onCancel: {
-                    existingLoad.cancel()
-                }
-                try Task.checkCancellation()
-            } catch is CancellationError {
-                try Task.checkCancellation()
+        let targetPath = Self.normalizedDirectoryKey(modelDirectory)
+        while let existingLoad = activeLoad {
+            let sameTarget = existingLoad.directoryPath == targetPath
+            let outcome = await awaitLoadCompletion(loadID: existingLoad.id)
+            try Task.checkCancellation()
+            if sameTarget, case .failure(let error) = outcome, !(error is CancellationError) {
+                throw error
             }
         }
         guard !isDirectoryLocked(modelDirectory) else {
@@ -380,7 +420,7 @@ public actor InklingEngine {
             throw InklingEngineError.modelUpdating
         }
         let targetModelID = Self.resolveModelID(for: modelDirectory)
-        if loadedDirectory.map(Self.normalizedDirectoryKey) == Self.normalizedDirectoryKey(modelDirectory), isLoaded() {
+        if loadedDirectory.map(Self.normalizedDirectoryKey) == targetPath, isLoaded() {
             let changed = snapshot.loadedModelID != targetModelID || snapshot.activeModelID != targetModelID
             snapshot.loadedModelID = targetModelID
             snapshot.activeModelID = targetModelID
@@ -398,7 +438,8 @@ public actor InklingEngine {
         snapshot.activeModelID = targetModelID
         snapshot.loadProgress = nil
         publishSnapshot()
-        let task = Task {
+        let task = Task<Void, Never> {
+            let outcome: Result<Void, Error>
             do {
                 try await loadWeights(modelDirectory: modelDirectory)
                 if loadID == id {
@@ -414,6 +455,7 @@ public actor InklingEngine {
                     snapshot.activeModelID = targetModelID
                     snapshot.phase = .ready
                 }
+                outcome = .success(())
             } catch {
                 if loadID == id {
                     loadingDirectory = nil
@@ -421,18 +463,74 @@ public actor InklingEngine {
                     snapshot.loadedModelID = nil
                     snapshot.activeModelID = isCancelledOrUpdating ? nil : targetModelID
                     snapshot.phase = isCancelledOrUpdating ? .unloaded : .failed(error.localizedDescription)
-                    finishLoad()
                 }
-                throw error
+                outcome = .failure(error)
             }
-            if loadID == id { finishLoad() }
+            completeActiveLoad(id: id, outcome: outcome)
         }
-        loadTask = task
-        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        activeLoad = ActiveLoad(id: id, directoryPath: targetPath, task: task, waiters: [:])
+        let outcome = await awaitLoadCompletion(loadID: id)
+        try Task.checkCancellation()
+        if case .failure(let error) = outcome {
+            throw error
+        }
+    }
+
+    private func awaitLoadCompletion(loadID: UUID) async -> Result<Void, Error>? {
+        guard activeLoad?.id == loadID else { return lastLoadOutcomes[loadID] }
+        let waiterID = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                guard var load = activeLoad, load.id == loadID else {
+                    continuation.resume()
+                    return
+                }
+                if Task.isCancelled {
+                    if load.waiters.isEmpty {
+                        load.task.cancel()
+                    }
+                    continuation.resume()
+                    return
+                }
+                load.waiters[waiterID] = continuation
+                activeLoad = load
+            }
+        } onCancel: {
+            Task { await self.cancelLoadWaiter(loadID: loadID, waiterID: waiterID) }
+        }
+        return lastLoadOutcomes[loadID]
+    }
+
+    private func cancelLoadWaiter(loadID: UUID, waiterID: UUID) {
+        guard var load = activeLoad, load.id == loadID else { return }
+        if let continuation = load.waiters.removeValue(forKey: waiterID) {
+            activeLoad = load
+            continuation.resume()
+        }
+        if activeLoad?.id == loadID, activeLoad?.waiters.isEmpty == true {
+            activeLoad?.task.cancel()
+        }
+    }
+
+    private func completeActiveLoad(id: UUID, outcome: Result<Void, Error>) {
+        lastLoadOutcomes[id] = outcome
+        if lastLoadOutcomes.count > 16 {
+            lastLoadOutcomes.removeAll(keepingCapacity: true)
+            lastLoadOutcomes[id] = outcome
+        }
+        if let load = activeLoad, load.id == id {
+            activeLoad = nil
+            for continuation in load.waiters.values {
+                continuation.resume()
+            }
+        }
+        if loadID == id {
+            finishLoad()
+        }
     }
 
     private func finishLoad() {
-        loadTask = nil; loadID = nil; snapshot.loadProgress = nil
+        loadID = nil; snapshot.loadProgress = nil
         publishSnapshot(); scheduleIdleUnload()
     }
 
@@ -573,9 +671,9 @@ public actor InklingEngine {
             guard let targetPath else { return true }
             return path == targetPath
         }
-        func hasMatchingGeneration() -> Bool {
-            guard let targetPath else { return !activeGenerationDirectories.isEmpty }
-            return activeGenerationDirectories.values.contains(targetPath)
+        func matchingGenerationIDs() -> [UUID] {
+            guard let targetPath else { return Array(activeGenerations.keys) }
+            return activeGenerations.compactMap { $0.value.directoryPath == targetPath ? $0.key : nil }
         }
 
         let hasMatchingCleanup: Bool = {
@@ -585,7 +683,7 @@ public actor InklingEngine {
             false
             #endif
         }()
-        guard matchesTarget(loadedDirectory) || matchesTarget(loadingDirectory) || hasMatchingGeneration() || hasMatchingCleanup else {
+        guard matchesTarget(loadedDirectory) || matchesTarget(loadingDirectory) || !matchingGenerationIDs().isEmpty || hasMatchingCleanup else {
             return
         }
 
@@ -593,22 +691,25 @@ public actor InklingEngine {
             idleUnload?.cancel()
             idleUnload = nil
         }
-        if hasMatchingGeneration() {
-            snapshot.generationID = nil
-            generationAbortError = nil
-        }
         if matchesTarget(loadingDirectory) {
-            loadTask?.cancel()
+            activeLoad?.task.cancel()
         }
 
-        while hasMatchingGeneration() {
+        while true {
+            let matchedGenerations = matchingGenerationIDs()
+            guard !matchedGenerations.isEmpty else { break }
+            generationAbortError = nil
+            for genID in matchedGenerations {
+                storageAbortedGenerationIDs.insert(genID)
+                activeGenerations[genID]?.handle.cancel()
+            }
             await withCheckedContinuation { continuation in
                 generationWaiters.append(continuation)
             }
         }
-        while matchesTarget(loadingDirectory), let pendingLoad = loadTask {
-            pendingLoad.cancel()
-            _ = try? await pendingLoad.value
+        while let pendingLoad = activeLoad, matchesTargetPath(pendingLoad.directoryPath) {
+            pendingLoad.task.cancel()
+            await pendingLoad.task.value
         }
         #if !targetEnvironment(simulator)
         while let pendingID = activeDetachedLoader.flatMap({ matchesTargetPath($0.directoryPath) ? $0.id : nil }) {
@@ -659,7 +760,16 @@ public actor InklingEngine {
 
     /// Evicts resident weights, KV cache, and MLX allocator cache immediately.
     public func unload() {
-        idleUnload?.cancel(); idleUnload = nil; loadTask?.cancel(); loadTask = nil; loadID = nil; loadingDirectory = nil
+        idleUnload?.cancel(); idleUnload = nil
+        if let load = activeLoad {
+            activeLoad = nil
+            load.task.cancel()
+            lastLoadOutcomes[load.id] = .failure(CancellationError())
+            for continuation in load.waiters.values {
+                continuation.resume()
+            }
+        }
+        loadID = nil; loadingDirectory = nil
         snapshot.generationID = nil; snapshot.loadProgress = nil; snapshot.activeModelID = nil
         discardWeights()
         snapshot.phase = .unloaded
@@ -686,6 +796,7 @@ public actor InklingEngine {
         parameters: InferenceParameters = .balanced
     ) -> AsyncThrowingStream<StreamEvent, Error> {
         AsyncThrowingStream { continuation in
+            let handle = GenerationHandle()
             let task = Task {
                 do {
                     var completed = false
@@ -697,7 +808,7 @@ public actor InklingEngine {
                         }
                     }
                     try await self.runGeneration(
-                        threadID: threadID, generationID: generationID, messages: messages, effort: effort,
+                        threadID: threadID, generationID: generationID, handle: handle, messages: messages, effort: effort,
                         tools: tools, modelDirectory: modelDirectory, parameters: parameters, continuation: continuation
                     )
                     completed = true
@@ -713,7 +824,8 @@ public actor InklingEngine {
                 }
                 continuation.finish()
             }
-            continuation.onTermination = { _ in task.cancel() }
+            handle.attach(task)
+            continuation.onTermination = { _ in handle.cancel() }
         }
     }
 
@@ -724,7 +836,8 @@ public actor InklingEngine {
     }
 
     private func finishGenerationState(id: UUID, completed: Bool) {
-        if activeGenerationDirectories.removeValue(forKey: id) != nil {
+        storageAbortedGenerationIDs.remove(id)
+        if activeGenerations.removeValue(forKey: id) != nil {
             let waiters = generationWaiters
             generationWaiters.removeAll()
             for waiter in waiters { waiter.resume() }
@@ -767,18 +880,19 @@ public actor InklingEngine {
             generationAbortError = nil
             throw InklingEngineError.thermalThrottled
         }
+        guard !storageAbortedGenerationIDs.contains(id) else { throw CancellationError() }
         try Task.checkCancellation()
         guard snapshot.generationID == id else { throw CancellationError() }
     }
 
     private func runGeneration(
-        threadID: UUID, generationID: UUID, messages: [ChatMessage], effort: ReasoningEffort,
+        threadID: UUID, generationID: UUID, handle: GenerationHandle, messages: [ChatMessage], effort: ReasoningEffort,
         tools: [RegentsToolSpec], modelDirectory: URL, parameters: InferenceParameters,
         continuation: AsyncThrowingStream<StreamEvent, Error>.Continuation
     ) async throws {
         try Task.checkCancellation()
         guard !isDirectoryLocked(modelDirectory) else { throw InklingEngineError.modelUpdating }
-        activeGenerationDirectories[generationID] = Self.normalizedDirectoryKey(modelDirectory)
+        activeGenerations[generationID] = (directoryPath: Self.normalizedDirectoryKey(modelDirectory), handle: handle)
         generationAbortError = nil
         pendingKVCacheClear = false
         snapshot.generationID = generationID; snapshot.lastTTFTSeconds = nil; snapshot.lastTokensPerSecond = nil
@@ -846,7 +960,7 @@ public actor InklingEngine {
         let start = ProcessInfo.processInfo.systemUptime
         var currentToken = try nextToken(inputIDs: prefillIDs, cache: cache, recentTokens: Array(promptIDs.suffix(64)), parameters: parameters)
         MLX.Memory.clearCache()
-        try Task.checkCancellation()
+        try checkGeneration(generationID)
         let firstTokenAt = ProcessInfo.processInfo.systemUptime
         let ttft = firstTokenAt - start
         snapshot.lastTTFTSeconds = ttft

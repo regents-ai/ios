@@ -300,6 +300,7 @@ public final class NanbeigeModel {
                 throw NanbeigeModelError.missingWeightsFile("model.safetensors")
             }
             for shard in shardURLs {
+                try Task.checkCancellation()
                 for (k, v) in try loadArrays(url: shard) {
                     weights[k] = v
                 }
@@ -317,6 +318,7 @@ public final class NanbeigeModel {
         var builtLayers: [Layer] = []
         builtLayers.reserveCapacity(cfg.numHiddenLayers)
         for i in 0 ..< cfg.numHiddenLayers {
+            try Task.checkCancellation()
             let p = "model.layers.\(i)"
             guard let inNorm = weights["\(p).input_layernorm.weight"],
                   let postNorm = weights["\(p).post_attention_layernorm.weight"] else {
@@ -353,6 +355,7 @@ public final class NanbeigeModel {
         var pos = 0
         var lastHidden: MLXArray?
         while pos < inputIDs.count {
+            try Task.checkCancellation()
             let end = min(pos + prefillChunkSize, inputIDs.count)
             let chunk = Array(inputIDs[pos ..< end])
             let isFinalChunk = (end == inputIDs.count)

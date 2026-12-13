@@ -424,3 +424,130 @@ test('spendPolicies.recordSpend is atomic under concurrent Redis CAS writes', as
   const finalPolicy = await store.get('did:privy:alice', 'agent-1');
   assert.equal(finalPolicy?.spentTodayMicroUSDC, 10_000_000);
 });
+
+test('POST /mobile/payment-requests/:id/paid counts spend exactly once under concurrent races and transient recordSpend failure', async () => {
+  const nowMs = Date.parse('2026-12-07T18:00:00.000Z');
+  const entries = memoryEntriesStore();
+  const kv = localMobileAgentsKv(entries, () => nowMs);
+  const backingSpendPolicies = createSpendPolicyStore({ fileStore: memoryPolicyFileStore(), now: () => nowMs });
+  let failNextRecordSpend = true;
+  let recordSpendCalls = 0;
+
+  const flakySpendPolicies = {
+    list: backingSpendPolicies.list.bind(backingSpendPolicies),
+    get: backingSpendPolicies.get.bind(backingSpendPolicies),
+    upsert: backingSpendPolicies.upsert.bind(backingSpendPolicies),
+    evaluate: backingSpendPolicies.evaluate.bind(backingSpendPolicies),
+    async recordSpend(userId: string, subjectId: string, amountMicroUSDC: number | bigint) {
+      recordSpendCalls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (failNextRecordSpend) {
+        failNextRecordSpend = false;
+        throw new Error('transient Redis CAS timeout');
+      }
+      return backingSpendPolicies.recordSpend(userId, subjectId, amountMicroUSDC);
+    },
+  };
+
+  const verifySignedRequest = async () => ({ kind: 'verified' as const, walletAddress: AGENT_WALLET });
+  const request = routeRequester(
+    createMobileAgentRoutes({
+      kv,
+      now: () => nowMs,
+      readUsdcBalances: async () => ({ kind: 'ok', balances: {} }),
+      verifySignedRequest,
+    }),
+    createSpendPolicyRoutes({ store: flakySpendPolicies }),
+    createPaymentRequestRoutes({
+      kv,
+      now: () => nowMs,
+      spendPolicies: flakySpendPolicies,
+      verifySignedRequest,
+      readReceipt: async () => ({
+        kind: 'ok',
+        receipt: { status: 'success', logs: [transferLog(PHONE_WALLET, AGENT_WALLET, 3_000_000n)] },
+      }),
+      validateWalletToken: async (token) => {
+        const [sub, wallet] = token.split('|');
+        return { authenticationMethods: [{ type: 'jwt', kid: 'regents', sub: sub! }], evmSmartAccounts: [wallet!] };
+      },
+      notifyUser: async () => undefined,
+    }),
+  );
+
+  // Pair agent and create policy + payment request.
+  const issued = await request({
+    method: 'POST',
+    url: '/mobile/agents/pairing-codes',
+    userId: 'did:privy:owner',
+    body: { name: 'Muse', kind: 'muse' },
+  });
+  await request({
+    method: 'POST',
+    url: '/agent/pair',
+    rawBody: JSON.stringify({ code: issued.body.code }),
+    headers: PROOF_HEADERS,
+  });
+  const confirmed = await request({
+    method: 'POST',
+    url: `/mobile/agents/pairing-codes/${issued.body.code}/confirm`,
+    userId: 'did:privy:owner',
+  });
+  const agentId: string = confirmed.body.agent.id;
+
+  await request({
+    method: 'PUT',
+    url: '/mobile/spend-policies',
+    userId: 'did:privy:owner',
+    body: {
+      subjectId: agentId,
+      subjectName: 'Muse',
+      subjectKind: 'agent',
+      dailyAutoApproveLimitMicroUSDC: 10_000_000,
+      faceIdThresholdMicroUSDC: 5_000_000,
+      isPaused: false,
+    },
+  });
+
+  const asked = await request({
+    method: 'POST',
+    url: '/agent/payment-requests',
+    rawBody: JSON.stringify({ to: AGENT_WALLET, amount: '3.00', note: 'Retry safety' }),
+    headers: PROOF_HEADERS,
+  });
+  const requestId: string = asked.body.requestIds[0];
+
+  const callPaid = (txHash: string) =>
+    request({
+      method: 'POST',
+      url: `/mobile/payment-requests/${requestId}/paid`,
+      userId: 'did:privy:owner',
+      body: { txHash, walletAccessToken: `did:privy:owner|${PHONE_WALLET}` },
+    });
+
+  // 1. First call fails transiently inside recordSpend -> rejects to error middleware, spend NOT yet recorded, lock cleaned up.
+  await assert.rejects(() => callPaid(TX_HASH), /transient Redis CAS timeout/);
+  assert.equal((await backingSpendPolicies.get('did:privy:owner', agentId))?.spentTodayMicroUSDC, 0);
+  assert.equal(entries.state.entries[`regents:payment-requests:v1:tx-spend:${TX_HASH.toLowerCase()}`], undefined);
+  assert.equal(entries.state.entries[`regents:payment-requests:v1:tx-spend-lock:${TX_HASH.toLowerCase()}`], undefined);
+
+  // 2. Five concurrent retries with mixed-case txHash -> ALL succeed, spend recorded EXACTLY ONCE!
+  const upperTx = TX_HASH.toUpperCase().replace('0X', '0x');
+  const concurrent = await Promise.all([
+    callPaid(TX_HASH),
+    callPaid(upperTx),
+    callPaid(TX_HASH),
+    callPaid(upperTx),
+    callPaid(TX_HASH),
+  ]);
+  for (const res of concurrent) {
+    assert.equal(res.status, 200);
+  }
+  assert.equal((await backingSpendPolicies.get('did:privy:owner', agentId))?.spentTodayMicroUSDC, 3_000_000);
+  assert.equal(recordSpendCalls, 2); // 1 transient failure + 1 successful recording
+  // Done marker is permanent (no TTL) and lock key is cleaned up.
+  const doneEntry = entries.state.entries[`regents:payment-requests:v1:tx-spend:${TX_HASH.toLowerCase()}`];
+  assert.equal(doneEntry?.value, '1');
+  assert.equal(doneEntry?.expiresAt, null);
+  assert.equal(entries.state.entries[`regents:payment-requests:v1:tx-spend-lock:${TX_HASH.toLowerCase()}`], undefined);
+});

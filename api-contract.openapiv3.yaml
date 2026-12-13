@@ -569,7 +569,7 @@ paths:
   /mobile/portfolio:
     get:
       operationId: getMobilePortfolio
-      summary: Read what each listed wallet holds on Base, including its REGENT staking position
+      summary: Read what each listed wallet holds on Base (ETH and USDC)
       security:
       - bearerAuth: []
       parameters:

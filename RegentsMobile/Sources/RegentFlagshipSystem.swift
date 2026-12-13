@@ -216,9 +216,9 @@ struct RegentCommandPaletteSheet: View {
     private var allCommands: [CommandEntry] {
         let prefs = model.preferences, router = model.router, waiting = model.wallet.waitingPaymentRequestCount
         var entries: [CommandEntry] = [
-            .init(id: "new-chat", title: "New Private Inkling Chat", subtitle: "Start a fresh on-device conversation",
-                  symbol: "bubble.left.and.text.bubble.right.fill", shortcutBadge: "⌘N", keywords: ["chat", "inkling", "local", "ask", "new"],
-                  accent: RegentChapter.lilac.key) { router.selectedTab = .chat; _ = model.chat.createNewThread(route: .onDeviceInkling(effort: .medium)) },
+            .init(id: "new-chat", title: "New Private Chat", subtitle: "Start a fresh on-device conversation",
+                  symbol: "bubble.left.and.text.bubble.right.fill", shortcutBadge: "⌘N", keywords: ["chat", "inkling", "nanbeige", "local", "ask", "new"],
+                  accent: RegentChapter.lilac.key) { router.selectedTab = .chat; _ = model.chat.createNewThread(route: model.chat.preferredOnDeviceRoute(effort: .medium)) },
             .init(id: "send-usdc", title: "Send Base USDC", subtitle: "Gasless Smart Account transfer with Slide-to-Sign",
                   symbol: "arrow.up.right.circle.fill", shortcutBadge: nil, keywords: ["wallet", "pay", "transfer", "usdc", "base"],
                   accent: RegentChapter.lime.key) { router.selectedTab = .wallet; router.present(.sendUSDC(initialRecipient: nil)) },

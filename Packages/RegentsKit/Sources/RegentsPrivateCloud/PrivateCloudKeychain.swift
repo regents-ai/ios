@@ -72,7 +72,7 @@ public enum PrivateCloudKeychain {
     }
 
     /// What every save writes, so an update also moves an older item to the device-only protection.
-    private static func storedAttributes(_ data: Data) -> [String: Any] {
+    internal static func storedAttributes(_ data: Data) -> [String: Any] {
         [kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly, kSecValueData as String: data]
     }
 

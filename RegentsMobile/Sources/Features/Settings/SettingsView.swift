@@ -296,7 +296,7 @@ private struct LocalMemoryEditorSheet: View {
                 } footer: { Text("Your role, preferences, and style notes. Strictly local to this iPhone.") }
                 RegentSection { TextEditor(text: $memoryNotes).font(.regentBody(14)).foregroundStyle(Color.regentProse).frame(minHeight: 140).accessibilityLabel("Local memory notes") } header: {
                     Text("MEMORY.md (\(memoryNotes.count)/\(LocalMemoryStore.memoryLimit))").monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
-                } footer: { Text("Persistent working notes injected ONLY into On-Device Inkling 2 Mini turns — never transmitted to Venice or Boundless.") }
+                } footer: { Text("Persistent working notes injected only into local on-device and paired Cloak Desktop turns — never transmitted to Venice or Boundless.") }
             }
             .regentGroupedList(.plain).navigationTitle("Local-Only Memory").navigationBarTitleDisplayMode(.inline)
             .toolbar {

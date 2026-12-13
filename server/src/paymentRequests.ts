@@ -62,6 +62,12 @@ export type PaymentRequestRecord = z.infer<typeof paymentRequestSchema>;
 const requestKey = (id: string) => `${KEY_PREFIX}:request:${id}`;
 const userRequestsKey = (userId: string) => `${KEY_PREFIX}:user:${userId}`;
 const transactionKey = (txHash: string) => `${KEY_PREFIX}:tx:${txHash.toLowerCase()}`;
+const transactionSpendDoneKey = (txHash: string) => `${KEY_PREFIX}:tx-spend:${txHash.toLowerCase()}`;
+const transactionSpendLockKey = (txHash: string) => `${KEY_PREFIX}:tx-spend-lock:${txHash.toLowerCase()}`;
+
+const SPEND_LOCK_TTL_MS = 30_000;
+const SPEND_LOCK_WAIT_ATTEMPTS = 40;
+const SPEND_LOCK_WAIT_MS = 25;
 
 /** A positive USDC amount with at most six decimal places, in atomic units that fit a transfer. */
 export function parseUsdcAmount(value: string): bigint | null {
@@ -206,6 +212,10 @@ export async function markPaymentRequestPaid(
   txHash: string,
   deps: MobileAgentsDeps,
 ): Promise<MarkPaymentRequestPaidResult | null> {
+  const existing = await paymentRequestForUser(userId, id, deps);
+  if (!existing) {
+    return null;
+  }
   const claim = await claimTransaction(deps.kv, txHash, id);
   if (claim === 'used') {
     return { kind: 'transaction_used' };
@@ -215,7 +225,67 @@ export async function markPaymentRequestPaid(
     request.txHash = txHash;
     return { write: true, result: request };
   });
-  return request && { kind: 'paid', request, newlyPaid: claim === 'claimed' };
+  if (!request) {
+    // Request disappeared (e.g. evicted by the 100-request cap) after we claimed txHash.
+    // Release our fresh claim so the transaction is not permanently burned.
+    if (claim === 'claimed') {
+      await deps.kv.del(transactionKey(txHash));
+    }
+    return null;
+  }
+  return { kind: 'paid', request, newlyPaid: claim === 'claimed' };
+}
+
+/**
+ * Records spend policy usage at most once per confirmed transaction, safely handling
+ * concurrent `/paid` requests and retrying if `record` fails transiently.
+ * Uses a short-TTL lease key for mutual exclusion and a separate permanent key (no TTL)
+ * written only after `record()` succeeds.
+ */
+export async function recordSpendOnceForTransaction(
+  kv: MobileAgentsKv,
+  txHash: string,
+  record: () => Promise<void>,
+): Promise<boolean> {
+  const doneKey = transactionSpendDoneKey(txHash);
+  if ((await kv.get(doneKey)) !== null) {
+    return false;
+  }
+
+  const lockKey = transactionSpendLockKey(txHash);
+  const lease = randomUUID();
+  let acquired = false;
+
+  for (let attempt = 0; attempt < SPEND_LOCK_WAIT_ATTEMPTS; attempt += 1) {
+    if ((await kv.get(doneKey)) !== null) {
+      return false;
+    }
+    if (await kv.setIfAbsent(lockKey, lease, SPEND_LOCK_TTL_MS)) {
+      acquired = true;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, SPEND_LOCK_WAIT_MS));
+  }
+
+  if (!acquired) {
+    if ((await kv.get(doneKey)) !== null) {
+      return false;
+    }
+    throw new Error('Spend recording is already in progress for this transaction.');
+  }
+
+  try {
+    if ((await kv.get(doneKey)) !== null) {
+      return false;
+    }
+    await record();
+    await kv.compareAndSwap(doneKey, null, '1');
+    return true;
+  } finally {
+    if ((await kv.get(lockKey)) === lease) {
+      await kv.del(lockKey);
+    }
+  }
 }
 
 export type DeclinePaymentRequestResult = { kind: 'declined'; request: PaymentRequestRecord } | { kind: 'already_paid' };

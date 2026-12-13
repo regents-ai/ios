@@ -662,7 +662,7 @@ final class ChatStore {
         guard !claimed.isEmpty else { return }
         defer { for item in claimed { state.inFlightInboxIDs.remove(item.id) } }
 
-        let target = (activeThread?.messages.isEmpty == true && activeThread?.route.privacyBoundary.leavesDevice == false) ? activeThread! : createNewThread(route: .onDeviceInkling(effort: .medium))
+        let target = (activeThread?.messages.isEmpty == true && activeThread?.route.privacyBoundary.leavesDevice == false) ? activeThread! : createNewThread(route: preferredOnDeviceRoute(effort: .medium))
         router?.selectedTab = .chat; selectedThreadID = target.id
         let d = draft(for: target.id)
         for item in claimed {
@@ -691,7 +691,8 @@ final class ChatStore {
     @concurrent private static func readFileOffMain(at url: URL) async throws -> Data { let h = try FileHandle(forReadingFrom: url); defer { try? h.close() }; return try h.readToEnd() ?? Data() }
 
     func createNewThread(route: InferenceRoute? = nil, toolsEnabled: Bool = false) -> ChatThread {
-        let fallback: InferenceRoute = preferences.allowedConnections.allowsRemoteAI ? (activeThread?.route ?? .onDeviceInkling(effort: .medium)) : .onDeviceInkling(effort: .medium)
+        let defaultLocal = preferredOnDeviceRoute(effort: .medium)
+        let fallback: InferenceRoute = preferences.allowedConnections.allowsRemoteAI ? (activeThread?.route ?? defaultLocal) : defaultLocal
         let thread = ChatThread(title: "New Chat", route: route ?? fallback, toolsEnabled: toolsEnabled, parameters: activeThread?.parameters ?? .balanced)
         insertAndSelect(thread); return thread
     }
@@ -1143,25 +1144,51 @@ final class ChatStore {
         emittedToolCalls: inout [ChatToolCall]
     ) async throws {
         var pendingThinking = "", pendingText = "", lastFlush: TimeInterval = 0
-        func flush(force: Bool) {
-            guard !pendingThinking.isEmpty || !pendingText.isEmpty else { return }; let now = ProcessInfo.processInfo.systemUptime; guard force || (now - lastFlush) >= (1.0 / 18.0) else { return }
-            guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else { pendingThinking.removeAll(keepingCapacity: true); pendingText.removeAll(keepingCapacity: true); return }
+        var recordedFirstVisible = isCloud
+        func flush(force: Bool) -> Bool {
+            guard !pendingThinking.isEmpty || !pendingText.isEmpty else { return true }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard force || (now - lastFlush) >= (1.0 / 18.0) else { return true }
+            guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else {
+                pendingThinking.removeAll(keepingCapacity: true)
+                pendingText.removeAll(keepingCapacity: true)
+                return false
+            }
             if !pendingThinking.isEmpty { threads[t].messages[m].thinking = (threads[t].messages[m].thinking ?? "") + pendingThinking; pendingThinking.removeAll(keepingCapacity: true) }
-            if !pendingText.isEmpty { threads[t].messages[m].text += pendingText; pendingText.removeAll(keepingCapacity: true) }; lastFlush = now
+            if !pendingText.isEmpty { threads[t].messages[m].text += pendingText; pendingText.removeAll(keepingCapacity: true) }
+            lastFlush = now
+            return true
         }
-        for try await event in stream {
-            try Task.checkCancellation(); guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else { break }
+        streamLoop: for try await event in stream {
+            try Task.checkCancellation()
             switch event {
-            case .thinking(let c): pendingThinking += c; flush(force: false)
+            case .thinking(let c):
+                pendingThinking += c
+                if !flush(force: false) { break streamLoop }
             case .text(let c):
-                let first = !isCloud && threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds == nil && !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if first { var met = GenerationMetrics(); met.timeToFirstVisibleAnswerSeconds = ProcessInfo.processInfo.systemUptime - requestedAt; threads[t].messages[m].metrics = met }
-                pendingText += c; flush(force: first)
-            case .toolCall(let call): flush(force: true); emittedToolCalls.append(call); threads[t].messages[m].toolCalls.append(call)
-            case .completed(var met): flush(force: true); met.timeToFirstVisibleAnswerSeconds = threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds; threads[t].messages[m].metrics = met
+                var forceFirst = false
+                if !recordedFirstVisible && c.contains(where: { !$0.isWhitespace && !$0.isNewline }) {
+                    guard let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else { break streamLoop }
+                    if threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds == nil {
+                        var met = GenerationMetrics()
+                        met.timeToFirstVisibleAnswerSeconds = ProcessInfo.processInfo.systemUptime - requestedAt
+                        threads[t].messages[m].metrics = met
+                    }
+                    recordedFirstVisible = true
+                    forceFirst = true
+                }
+                pendingText += c
+                if !flush(force: forceFirst) { break streamLoop }
+            case .toolCall(let call):
+                guard flush(force: true), let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else { break streamLoop }
+                emittedToolCalls.append(call); threads[t].messages[m].toolCalls.append(call)
+            case .completed(var met):
+                guard flush(force: true), let (t, m) = messageIndices(threadID: threadID, messageID: messageID) else { break streamLoop }
+                met.timeToFirstVisibleAnswerSeconds = threads[t].messages[m].metrics?.timeToFirstVisibleAnswerSeconds
+                threads[t].messages[m].metrics = met
             }
         }
-        if !Task.isCancelled { flush(force: true) }
+        if !Task.isCancelled { _ = flush(force: true) }
     }
 
     private func consumeCloakMeshStream(

@@ -315,7 +315,7 @@ public struct InklingModelStorage: Sendable {
             throw InklingModelError.sizeMismatch(file: entry.path, expected: entry.byteCount, actual: actualSize)
         }
         let actualSHA = try streamingSHA256Hex(of: fileURL)
-        guard actualSHA == entry.sha256 else {
+        guard actualSHA == entry.sha256.lowercased() else {
             throw InklingModelError.checksumMismatch(file: entry.path, expected: entry.sha256, actual: actualSHA)
         }
         if entry.isJSONFile {
@@ -1126,7 +1126,7 @@ public actor InklingModelManager {
         return runID
     }
 
-    private func cancelActiveRun() {
+    private func cancelActiveRun(refreshOnDrain: Bool = false) {
         let cancelledRunID = activeRunID
         activeRunID = nil
         guard let task = activeTask else { return }
@@ -1136,12 +1136,19 @@ public actor InklingModelManager {
         cancellingTasks[cleanupID] = task
         Task {
             await task.waitForCompletion()
-            self.removeCancellingTask(cleanupID)
+            self.removeCancellingTask(cleanupID, refreshOnDrain: refreshOnDrain)
         }
     }
 
-    private func removeCancellingTask(_ id: UUID) {
+    private func removeCancellingTask(_ id: UUID, refreshOnDrain: Bool = false) {
         cancellingTasks.removeValue(forKey: id)
+        if refreshOnDrain, cancellingTasks.isEmpty, activeRunID == nil, deletingCount == 0, state != .waitingForWiFi {
+            let refreshed = Self.inspectInstalledOrPartialState(storage: storage)
+            if case .failed = state, refreshed.isInstalled { return }
+            if refreshed != state {
+                updateState(refreshed)
+            }
+        }
     }
 
     private func awaitCancellingTasks(forRunID runID: UUID? = nil) async {
@@ -1182,6 +1189,7 @@ public actor InklingModelManager {
         beforeFileSwap: (@Sendable () async -> Void)? = nil,
         afterFileSwap: (@Sendable () async -> Void)? = nil
     ) {
+        ensureDiskStateInspectedIfNeeded()
         guard deletingCount == 0, state == .waitingForWiFi, allowedConnections != .localOnly, currentNetworkIsWiFiEligible() else { return }
         startDownload(networkPolicy: .wifiOnly, beforeFileSwap: beforeFileSwap, afterFileSwap: afterFileSwap)
     }
@@ -1196,7 +1204,7 @@ public actor InklingModelManager {
     }
 
     public func pauseDownload() {
-        cancelActiveRun()
+        cancelActiveRun(refreshOnDrain: true)
         updateState(Self.inspectInstalledOrPartialState(storage: storage))
     }
 
@@ -1237,7 +1245,9 @@ public actor InklingModelManager {
         defer { if accessed { sourceDirectory.stopAccessingSecurityScopedResource() } }
 
         let missing = manifest.compactMap { entry -> String? in
-            let src = sourceDirectory.appending(path: entry.path)
+            guard let src = try? Self.safeSourceURL(for: entry.path, in: sourceDirectory) else {
+                return entry.path
+            }
             let info = try? src.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             return (info?.isRegularFile == true && info?.isSymbolicLink != true) ? nil : entry.path
         }
@@ -1266,13 +1276,31 @@ public actor InklingModelManager {
         }
     }
 
+    private nonisolated static func safeSourceURL(for relativePath: String, in sourceDirectory: URL) throws -> URL {
+        let trimmed = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("/"), !trimmed.contains("\\"), !trimmed.contains("\0") else {
+            throw InklingModelError.invalidManifestPath(relativePath)
+        }
+        let segments = trimmed.split(separator: "/")
+        guard !segments.isEmpty, !segments.contains(".."), !segments.contains(".") else {
+            throw InklingModelError.invalidManifestPath(relativePath)
+        }
+        let candidate = sourceDirectory.appending(path: trimmed).standardizedFileURL
+        let rootResolved = sourceDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let candidateResolved = candidate.resolvingSymlinksInPath().standardizedFileURL.path
+        guard candidateResolved.hasPrefix(rootResolved + "/") else {
+            throw InklingModelError.invalidManifestPath(relativePath)
+        }
+        return candidate
+    }
+
     @concurrent
     private static func checkFile(_ entry: InklingPinnedFile, in target: InklingModelStorage, importing source: URL?) async throws {
         try Task.checkCancellation()
         let fm = FileManager.default
         let dst = try target.safeDestinationURL(for: entry.path)
         if let source {
-            let src = source.appending(path: entry.path)
+            let src = try safeSourceURL(for: entry.path, in: source)
             let info = try? src.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
             guard info?.isRegularFile == true, info?.isSymbolicLink != true else {
                 throw InklingModelError.missingRequiredFiles([entry.path])
