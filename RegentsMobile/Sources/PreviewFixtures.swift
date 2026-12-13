@@ -235,7 +235,8 @@ enum PreviewFixtures {
             ]
         }
         var snapshot = InklingRuntimeSnapshot.initial()
-        snapshot.phase = .ready; snapshot.footprintCurrentGB = 4.28; snapshot.footprintPeakGB = 4.85
+        snapshot.phase = .ready; snapshot.loadedModelID = .inkling2Mini; snapshot.activeModelID = .inkling2Mini
+        snapshot.footprintCurrentGB = 4.28; snapshot.footprintPeakGB = 4.85
         snapshot.physicalMemoryGB = 8; snapshot.thermalLabel = "Nominal"; snapshot.kvCacheTokens = 1_024
         snapshot.coldExpertHitRate = 0.91; snapshot.lastTokensPerSecond = 24.6
         let telemetry: [ChatStore.RuntimeTelemetryPoint] = mode == .controlDeck
@@ -349,7 +350,8 @@ enum PreviewFixtures {
         vietThread.toolsEnabled = true
 
         var snapshot = InklingRuntimeSnapshot.initial()
-        snapshot.phase = .ready; snapshot.footprintCurrentGB = 14.20; snapshot.footprintPeakGB = 15.85
+        snapshot.phase = .ready; snapshot.loadedModelID = .inkling2Mini; snapshot.activeModelID = .inkling2Mini
+        snapshot.footprintCurrentGB = 14.20; snapshot.footprintPeakGB = 15.85
         snapshot.physicalMemoryGB = 8.0; snapshot.thermalLabel = "Critical"; snapshot.kvCacheTokens = 131_072
         snapshot.coldExpertHitRate = 1.42; snapshot.lastTokensPerSecond = 1284.5
         let telemetry: [ChatStore.RuntimeTelemetryPoint] = [0.4, 18.2, 410.5, 920.0, 1284.5, 1102.3, 1284.5]
@@ -558,7 +560,8 @@ enum PreviewFixtures {
         var thread = ChatThread(title: "Single message check")
         thread.messages = [ChatMessage(role: .user, text: "Hello")]
         var snapshot = InklingRuntimeSnapshot.initial()
-        snapshot.phase = .ready; snapshot.footprintCurrentGB = 1.0; snapshot.footprintPeakGB = 1.0
+        snapshot.phase = .ready; snapshot.loadedModelID = .inkling2Mini; snapshot.activeModelID = .inkling2Mini
+        snapshot.footprintCurrentGB = 1.0; snapshot.footprintPeakGB = 1.0
         snapshot.physicalMemoryGB = 8; snapshot.thermalLabel = "Nominal"; snapshot.kvCacheTokens = 1; snapshot.lastTokensPerSecond = 1.0
         chat.seedPreviewChat(
             threads: [thread], selectedThreadID: thread.id,
@@ -630,7 +633,8 @@ enum PreviewFixtures {
             return t
         }
         var snapshot = InklingRuntimeSnapshot.initial()
-        snapshot.phase = .ready; snapshot.footprintCurrentGB = 5.4; snapshot.footprintPeakGB = 6.1; snapshot.physicalMemoryGB = 8
+        snapshot.phase = .ready; snapshot.loadedModelID = .inkling2Mini; snapshot.activeModelID = .inkling2Mini
+        snapshot.footprintCurrentGB = 5.4; snapshot.footprintPeakGB = 6.1; snapshot.physicalMemoryGB = 8
         chat.seedPreviewChat(
             threads: threads, selectedThreadID: threads[0].id,
             modelInstallState: .installed(totalBytes: 9_450_000_000, fileCount: 72),

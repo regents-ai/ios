@@ -13,6 +13,7 @@ struct ModelPickerSheet: View {
     @Environment(\.regentChapter) private var chapter
     @State private var pickedRoute = 0
     @State private var selectedEffort: ReasoningEffort
+    @State private var deleteWeightsTarget: OnDeviceModelID?
 
     init(threadID: UUID, currentRoute: InferenceRoute) {
         self.threadID = threadID; self.currentRoute = currentRoute
@@ -132,6 +133,7 @@ struct ModelPickerSheet: View {
                 }.unboxed()
             }
             .regentGroupedList(.plain).navigationTitle("Select Model").navigationBarTitleDisplayMode(.inline)
+            .modelDeleteConfirmation(target: $deleteWeightsTarget, chat: chat, includeInstalled: false)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button("Done") { dismiss() }
@@ -183,7 +185,9 @@ struct ModelPickerSheet: View {
     }
 
     private func onDeviceModelCard(_ modelID: OnDeviceModelID, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: RegentSpacing.cardInset) {
+        let isSelected = currentRoute.onDeviceModelID == modelID
+        let state = chat.installState(for: modelID)
+        return VStack(alignment: .leading, spacing: RegentSpacing.cardInset) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                     modelHeading(modelID.displayName, font: .regentDisplay(20, relativeTo: .title3),
@@ -192,14 +196,34 @@ struct ModelPickerSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                if currentRoute.onDeviceModelID == modelID {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.regentAccent)
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.regentAccent)
+                        .accessibilityHidden(true)
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
             ReasoningEffortPicker(selection: $selectedEffort)
             ModelTransferControls(modelID: modelID)
-            if chat.installState(for: modelID).isInstalled {
-                InklingWarmUpControl(modelID: modelID).buttonStyle(.bordered).controlSize(.small).disabled(!preferences.allowsLiveActions)
+            if state.isInstalled {
+                InklingWarmUpControl(modelID: modelID)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!preferences.allowsLiveActions)
+            } else if let deletePrompt = LocalModelDeletePrompt.forModel(
+                modelID,
+                state: state,
+                hasStoredFiles: chat.hasStoredLocalFiles(for: modelID),
+                includeInstalled: false
+            ) {
+                Button(deletePrompt.buttonTitle, role: .destructive) {
+                    deleteWeightsTarget = modelID
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!preferences.allowsLiveActions)
+                .accessibilityLabel("\(deletePrompt.buttonTitle) for \(modelID.displayName)")
             }
             Button("Use \(modelID.displayName) (\(selectedEffort.label))") {
                 selectRoute(modelID.route(effort: selectedEffort))
@@ -218,9 +242,15 @@ struct ModelPickerSheet: View {
                     Text(subtitle).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: RegentSpacing.xs)
-                if selected { Image(systemName: check).foregroundStyle(.regentAccent) }
+                if selected {
+                    Image(systemName: check)
+                        .foregroundStyle(.regentAccent)
+                        .accessibilityHidden(true)
+                }
             }
-        }.buttonStyle(.plain)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var localRuntimeDescription: String {
@@ -302,6 +332,7 @@ struct ModelTransferControls: View {
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                             .disabled(!preferences.allowsLiveActions)
+                            .accessibilityLabel("Pause \(modelID.displayName) download")
                     }
                 } else {
                     RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
@@ -402,8 +433,10 @@ struct ModelTransferControls: View {
         .font(.regentBody(13, relativeTo: .footnote))
         .fixedSize(horizontal: false, vertical: true)
         .confirmationDialog("Download \(modelID.sizeLabel) on cellular?", isPresented: $confirmCellular, titleVisibility: .visible) {
-            Button("Download anyway") { Task { await manager.startDownload(networkPolicy: .allowMetered) } }.disabled(restriction != nil)
+            Button("Download anyway") { Task { await chat.startLocalModelDownload(for: modelID, networkPolicy: .allowMetered) } }
+                .disabled(!preferences.allowsLiveActions || restriction != nil)
             Button("Wait for Wi-Fi") { Task { await manager.waitForWiFi() } }
+                .disabled(!preferences.allowsLiveActions)
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Downloading \(modelID.displayName) on cellular or Low Data Mode may incur carrier charges.")
@@ -415,6 +448,7 @@ struct ModelTransferControls: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(!preferences.allowsLiveActions)
+            .accessibilityLabel("Cancel \(modelID.displayName) transfer")
     }
 
     @ViewBuilder private var restrictionNote: some View {
@@ -432,18 +466,20 @@ struct ModelTransferControls: View {
             if !posture.isWiFi || posture.shouldWarnBeforeLargeDownload {
                 confirmCellular = true
             } else {
-                Task { await manager.startDownload() }
+                Task { await chat.startLocalModelDownload(for: modelID) }
             }
         }
         if presentation == .banner {
             Button(title, action: action)
                 .buttonStyle(RegentPrimaryButtonStyle(fillsWidth: typeSize.isAccessibilitySize))
                 .disabled(!preferences.allowsLiveActions || restriction != nil)
+                .accessibilityLabel("\(title) \(modelID.displayName)")
         } else {
             Button(title, action: action)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(!preferences.allowsLiveActions || restriction != nil)
+                .accessibilityLabel("\(title) \(modelID.displayName)")
         }
     }
 
@@ -465,34 +501,182 @@ struct ModelTransferControls: View {
                             .font(.regentIconMicroMedium)
                             .flipsForRightToLeftLayoutDirection(true)
                     }
-                    .frame(minHeight: 34, alignment: .leading)
+                    .frame(minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.regentAccent)
-                .accessibilityLabel("Open download source on Hugging Face")
+                .accessibilityLabel("Open \(modelID.displayName) download source on Hugging Face")
                 .accessibilityValue(url.absoluteString)
             } trailing: {
                 RegentCopyButton(url.absoluteString, style: .compactPill)
-                    .accessibilityLabel("Copy download URL")
+                    .accessibilityLabel("Copy \(modelID.displayName) download URL")
             }
         }
         .padding(.top, RegentSpacing.xxxs)
     }
 }
 
+struct LocalModelDeletePrompt {
+    let buttonTitle: String
+    let dialogTitle: String
+    let confirmTitle: String
+    let message: String
+
+    static func forModel(
+        _ modelID: OnDeviceModelID,
+        state: InklingModelInstallState,
+        hasStoredFiles: Bool,
+        includeInstalled: Bool
+    ) -> LocalModelDeletePrompt? {
+        switch state {
+        case .installed:
+            guard includeInstalled else { return nil }
+            return LocalModelDeletePrompt(
+                buttonTitle: "Delete Weights",
+                dialogTitle: "Delete \(modelID.displayName) Weights?",
+                confirmTitle: "Delete \(modelID.sizeLabel) Checkpoint",
+                message: "This frees local disk space. You can re-download or import the checkpoint anytime."
+            )
+        case .paused:
+            return LocalModelDeletePrompt(
+                buttonTitle: "Delete Partial Files",
+                dialogTitle: "Delete \(modelID.displayName) Partial Files?",
+                confirmTitle: "Delete Partial Files",
+                message: "This removes saved partial files on this iPhone to free disk space. You can re-download or import anytime."
+            )
+        case .waitingForWiFi:
+            guard hasStoredFiles else { return nil }
+            return LocalModelDeletePrompt(
+                buttonTitle: "Cancel & Delete Partial Files",
+                dialogTitle: "Cancel & Delete \(modelID.displayName) Files?",
+                confirmTitle: "Cancel & Delete Files",
+                message: "This cancels waiting for Wi-Fi and removes saved files on this iPhone to free disk space."
+            )
+        case .failed:
+            guard hasStoredFiles else { return nil }
+            return LocalModelDeletePrompt(
+                buttonTitle: "Delete Local Files",
+                dialogTitle: "Delete \(modelID.displayName) Files?",
+                confirmTitle: "Delete Local Files",
+                message: "This removes downloaded or corrupted files on this iPhone to free disk space. You can re-download or import anytime."
+            )
+        case .notInstalled, .checkingManifest, .downloading, .verifying:
+            return nil
+        }
+    }
+}
+
+extension View {
+    func modelDeleteConfirmation(
+        target: Binding<OnDeviceModelID?>,
+        chat: ChatStore,
+        includeInstalled: Bool
+    ) -> some View {
+        let prompt = target.wrappedValue.flatMap { modelID in
+            LocalModelDeletePrompt.forModel(
+                modelID,
+                state: chat.installState(for: modelID),
+                hasStoredFiles: chat.hasStoredLocalFiles(for: modelID),
+                includeInstalled: includeInstalled
+            )
+        }
+        return confirmationDialog(
+            prompt?.dialogTitle ?? "Delete \(target.wrappedValue?.displayName ?? "Model") Files?",
+            isPresented: Binding(
+                get: { target.wrappedValue != nil },
+                set: { if !$0 { target.wrappedValue = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let modelID = target.wrappedValue {
+                Button(prompt?.confirmTitle ?? "Delete Local Files", role: .destructive) {
+                    Task { await chat.deleteLocalModel(modelID) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(prompt?.message ?? "This frees local disk space. You can re-download or import the checkpoint anytime.")
+        }
+    }
+}
+
 struct InklingWarmUpControl: View {
     @Environment(ChatStore.self) private var chat
     var modelID: OnDeviceModelID? = nil
-    var body: some View {
+    var onDarkMineral: Bool = false
+
+    private var isLoadedForTarget: Bool {
+        if let modelID { return chat.engineSnapshot.isLoaded(modelID) }
+        return chat.engineSnapshot.phase.hasLoadedWeights
+    }
+
+    private var isLoadingForTarget: Bool {
+        if let modelID { return chat.engineSnapshot.isLoading(modelID) }
+        return chat.engineSnapshot.phase == .loading
+    }
+
+    private var failureDetailForTarget: String? {
+        if let modelID { return chat.engineSnapshot.failureDetail(for: modelID) }
+        if case .failed(let detail) = chat.engineSnapshot.phase { return detail }
+        return nil
+    }
+
+    private var isBusyWithAnotherModel: Bool {
+        guard let modelID else { return false }
         let runtime = chat.engineSnapshot
         switch runtime.phase {
-        case .loading: HStack(spacing: RegentSpacing.compact) { ProgressView().controlSize(.small); Text(runtime.loadProgress ?? "Loading model…") }.accessibilityElement(children: .combine)
-        case .ready, .preparingPrompt, .generating: Label("Loaded into RAM", systemImage: "checkmark.circle").foregroundStyle(Color.regentSuccess)
-        case .unloaded, .failed:
+        case .loading, .preparingPrompt, .generating:
+            return runtime.activeModelID != nil && runtime.activeModelID != modelID
+        case .unloaded, .ready, .failed:
+            return false
+        }
+    }
+
+    var body: some View {
+        let runtime = chat.engineSnapshot
+        if isLoadingForTarget {
+            HStack(spacing: RegentSpacing.compact) {
+                ProgressView().controlSize(.small)
+                    .tint(onDarkMineral ? Color.yukonOnMineral : nil)
+                Text(runtime.loadProgress ?? "Loading model…")
+                    .foregroundStyle(onDarkMineral ? Color.yukonOnMineral : Color.regentChrome)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+        } else if isLoadedForTarget {
+            Label("Loaded into RAM", systemImage: "checkmark.circle")
+                .foregroundStyle(onDarkMineral ? Color.yukonLive : Color.regentSuccess)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(modelID.map { "Loaded into RAM, \($0.displayName)" } ?? "Loaded into RAM")
+        } else {
             VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                 Button("Warm Up") { Task { await chat.warmUpLocalModel(for: modelID) } }
-                if case .failed(let detail) = runtime.phase { Text(detail).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentError).fixedSize(horizontal: false, vertical: true) }
+                    .disabled(isBusyWithAnotherModel)
+                    .accessibilityLabel(modelID.map { "Warm Up \($0.displayName)" } ?? "Warm Up on-device model")
+                    .accessibilityHint(
+                        isBusyWithAnotherModel
+                            ? "Wait for the active on-device model to finish before switching."
+                            : "Loads model weights into memory before your first message."
+                    )
+                if let detail = failureDetailForTarget {
+                    if onDarkMineral {
+                        Label {
+                            Text(detail)
+                                .foregroundStyle(Color.yukonOnMineral)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(Color.yukonSpark)
+                        }
+                        .font(.regentBody(13, relativeTo: .footnote))
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(detail)
+                            .font(.regentBody(13, relativeTo: .footnote))
+                            .foregroundStyle(Color.regentError)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         }
     }

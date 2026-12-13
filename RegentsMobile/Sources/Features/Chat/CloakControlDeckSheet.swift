@@ -17,6 +17,7 @@ struct CloakControlDeckSheet: View {
     @ScaledMetric(relativeTo: .title) private var dialSize: CGFloat = 138
     @State private var commandCount = 0
     @State private var showingFolderImporter = false
+    @State private var deleteWeightsTarget: OnDeviceModelID?
     @State private var handoffReview: HandoffReview?
     @State private var handoffError: String?
     @State private var handoffBusy = false
@@ -71,14 +72,26 @@ struct CloakControlDeckSheet: View {
                 if let current = chat.activeThread { compareRepliesSection(current) }
                 RegentSection {
                     let target = activeLocalModel
+                    let state = chat.installState(for: target)
                     ModelTransferControls(modelID: target).id(target)
-                    if chat.installState(for: target).isInstalled {
+                    if state.isInstalled {
                         Button("Check files") { Task { await chat.verifyInstalledCheckpoint(for: target) } }
+                            .disabled(!preferences.allowsLiveActions)
+                            .accessibilityLabel("Check files for \(target.displayName)")
+                    } else if let deletePrompt = LocalModelDeletePrompt.forModel(
+                        target,
+                        state: state,
+                        hasStoredFiles: chat.hasStoredLocalFiles(for: target),
+                        includeInstalled: false
+                    ) {
+                        Button(deletePrompt.buttonTitle, role: .destructive) { deleteWeightsTarget = target }
+                            .disabled(!preferences.allowsLiveActions)
+                            .accessibilityLabel("\(deletePrompt.buttonTitle) for \(target.displayName)")
                     }
                     ModelFolderImportButton(isPresented: $showingFolderImporter)
                 } header: { Text(activeLocalModel.displayName) } footer: {
                     Text("Import a complete model folder from Files or check installed files offline.")
-                }.disabled(!preferences.allowsLiveActions)
+                }
                 activeGuaranteesSection
                 RegentSection("Hardware") { Text(chat.hardwareStatus.summaryText).font(.regentBody(13)).foregroundStyle(Color.regentTextMuted) }
                 RegentSection("Balances") {
@@ -92,6 +105,7 @@ struct CloakControlDeckSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .modelFolderImporter(isPresented: $showingFolderImporter, chat: chat)
+            .modelDeleteConfirmation(target: $deleteWeightsTarget, chat: chat, includeInstalled: false)
             .regentFastSheet(item: $handoffReview, onDismiss: { handoffError = nil }) { reviewSheet($0) }
             .alert("Cloak handoff", isPresented: Binding(get: { handoffError != nil && handoffReview == nil && !confirmForceDisconnect }, set: { if !$0 { handoffError = nil } })) { Button("OK") { handoffError = nil } } message: { Text(handoffError ?? "") }
             .alert("Laptop Unreachable", isPresented: $confirmForceDisconnect) {
@@ -170,7 +184,7 @@ struct CloakControlDeckSheet: View {
                         Text("Apple Silicon MLX · \(snap.phase.label)")
                             .font(.regentMono(11, relativeTo: .caption2))
                             .foregroundStyle(Color.yukonOnMineralMuted)
-                        Text("Inkling 2 Mini")
+                        Text(runtimeTargetModel.displayName)
                             .font(.regentDisplay(21, relativeTo: .title3))
                             .fixedSize(horizontal: false, vertical: true)
                             .foregroundStyle(Color.yukonOnMineral)
@@ -213,10 +227,10 @@ struct CloakControlDeckSheet: View {
                                 .background(Color.yukonMineralFill, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                         }.buttonStyle(RegentPressScaleButtonStyle())
                     } else {
-                        InklingWarmUpControl()
+                        InklingWarmUpControl(modelID: runtimeTargetModel, onDarkMineral: true)
                             .environment(\.colorScheme, .dark)
                             .buttonStyle(RegentPrimaryButtonStyle())
-                            .disabled(!chat.hardwareStatus.isSimulatorMock && (!chat.hardwareStatus.canRunOnDevice || !chat.modelInstallState.isInstalled))
+                            .disabled(!chat.hardwareStatus.isSimulatorMock && (!chat.hardwareStatus.canRunOnDevice || !chat.installState(for: runtimeTargetModel).isInstalled))
                     }
                 }
             }
@@ -515,6 +529,10 @@ struct CloakControlDeckSheet: View {
     private var phaseColor: Color { switch snap.phase { case .ready: .regentSuccess; case .generating, .preparingPrompt, .loading: chapter.key; case .unloaded: .regentTextMuted; case .failed: .regentError } }
     private var thermalColor: Color { switch snap.thermalLabel { case "Nominal": .regentSuccess; case "Fair": chapter.key; case "Warm": .regentWarning; default: .regentError } }
     private var memoryColor: Color { let r = snap.footprintCurrentGB / max(snap.physicalMemoryGB, 1); return (snap.thermalLabel == "Hot" || r > 0.72) ? .regentError : ((snap.thermalLabel == "Warm" || r > 0.55) ? .regentWarning : .regentSuccess) }
+
+    private var runtimeTargetModel: OnDeviceModelID {
+        snap.loadedModelID ?? snap.activeModelID ?? chat.activeThread?.route.onDeviceModelID ?? chat.preferredInstalledOnDeviceModel
+    }
 
     private var activeLocalModel: OnDeviceModelID {
         if let transfer = chat.pendingModelTransfer { return transfer }

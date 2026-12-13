@@ -108,14 +108,14 @@ struct SettingsView: View {
                         Text(chat.hardwareStatus.summaryText).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Group { checkpointActionControls(for: .nanbeige43_3B) }.disabled(!router.allowsLiveActions)
+                    checkpointActionControls(for: .nanbeige43_3B)
 
                     VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                         Text(OnDeviceModelID.inkling2Mini.displayName).font(.regentDisplay(17, relativeTo: .headline)).fixedSize(horizontal: false, vertical: true)
                         Text("Optional 9.45 GB split-quant MoE checkpoint").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Group { checkpointActionControls(for: .inkling2Mini) }.disabled(!router.allowsLiveActions)
+                    checkpointActionControls(for: .inkling2Mini)
 
                     ModelFolderImportButton(isPresented: $showingFolderImporter)
                 } header: { Text("On-Device Models (Apple Silicon MLX)") } footer: {
@@ -183,18 +183,7 @@ struct SettingsView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
-            .confirmationDialog(
-                "Delete \(deleteWeightsTarget?.displayName ?? "Model") Weights?",
-                isPresented: Binding(get: { deleteWeightsTarget != nil }, set: { if !$0 { deleteWeightsTarget = nil } }),
-                titleVisibility: .visible
-            ) {
-                if let target = deleteWeightsTarget {
-                    Button("Delete \(target.sizeLabel) Checkpoint", role: .destructive) {
-                        Task { await chat.deleteLocalModel(target) }
-                    }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("This frees local disk space. You can re-download or import the checkpoint anytime.") }
+            .modelDeleteConfirmation(target: $deleteWeightsTarget, chat: chat, includeInstalled: true)
         }.regentSheet()
     }
 
@@ -209,11 +198,27 @@ struct SettingsView: View {
         ModelTransferControls(modelID: modelID)
         if state.isInstalled {
             InklingWarmUpControl(modelID: modelID)
-            if chat.engineSnapshot.phase.hasLoadedWeights { Button("Eject From RAM") { Task { await chat.ejectLocalModel() } } }
+                .disabled(!router.allowsLiveActions)
+            if chat.engineSnapshot.isLoaded(modelID) {
+                Button("Eject From RAM") { Task { await chat.ejectLocalModel() } }
+                    .disabled(!router.allowsLiveActions)
+                    .accessibilityLabel("Eject From RAM, \(modelID.displayName)")
+            }
             Button("Check files") { Task { await chat.verifyInstalledCheckpoint(for: modelID) } }
+                .disabled(!router.allowsLiveActions)
+                .accessibilityLabel("Check files for \(modelID.displayName)")
             Button("Delete Weights", role: .destructive) { deleteWeightsTarget = modelID }
-        } else if case .paused = state {
-            Button("Delete Partial Files", role: .destructive) { deleteWeightsTarget = modelID }
+                .disabled(!router.allowsLiveActions)
+                .accessibilityLabel("Delete Weights for \(modelID.displayName)")
+        } else if let deletePrompt = LocalModelDeletePrompt.forModel(
+            modelID,
+            state: state,
+            hasStoredFiles: chat.hasStoredLocalFiles(for: modelID),
+            includeInstalled: false
+        ) {
+            Button(deletePrompt.buttonTitle, role: .destructive) { deleteWeightsTarget = modelID }
+                .disabled(!router.allowsLiveActions)
+                .accessibilityLabel("\(deletePrompt.buttonTitle) for \(modelID.displayName)")
         }
     }
 }
