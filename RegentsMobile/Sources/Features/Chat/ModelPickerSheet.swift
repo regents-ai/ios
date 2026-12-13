@@ -253,11 +253,18 @@ struct ModelPickerSheet: View {
 }
 
 struct ModelTransferControls: View {
+    enum Presentation {
+        case banner
+        case compact
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(ChatStore.self) private var chat
     @Environment(RegentPreferences.self) private var preferences
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var confirmCellular = false
     let modelID: OnDeviceModelID
+    var presentation: Presentation = .compact
 
     private var manager: InklingModelManager { chat.manager(for: modelID) }
     private var restriction: String? {
@@ -274,51 +281,146 @@ struct ModelTransferControls: View {
         VStack(alignment: .leading, spacing: RegentSpacing.compact) {
             switch state {
             case .installed(let bytes, let count):
-                Label("Installed · \(ByteFormatters.formatBytes(bytes)) · \(count == 1 ? "1 file" : "\(count) files")", systemImage: "checkmark.circle")
+                Label("Installed · \(ByteFormatters.formatBytes(bytes)) · \(count == 1 ? "1 file" : "\(count) files")", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Color.regentSuccess)
             case .checkingManifest:
-                ProgressView("Checking files…")
-                cancelButton
+                RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                    HStack(spacing: RegentSpacing.compact) {
+                        ProgressView().controlSize(.small)
+                        Text("Checking files…").foregroundStyle(Color.regentTextMuted)
+                    }
+                } trailing: {
+                    cancelButton
+                }
             case .downloading(let progress):
                 if progress.totalBytes > 0 {
-                    ProgressView(value: progress.fractionCompleted).regentAccentTint()
-                    Text("\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes)) · \(progress.completedFiles)/\(progress.totalFiles) files")
-                        .monospacedDigit()
+                    let safeTotalBytes = max(progress.totalBytes, 1)
+                    let clampedBytes = min(max(progress.downloadedBytes, 0), safeTotalBytes)
+                    ProgressView(value: Double(clampedBytes), total: Double(safeTotalBytes)).regentAccentTint()
+                    RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                            let fileSummary: String = if progress.totalFiles > 0 {
+                                " · \(min(max(progress.completedFiles, 0), max(progress.totalFiles, 1)))/\(max(progress.totalFiles, 1)) files"
+                            } else {
+                                ""
+                            }
+                            Text("\(ByteFormatters.formatBytes(clampedBytes)) / \(ByteFormatters.formatBytes(safeTotalBytes))\(fileSummary)")
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(Color.regentTextMuted)
+                                .monospacedDigit()
+                            if !progress.currentFile.isEmpty {
+                                Text(verbatim: progress.currentFile)
+                                    .font(.regentMono(11, relativeTo: .caption2))
+                                    .foregroundStyle(Color.regentTextMuted)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .environment(\.layoutDirection, .leftToRight)
+                            }
+                        }
+                    } trailing: {
+                        Button("Pause") { Task { await manager.pauseDownload() } }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(!preferences.allowsLiveActions)
+                    }
                 } else {
-                    ProgressView("Starting download…")
+                    RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                        HStack(spacing: RegentSpacing.compact) {
+                            ProgressView().controlSize(.small)
+                            Text("Starting download…").foregroundStyle(Color.regentTextMuted)
+                        }
+                    } trailing: {
+                        cancelButton
+                    }
                 }
-                if !progress.currentFile.isEmpty { Text(verbatim: progress.currentFile) }
-                Button("Pause") { Task { await manager.pauseDownload() } }
             case .verifying(let file, let completed, let total):
-                ProgressView("Verifying SHA-256 · \(completed)/\(total)", value: Double(completed), total: Double(total))
-                Text(verbatim: file)
-                cancelButton
-            case .paused(let bytes, _):
-                Text("Paused · \(ByteFormatters.formatBytes(bytes)) saved")
-                downloadButton("Resume")
+                if total > 0 {
+                    let safeTotal = max(total, 1)
+                    let safeCompleted = min(max(completed, 0), safeTotal)
+                    ProgressView(value: Double(safeCompleted), total: Double(safeTotal)).regentAccentTint()
+                    RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                            Text("Verifying SHA-256 · \(safeCompleted)/\(safeTotal)")
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(Color.regentTextMuted)
+                                .monospacedDigit()
+                            if !file.isEmpty {
+                                Text(verbatim: file)
+                                    .font(.regentMono(11, relativeTo: .caption2))
+                                    .foregroundStyle(Color.regentTextMuted)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .environment(\.layoutDirection, .leftToRight)
+                            }
+                        }
+                    } trailing: {
+                        cancelButton
+                    }
+                } else {
+                    RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                            HStack(spacing: RegentSpacing.compact) {
+                                ProgressView().controlSize(.small)
+                                Text("Verifying SHA-256…").foregroundStyle(Color.regentTextMuted)
+                            }
+                            if !file.isEmpty {
+                                Text(verbatim: file)
+                                    .font(.regentMono(11, relativeTo: .caption2))
+                                    .foregroundStyle(Color.regentTextMuted)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .environment(\.layoutDirection, .leftToRight)
+                            }
+                        }
+                    } trailing: {
+                        cancelButton
+                    }
+                }
+            case .paused(let bytes, let total):
+                let summary = total > 0
+                    ? "Paused · \(ByteFormatters.formatBytes(bytes)) of \(ByteFormatters.formatBytes(total)) saved"
+                    : "Paused · \(ByteFormatters.formatBytes(bytes)) saved"
+                RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                    Text(summary)
+                        .foregroundStyle(Color.regentWarning)
+                        .monospacedDigit()
+                } trailing: {
+                    downloadActionButton("Resume")
+                }
+                restrictionNote
             case .waitingForWiFi:
-                Text("Waiting for Wi-Fi").foregroundStyle(Color.regentWarning)
-                downloadButton("Download anyway")
-                cancelButton
+                Text("Waiting for Wi-Fi (\(modelID.sizeLabel))")
+                    .foregroundStyle(Color.regentWarning)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: RegentSpacing.xs) {
+                        downloadActionButton("Download anyway").fixedSize(horizontal: true, vertical: false)
+                        cancelButton.fixedSize(horizontal: true, vertical: false)
+                    }
+                    VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                        downloadActionButton("Download anyway")
+                        cancelButton
+                    }
+                }
+                restrictionNote
             case .failed(let message):
                 Text(verbatim: message).foregroundStyle(Color.regentError)
-                downloadButton("Retry download")
+                downloadActionButton("Retry download")
+                restrictionNote
             case .notInstalled:
-                Text("Needs \(ByteFormatters.formatBytes(spec.minimumFreeDiskBytes)) free.")
-                downloadButton("Download \(modelID.displayName) (\(modelID.sizeLabel))")
+                RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                    Text("\(modelID.sizeLabel) download · Needs \(ByteFormatters.formatBytes(spec.minimumFreeDiskBytes)) free.")
+                        .foregroundStyle(Color.regentTextMuted)
+                } trailing: {
+                    downloadActionButton(presentation == .banner ? "Download" : "Download \(modelID.sizeLabel)")
+                }
+                restrictionNote
             }
             if !state.isInstalled, let source = URL(string: "https://huggingface.co/\(spec.repoID)/tree/\(spec.revision)") {
-                Link(destination: source) {
-                    Text(verbatim: source.absoluteString)
-                        .font(.regentMono(11, relativeTo: .caption2))
-                        .environment(\.layoutDirection, .leftToRight)
-                }
+                downloadSourceView(spec: spec, url: source)
             }
         }
         .font(.regentBody(13, relativeTo: .footnote))
-        .buttonStyle(.borderless)
         .fixedSize(horizontal: false, vertical: true)
-        .disabled(!preferences.allowsLiveActions)
         .confirmationDialog("Download \(modelID.sizeLabel) on cellular?", isPresented: $confirmCellular, titleVisibility: .visible) {
             Button("Download anyway") { Task { await manager.startDownload(networkPolicy: .allowMetered) } }.disabled(restriction != nil)
             Button("Wait for Wi-Fi") { Task { await manager.waitForWiFi() } }
@@ -330,10 +432,21 @@ struct ModelTransferControls: View {
 
     private var cancelButton: some View {
         Button("Cancel", role: .cancel) { Task { await manager.pauseDownload() } }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(!preferences.allowsLiveActions)
     }
 
-    @ViewBuilder private func downloadButton(_ title: String) -> some View {
-        Button(title) {
+    @ViewBuilder private var restrictionNote: some View {
+        if let restriction {
+            Text(restriction)
+                .font(.regentBody(12, relativeTo: .caption))
+                .foregroundStyle(Color.regentTextMuted)
+        }
+    }
+
+    @ViewBuilder private func downloadActionButton(_ title: String) -> some View {
+        let action = {
             chat.lastModelOpError = nil
             let posture = model.networkMonitor.posture
             if !posture.isWiFi || posture.shouldWarnBeforeLargeDownload {
@@ -342,8 +455,49 @@ struct ModelTransferControls: View {
                 Task { await manager.startDownload() }
             }
         }
-        .disabled(restriction != nil)
-        if let restriction { Text(restriction).foregroundStyle(Color.regentTextMuted) }
+        if presentation == .banner {
+            Button(title, action: action)
+                .buttonStyle(RegentPrimaryButtonStyle(fillsWidth: typeSize.isAccessibilitySize))
+                .disabled(!preferences.allowsLiveActions || restriction != nil)
+        } else {
+            Button(title, action: action)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!preferences.allowsLiveActions || restriction != nil)
+        }
+    }
+
+    private func downloadSourceView(spec: InklingCheckpointSpec, url: URL) -> some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+            Text("Source: Hugging Face · \(spec.repoID)")
+                .font(.regentMedium(11, relativeTo: .caption2))
+                .foregroundStyle(Color.regentTextMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xxs) {
+                Link(destination: url) {
+                    HStack(spacing: RegentSpacing.xxxs) {
+                        Text(verbatim: url.absoluteString)
+                            .font(.regentMono(11, relativeTo: .caption2))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .environment(\.layoutDirection, .leftToRight)
+                        Image(systemName: "arrow.up.right")
+                            .font(.regentIconMicroMedium)
+                            .flipsForRightToLeftLayoutDirection(true)
+                    }
+                    .frame(minHeight: 34, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.regentAccent)
+                .accessibilityLabel("Open download source on Hugging Face")
+                .accessibilityValue(url.absoluteString)
+            } trailing: {
+                RegentCopyButton(url.absoluteString, style: .compactPill)
+                    .accessibilityLabel("Copy download URL")
+            }
+        }
+        .padding(.top, RegentSpacing.xxxs)
     }
 }
 

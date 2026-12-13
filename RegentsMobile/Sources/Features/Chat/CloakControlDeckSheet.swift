@@ -16,6 +16,7 @@ struct CloakControlDeckSheet: View {
     @Environment(\.scenePhase) private var scenePhase
     @ScaledMetric(relativeTo: .title) private var dialSize: CGFloat = 138
     @State private var commandCount = 0
+    @State private var showingFolderImporter = false
     @State private var handoffReview: HandoffReview?
     @State private var handoffError: String?
     @State private var handoffBusy = false
@@ -74,7 +75,7 @@ struct CloakControlDeckSheet: View {
                     if chat.installState(for: target).isInstalled {
                         Button("Check files") { Task { await chat.verifyInstalledCheckpoint(for: target) } }
                     }
-                    ModelFolderImportButton()
+                    ModelFolderImportButton(isPresented: $showingFolderImporter)
                 } header: { Text(activeLocalModel.displayName) } footer: {
                     Text("Import a complete model folder from Files or check installed files offline.")
                 }.disabled(!preferences.allowsLiveActions)
@@ -90,6 +91,7 @@ struct CloakControlDeckSheet: View {
                 ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .controlDeck) }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+            .modelFolderImporter(isPresented: $showingFolderImporter, chat: chat)
             .regentFastSheet(item: $handoffReview, onDismiss: { handoffError = nil }) { reviewSheet($0) }
             .alert("Cloak handoff", isPresented: Binding(get: { handoffError != nil && handoffReview == nil && !confirmForceDisconnect }, set: { if !$0 { handoffError = nil } })) { Button("OK") { handoffError = nil } } message: { Text(handoffError ?? "") }
             .alert("Laptop Unreachable", isPresented: $confirmForceDisconnect) {

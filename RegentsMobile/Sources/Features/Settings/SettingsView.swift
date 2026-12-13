@@ -13,6 +13,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var deleteWeightsTarget: OnDeviceModelID?
+    @State private var showingFolderImporter = false
     @State private var showingLocalMemoryEditor = false
     @State private var isSigningOut = false
     @State private var confirmingSignOut = false
@@ -89,23 +90,34 @@ struct SettingsView: View {
 
                 RegentSection {
                     VStack(alignment: .leading, spacing: RegentSpacing.xs) {
-                        HStack(spacing: RegentSpacing.xs) {
-                            Text(OnDeviceModelID.nanbeige43_3B.displayName).font(.regentDisplay(17, relativeTo: .headline)).fixedSize(horizontal: false, vertical: true)
-                            Text("Recommended").font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess)
-                                .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
-                                .background(Color.regentTintFill(.regentSuccess), in: Capsule())
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: RegentSpacing.xs) {
+                                Text(OnDeviceModelID.nanbeige43_3B.displayName).font(.regentDisplay(17, relativeTo: .headline))
+                                Text("Recommended").font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess)
+                                    .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
+                                    .background(Color.regentTintFill(.regentSuccess), in: Capsule())
+                            }
+                            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                Text(OnDeviceModelID.nanbeige43_3B.displayName).font(.regentDisplay(17, relativeTo: .headline))
+                                Text("Recommended").font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess)
+                                    .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
+                                    .background(Color.regentTintFill(.regentSuccess), in: Capsule())
+                            }
                         }
+                        .fixedSize(horizontal: false, vertical: true)
                         Text(chat.hardwareStatus.summaryText).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Group { checkpointActionControls(for: .nanbeige43_3B) }.disabled(!router.allowsLiveActions)
 
                     VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                         Text(OnDeviceModelID.inkling2Mini.displayName).font(.regentDisplay(17, relativeTo: .headline)).fixedSize(horizontal: false, vertical: true)
                         Text("Optional 9.45 GB split-quant MoE checkpoint").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Group { checkpointActionControls(for: .inkling2Mini) }.disabled(!router.allowsLiveActions)
 
-                    ModelFolderImportButton()
+                    ModelFolderImportButton(isPresented: $showingFolderImporter)
                 } header: { Text("On-Device Models (Apple Silicon MLX)") } footer: {
                     Text("Nanbeige 4.3 3B (3.20 GB, Apache-2.0) needs 5 GB free; Inkling 2 Mini (9.45 GB) needs 13 GB free. Files are stored in Application Support with iCloud Backup disabled and verified via streaming SHA-256.")
                 }
@@ -155,6 +167,7 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(isSigningOut) }
             }
             .interactiveDismissDisabled(isSigningOut)
+            .modelFolderImporter(isPresented: $showingFolderImporter, chat: chat)
             .regentFastSheet(isPresented: $showingLocalMemoryEditor) {
                 LocalMemoryEditorSheet(initial: chat.localMemory, onSave: { chat.saveLocalMemory($0); showingLocalMemoryEditor = false }, onCancel: { showingLocalMemoryEditor = false })
             }
@@ -177,7 +190,7 @@ struct SettingsView: View {
             ) {
                 if let target = deleteWeightsTarget {
                     Button("Delete \(target.sizeLabel) Checkpoint", role: .destructive) {
-                        Task { await chat.inklingEngine.unload(); try? await chat.manager(for: target).deleteModel() }
+                        Task { await chat.deleteLocalModel(target) }
                     }
                 }
                 Button("Cancel", role: .cancel) {}
@@ -208,7 +221,7 @@ struct SettingsView: View {
 struct ModelFolderImportButton: View {
     @Environment(ChatStore.self) private var chat
     @Environment(RegentPreferences.self) private var preferences
-    @State private var showingFolderImporter = false
+    @Binding var isPresented: Bool
 
     var body: some View {
         if let error = chat.lastModelOpError,
@@ -216,11 +229,19 @@ struct ModelFolderImportButton: View {
             Text(verbatim: error).font(.regentBody(12)).foregroundStyle(Color.regentError)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        Button { showingFolderImporter = true } label: {
+        Button {
+            chat.lastModelOpError = nil
+            isPresented = true
+        } label: {
             Label("Import from Files", systemImage: "folder.badge.plus")
         }
         .disabled(!preferences.allowsLiveActions || chat.modelInstallState.isActive || chat.nanbeigeInstallState.isActive)
-        .fileImporter(isPresented: $showingFolderImporter, allowedContentTypes: [.folder]) { result in
+    }
+}
+
+extension View {
+    func modelFolderImporter(isPresented: Binding<Bool>, chat: ChatStore) -> some View {
+        fileImporter(isPresented: isPresented, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let url):
                 Task { await chat.importLocalCheckpointFolder(url) }

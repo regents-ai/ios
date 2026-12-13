@@ -633,10 +633,18 @@ private struct OnDeviceDownloadBanner: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.compact) {
-            RegentAdaptiveRow {
-                Text(modelID.displayName).font(.regentDisplay(14, relativeTo: .subheadline))
-            } trailing: { Button("Control Deck", action: openControlDeck).font(.regentSemiBold(13)) }
-            ModelTransferControls(modelID: modelID)
+            RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                Label(modelID.displayName, systemImage: "arrow.down.circle")
+                    .font(.regentDisplay(14, relativeTo: .subheadline))
+                    .foregroundStyle(.regentText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } trailing: {
+                Button("Control Deck", action: openControlDeck)
+                    .font(.regentSemiBold(13))
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+            ModelTransferControls(modelID: modelID, presentation: .banner)
         }
         .regentCard(padding: RegentSpacing.cardInset)
     }
