@@ -1127,11 +1127,12 @@ public actor InklingModelManager {
     }
 
     private func cancelActiveRun() {
+        let cancelledRunID = activeRunID
         activeRunID = nil
         guard let task = activeTask else { return }
         activeTask = nil
         task.cancel()
-        let cleanupID = UUID()
+        let cleanupID = cancelledRunID ?? UUID()
         cancellingTasks[cleanupID] = task
         Task {
             await task.waitForCompletion()
@@ -1143,8 +1144,11 @@ public actor InklingModelManager {
         cancellingTasks.removeValue(forKey: id)
     }
 
-    private func awaitCancellingTasks() async {
+    private func awaitCancellingTasks(forRunID runID: UUID? = nil) async {
         while let (id, task) = cancellingTasks.first {
+            if let runID, activeRunID != runID || Task.isCancelled || id == runID {
+                return
+            }
             task.cancel()
             await task.waitForCompletion()
             cancellingTasks.removeValue(forKey: id)
@@ -1407,7 +1411,7 @@ public actor InklingModelManager {
     ) async throws -> Int {
         defer { finishRun(runID) }
         do {
-            await awaitCancellingTasks()
+            await awaitCancellingTasks(forRunID: runID)
             try Task.checkCancellation()
             guard activeRunID == runID else { throw CancellationError() }
             for (idx, entry) in manifest.enumerated() {
@@ -1503,7 +1507,7 @@ public actor InklingModelManager {
     ) async {
         defer { finishRun(runID) }
         do {
-            await awaitCancellingTasks()
+            await awaitCancellingTasks(forRunID: runID)
             guard activeRunID == runID else { return }
             // The network or allowed connections can change before the task starts.
             if let error = downloadRestriction(for: networkPolicy) { throw error }
