@@ -1596,6 +1596,341 @@ public struct CloakControlSecurityProfileRequest: Codable, Sendable, Equatable {
 
 // MARK: - Cloak Mesh Remote Models (`GET /v1/models`) & SSE Streaming (`POST /v1/chat/stream`)
 
+private enum CloakMeshRedactionGuard {
+    static func validateSafeText(_ value: String, fieldName: String? = nil) throws {
+        guard !value.isEmpty else { return }
+        if let first = SecretTripwire.scan(value).first {
+            throw CloakCompanionValidationError.redactionViolation(first.kind)
+        }
+        let lower = value.lowercased()
+        if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("\\users\\") || lower.contains("file://") || lower.contains("..") {
+            throw CloakCompanionValidationError.redactionViolation(fieldName ?? "Local filesystem path")
+        }
+    }
+
+    static func isLowerHex(_ value: String, expectedCount: Int) -> Bool {
+        guard value.utf8.count == expectedCount else { return false }
+        return value.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+    }
+
+    static func validateMirrorHost(_ host: String) throws {
+        guard !host.isEmpty else { return }
+        try validateSafeText(host, fieldName: "Invalid mirror host")
+        let forbidden: [Character] = [":", "@", "/", "?", "#", "\\"]
+        if host.contains(where: { $0.isWhitespace || forbidden.contains($0) }) ||
+            host.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+            throw CloakCompanionValidationError.redactionViolation("Invalid mirror host")
+        }
+    }
+
+    static func validateRelativePath(_ value: String, fieldName: String) throws {
+        guard !value.isEmpty else { return }
+        try validateSafeText(value, fieldName: fieldName)
+        if value.hasPrefix("/") || value.hasPrefix("\\") || value.hasPrefix("~") ||
+            value.contains("\\") || value.contains(":") ||
+            value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+            throw CloakCompanionValidationError.redactionViolation(fieldName)
+        }
+    }
+
+    static func validateRevisionHex(_ value: String, fieldName: String) throws {
+        guard !value.isEmpty else { return }
+        if let first = SecretTripwire.scan(value).first {
+            throw CloakCompanionValidationError.redactionViolation(first.kind)
+        }
+        guard isLowerHex(value, expectedCount: 40) else {
+            throw CloakCompanionValidationError.redactionViolation(fieldName)
+        }
+    }
+
+    static func validateArtifactID(_ value: String) throws {
+        guard !value.isEmpty else { return }
+        if let first = SecretTripwire.scan(value).first {
+            throw CloakCompanionValidationError.redactionViolation(first.kind)
+        }
+        guard value.hasPrefix("sha256:"), isLowerHex(String(value.dropFirst(7)), expectedCount: 64) else {
+            throw CloakCompanionValidationError.redactionViolation("Invalid artifactId digest")
+        }
+    }
+
+    static func validateInfohashV2(_ value: String) throws {
+        guard !value.isEmpty else { return }
+        if let first = SecretTripwire.scan(value).first {
+            throw CloakCompanionValidationError.redactionViolation(first.kind)
+        }
+        guard isLowerHex(value, expectedCount: 64) else {
+            throw CloakCompanionValidationError.redactionViolation("Invalid infohashV2 digest")
+        }
+    }
+}
+
+/// Desktop-verified provenance for OpenFace v0.3.7 / ModelTorrent / HF models.
+/// Always computed locally by paired Cloak Desktop; never trusted from an unverified mirror.
+public struct CloakOpenFaceProvenance: Codable, Sendable, Equatable, Hashable {
+    public enum TrustState: String, Codable, Sendable, Equatable, Hashable {
+        case verifiedWitness = "verified_witness"
+        case publisherSigned = "publisher_signed"
+        case regentsCurated = "regents_curated"
+        case validUnapprovedSigner = "valid_unapproved_signer"
+        case customMirror = "custom_mirror"
+        case unsigned = "unsigned"
+        case unknown = "unknown"
+
+        public init(from decoder: any Decoder) throws {
+            let single = try decoder.singleValueContainer()
+            let raw = (try? single.decode(String.self))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self = TrustState(rawValue: raw) ?? .unknown
+        }
+
+        public var isVerifiedTrust: Bool {
+            switch self {
+            case .verifiedWitness, .publisherSigned, .regentsCurated: true
+            case .validUnapprovedSigner, .customMirror, .unsigned, .unknown: false
+            }
+        }
+
+        public var displayLabel: String {
+            switch self {
+            case .verifiedWitness: "OpenFace Verified"
+            case .publisherSigned: "Publisher Signed"
+            case .regentsCurated: "Curated"
+            case .validUnapprovedSigner: "Unapproved · HTTPS"
+            case .customMirror: "Custom Mirror"
+            case .unsigned: "Unsigned"
+            case .unknown: "Unverified"
+            }
+        }
+    }
+
+    public let mirrorHost: String
+    public let repoId: String
+    public let revision: String
+    public let trustState: TrustState
+    public let verifiedWitnessCount: Int
+    public let validSignatureCount: Int
+    public let signatureVersion: String
+    public let transport: String
+    public let swarmHealth: String?
+    public let seedCount: Int?
+    public let securityAuditStatus: String?
+    public let licenseSpdx: String?
+    public let sharingState: String?
+    public let artifactId: String?
+    public let infohashV2: String?
+
+    public init(
+        mirrorHost: String,
+        repoId: String,
+        revision: String,
+        trustState: TrustState = .unknown,
+        verifiedWitnessCount: Int = 0,
+        validSignatureCount: Int = 0,
+        signatureVersion: String = "v2",
+        transport: String = "https",
+        swarmHealth: String? = nil,
+        seedCount: Int? = nil,
+        securityAuditStatus: String? = nil,
+        licenseSpdx: String? = nil,
+        sharingState: String? = nil,
+        artifactId: String? = nil,
+        infohashV2: String? = nil
+    ) {
+        self.mirrorHost = mirrorHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.repoId = repoId.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.revision = revision.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.trustState = trustState
+        self.verifiedWitnessCount = max(0, verifiedWitnessCount)
+        self.validSignatureCount = max(0, validSignatureCount)
+        self.signatureVersion = signatureVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.transport = transport.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.swarmHealth = swarmHealth?.trimmedOrNil
+        self.seedCount = seedCount.map { max(0, $0) }
+        self.securityAuditStatus = securityAuditStatus?.trimmedOrNil
+        self.licenseSpdx = licenseSpdx?.trimmedOrNil
+        self.sharingState = sharingState?.trimmedOrNil
+        self.artifactId = artifactId?.trimmedOrNil
+        self.infohashV2 = infohashV2?.trimmedOrNil
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mirrorHost, mirror_host
+        case repoId, repo_id
+        case revision
+        case trustState, trust_state
+        case verifiedWitnessCount, verified_witness_count
+        case validSignatureCount, valid_signature_count
+        case signatureVersion, signature_version
+        case transport
+        case swarmHealth, swarm_health
+        case seedCount, seed_count
+        case securityAuditStatus, security_audit_status
+        case licenseSpdx, license_spdx
+        case sharingState, sharing_state
+        case artifactId, artifact_id
+        case infohashV2, infohash_v2
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mirrorHost = (try c.decodeIfPresent(String.self, forKey: .mirrorHost) ?? c.decodeIfPresent(String.self, forKey: .mirror_host) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        repoId = (try c.decodeIfPresent(String.self, forKey: .repoId) ?? c.decodeIfPresent(String.self, forKey: .repo_id) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        revision = (try c.decodeIfPresent(String.self, forKey: .revision) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        trustState = try c.decodeIfPresent(TrustState.self, forKey: .trustState) ?? c.decodeIfPresent(TrustState.self, forKey: .trust_state) ?? .unknown
+        verifiedWitnessCount = max(0, try c.decodeIfPresent(Int.self, forKey: .verifiedWitnessCount) ?? c.decodeIfPresent(Int.self, forKey: .verified_witness_count) ?? 0)
+        validSignatureCount = max(0, try c.decodeIfPresent(Int.self, forKey: .validSignatureCount) ?? c.decodeIfPresent(Int.self, forKey: .valid_signature_count) ?? 0)
+        signatureVersion = (try c.decodeIfPresent(String.self, forKey: .signatureVersion) ?? c.decodeIfPresent(String.self, forKey: .signature_version) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        transport = (try c.decodeIfPresent(String.self, forKey: .transport) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        swarmHealth = (try c.decodeIfPresent(String.self, forKey: .swarmHealth) ?? c.decodeIfPresent(String.self, forKey: .swarm_health))?.trimmedOrNil
+        let rawSeedCount = try c.decodeIfPresent(Int.self, forKey: .seedCount) ?? c.decodeIfPresent(Int.self, forKey: .seed_count)
+        seedCount = rawSeedCount.map { max(0, $0) }
+        securityAuditStatus = (try c.decodeIfPresent(String.self, forKey: .securityAuditStatus) ?? c.decodeIfPresent(String.self, forKey: .security_audit_status))?.trimmedOrNil
+        licenseSpdx = (try c.decodeIfPresent(String.self, forKey: .licenseSpdx) ?? c.decodeIfPresent(String.self, forKey: .license_spdx))?.trimmedOrNil
+        sharingState = (try c.decodeIfPresent(String.self, forKey: .sharingState) ?? c.decodeIfPresent(String.self, forKey: .sharing_state))?.trimmedOrNil
+        artifactId = (try c.decodeIfPresent(String.self, forKey: .artifactId) ?? c.decodeIfPresent(String.self, forKey: .artifact_id))?.trimmedOrNil
+        infohashV2 = (try c.decodeIfPresent(String.self, forKey: .infohashV2) ?? c.decodeIfPresent(String.self, forKey: .infohash_v2))?.trimmedOrNil
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(mirrorHost, forKey: .mirrorHost)
+        try c.encode(repoId, forKey: .repoId)
+        try c.encode(revision, forKey: .revision)
+        try c.encode(trustState, forKey: .trustState)
+        try c.encode(verifiedWitnessCount, forKey: .verifiedWitnessCount)
+        try c.encode(validSignatureCount, forKey: .validSignatureCount)
+        try c.encode(signatureVersion, forKey: .signatureVersion)
+        try c.encode(transport, forKey: .transport)
+        try c.encodeIfPresent(swarmHealth, forKey: .swarmHealth)
+        try c.encodeIfPresent(seedCount, forKey: .seedCount)
+        try c.encodeIfPresent(securityAuditStatus, forKey: .securityAuditStatus)
+        try c.encodeIfPresent(licenseSpdx, forKey: .licenseSpdx)
+        try c.encodeIfPresent(sharingState, forKey: .sharingState)
+        try c.encodeIfPresent(artifactId, forKey: .artifactId)
+        try c.encodeIfPresent(infohashV2, forKey: .infohashV2)
+    }
+
+    public var isSecurityCaution: Bool {
+        guard let status = securityAuditStatus?.lowercased(), !status.isEmpty else { return false }
+        return status != "safe"
+    }
+
+    public var securityCautionBadgeLabel: String? {
+        guard let status = securityAuditStatus?.lowercased(), !status.isEmpty, status != "safe" else { return nil }
+        switch status {
+        case "caution_pickle": return "Caution: Pickle"
+        case "caution_python_code": return "Caution: Python"
+        case "caution_pickle_and_code": return "Caution: Pickle + Code"
+        default: return "Caution: Audit"
+        }
+    }
+
+    public func validateRedaction() throws {
+        try CloakMeshRedactionGuard.validateMirrorHost(mirrorHost)
+        try CloakMeshRedactionGuard.validateRelativePath(repoId, fieldName: "Invalid repository identifier")
+        try CloakMeshRedactionGuard.validateRevisionHex(revision, fieldName: "Invalid revision SHA")
+        if let artifactId { try CloakMeshRedactionGuard.validateArtifactID(artifactId) }
+        if let infohashV2 { try CloakMeshRedactionGuard.validateInfohashV2(infohashV2) }
+        for field in [signatureVersion, transport, swarmHealth ?? "", securityAuditStatus ?? "", licenseSpdx ?? "", sharingState ?? ""] {
+            try CloakMeshRedactionGuard.validateSafeText(field)
+        }
+    }
+}
+
+/// Hardware-fit assessment scoped strictly to the paired desktop's RAM/VRAM (never iPhone RAM).
+public struct CloakDesktopHardwareFit: Codable, Sendable, Equatable, Hashable {
+    public enum Status: String, Codable, Sendable, Equatable, Hashable {
+        case optimal, fits, tight, tooLarge = "too_large", unknown
+
+        public init(from decoder: any Decoder) throws {
+            let single = try decoder.singleValueContainer()
+            let raw = (try? single.decode(String.self))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self = Status(rawValue: raw) ?? .unknown
+        }
+
+        public var displayLabel: String {
+            switch self {
+            case .optimal: "Optimal"
+            case .fits: "Fits"
+            case .tight: "Tight"
+            case .tooLarge: "Too large"
+            case .unknown: "Unknown"
+            }
+        }
+    }
+
+    public let status: Status
+    public let recommendedQuant: String?
+    public let estimatedMemoryBytes: Int64?
+    public let desktopHardwareLabel: String?
+    public let selectiveQuantInclude: String?
+
+    public init(
+        status: Status = .unknown,
+        recommendedQuant: String? = nil,
+        estimatedMemoryBytes: Int64? = nil,
+        desktopHardwareLabel: String? = nil,
+        selectiveQuantInclude: String? = nil
+    ) {
+        self.status = status
+        self.recommendedQuant = recommendedQuant?.trimmedOrNil
+        self.estimatedMemoryBytes = estimatedMemoryBytes.map { max(0, $0) }
+        self.desktopHardwareLabel = desktopHardwareLabel?.trimmedOrNil
+        self.selectiveQuantInclude = selectiveQuantInclude?.trimmedOrNil
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case recommendedQuant, recommended_quant
+        case estimatedMemoryBytes, estimated_memory_bytes
+        case desktopHardwareLabel, desktop_hardware_label
+        case selectiveQuantInclude, selective_quant_include
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        status = try c.decodeIfPresent(Status.self, forKey: .status) ?? .unknown
+        recommendedQuant = (try c.decodeIfPresent(String.self, forKey: .recommendedQuant) ?? c.decodeIfPresent(String.self, forKey: .recommended_quant))?.trimmedOrNil
+        let rawBytes = try c.decodeIfPresent(Int64.self, forKey: .estimatedMemoryBytes) ?? c.decodeIfPresent(Int64.self, forKey: .estimated_memory_bytes)
+        estimatedMemoryBytes = rawBytes.map { max(0, $0) }
+        desktopHardwareLabel = (try c.decodeIfPresent(String.self, forKey: .desktopHardwareLabel) ?? c.decodeIfPresent(String.self, forKey: .desktop_hardware_label))?.trimmedOrNil
+        selectiveQuantInclude = (try c.decodeIfPresent(String.self, forKey: .selectiveQuantInclude) ?? c.decodeIfPresent(String.self, forKey: .selective_quant_include))?.trimmedOrNil
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(status, forKey: .status)
+        try c.encodeIfPresent(recommendedQuant, forKey: .recommendedQuant)
+        try c.encodeIfPresent(estimatedMemoryBytes, forKey: .estimatedMemoryBytes)
+        try c.encodeIfPresent(desktopHardwareLabel, forKey: .desktopHardwareLabel)
+        try c.encodeIfPresent(selectiveQuantInclude, forKey: .selectiveQuantInclude)
+    }
+
+    public func validateRedaction() throws {
+        if let recommendedQuant { try CloakMeshRedactionGuard.validateSafeText(recommendedQuant) }
+        if let desktopHardwareLabel { try CloakMeshRedactionGuard.validateSafeText(desktopHardwareLabel) }
+        if let selectiveQuantInclude { try CloakMeshRedactionGuard.validateRelativePath(selectiveQuantInclude, fieldName: "Invalid selectiveQuantInclude path") }
+    }
+}
+
+/// Primary badge presentation for a paired Cloak Desktop model, enforcing safety-first precedence.
+public struct CloakMeshModelBadge: Sendable, Equatable, Hashable {
+    public enum Tone: String, Sendable, Equatable, Hashable {
+        case warning, success, muted, accent
+    }
+
+    public let priority: Int
+    public let symbol: String?
+    public let label: String
+    public let tone: Tone
+
+    public init(priority: Int, symbol: String?, label: String, tone: Tone) {
+        self.priority = priority
+        self.symbol = symbol
+        self.label = label
+        self.tone = tone
+    }
+}
+
 public struct CloakMeshModel: Codable, Identifiable, Sendable, Equatable, Hashable {
     public let id: String
     public let name: String
@@ -1605,6 +1940,13 @@ public struct CloakMeshModel: Codable, Identifiable, Sendable, Equatable, Hashab
     public let pinned: Bool
     public let capabilities: [String]
     public let quant: String?
+    public let contextWindow: Int?
+    public let commitSha: String?
+    public let verifiedChecks: [String]
+    public let measuredTokPerSec: Double?
+    public let sourceKind: String?
+    public let openface: CloakOpenFaceProvenance?
+    public let hardwareFit: CloakDesktopHardwareFit?
 
     public init(
         id: String,
@@ -1614,7 +1956,14 @@ public struct CloakMeshModel: Codable, Identifiable, Sendable, Equatable, Hashab
         loaded: Bool = false,
         pinned: Bool = false,
         capabilities: [String] = [],
-        quant: String? = nil
+        quant: String? = nil,
+        contextWindow: Int? = nil,
+        commitSha: String? = nil,
+        verifiedChecks: [String] = [],
+        measuredTokPerSec: Double? = nil,
+        sourceKind: String? = nil,
+        openface: CloakOpenFaceProvenance? = nil,
+        hardwareFit: CloakDesktopHardwareFit? = nil
     ) {
         self.id = id
         self.name = name
@@ -1624,10 +1973,24 @@ public struct CloakMeshModel: Codable, Identifiable, Sendable, Equatable, Hashab
         self.pinned = pinned
         self.capabilities = capabilities
         self.quant = quant?.trimmedOrNil
+        self.contextWindow = contextWindow.flatMap { $0 > 0 ? $0 : nil }
+        self.commitSha = commitSha?.trimmedOrNil
+        self.verifiedChecks = verifiedChecks
+        self.measuredTokPerSec = measuredTokPerSec.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        self.sourceKind = sourceKind?.trimmedOrNil
+        self.openface = openface
+        self.hardwareFit = hardwareFit
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, family, sizeBytes, size_bytes, loaded, pinned, capabilities, quant
+        case contextWindow, context_window
+        case commitSha, commit_sha
+        case verifiedChecks, verified_checks
+        case measuredTokPerSec, measured_tok_per_sec
+        case sourceKind, source_kind
+        case openface
+        case hardwareFit, hardware_fit
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1640,6 +2003,15 @@ public struct CloakMeshModel: Codable, Identifiable, Sendable, Equatable, Hashab
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         capabilities = try c.decodeIfPresent([String].self, forKey: .capabilities) ?? []
         quant = try c.decodeIfPresent(String.self, forKey: .quant)?.trimmedOrNil
+        let rawContext = try c.decodeIfPresent(Int.self, forKey: .contextWindow) ?? c.decodeIfPresent(Int.self, forKey: .context_window)
+        contextWindow = rawContext.flatMap { $0 > 0 ? $0 : nil }
+        commitSha = (try c.decodeIfPresent(String.self, forKey: .commitSha) ?? c.decodeIfPresent(String.self, forKey: .commit_sha))?.trimmedOrNil
+        verifiedChecks = try c.decodeIfPresent([String].self, forKey: .verifiedChecks) ?? c.decodeIfPresent([String].self, forKey: .verified_checks) ?? []
+        let rawTokPerSec = try c.decodeIfPresent(Double.self, forKey: .measuredTokPerSec) ?? c.decodeIfPresent(Double.self, forKey: .measured_tok_per_sec)
+        measuredTokPerSec = rawTokPerSec.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        sourceKind = (try c.decodeIfPresent(String.self, forKey: .sourceKind) ?? c.decodeIfPresent(String.self, forKey: .source_kind))?.trimmedOrNil
+        openface = try c.decodeIfPresent(CloakOpenFaceProvenance.self, forKey: .openface)
+        hardwareFit = try c.decodeIfPresent(CloakDesktopHardwareFit.self, forKey: .hardwareFit) ?? c.decodeIfPresent(CloakDesktopHardwareFit.self, forKey: .hardware_fit)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1652,18 +2024,102 @@ public struct CloakMeshModel: Codable, Identifiable, Sendable, Equatable, Hashab
         try c.encode(pinned, forKey: .pinned)
         try c.encode(capabilities, forKey: .capabilities)
         try c.encodeIfPresent(quant, forKey: .quant)
+        try c.encodeIfPresent(contextWindow, forKey: .contextWindow)
+        try c.encodeIfPresent(commitSha, forKey: .commitSha)
+        if !verifiedChecks.isEmpty { try c.encode(verifiedChecks, forKey: .verifiedChecks) }
+        try c.encodeIfPresent(measuredTokPerSec, forKey: .measuredTokPerSec)
+        try c.encodeIfPresent(sourceKind, forKey: .sourceKind)
+        try c.encodeIfPresent(openface, forKey: .openface)
+        try c.encodeIfPresent(hardwareFit, forKey: .hardwareFit)
+    }
+
+    public var primaryBadge: CloakMeshModelBadge {
+        if let cautionLabel = openface?.securityCautionBadgeLabel {
+            return CloakMeshModelBadge(priority: 1, symbol: "exclamationmark.triangle.fill", label: cautionLabel, tone: .warning)
+        }
+        if openface?.trustState == .validUnapprovedSigner {
+            return CloakMeshModelBadge(priority: 2, symbol: "exclamationmark.shield", label: "Unapproved · HTTPS", tone: .warning)
+        }
+        if loaded {
+            return CloakMeshModelBadge(priority: 3, symbol: "checkmark.circle.fill", label: "Loaded", tone: .success)
+        }
+        if let trust = openface?.trustState, trust.isVerifiedTrust {
+            return CloakMeshModelBadge(priority: 4, symbol: "checkmark.seal.fill", label: trust.displayLabel, tone: .success)
+        }
+        if openface?.trustState == .customMirror {
+            return CloakMeshModelBadge(priority: 5, symbol: "globe", label: "Custom Mirror", tone: .muted)
+        }
+        let fallback = family.trimmedOrNil ?? "Mesh"
+        return CloakMeshModelBadge(priority: 6, symbol: nil, label: fallback, tone: .accent)
+    }
+
+    public func metadataParts(formattedSize: String? = nil, desktopShortLabel: String? = nil) -> [String] {
+        var parts: [String] = []
+        let badge = primaryBadge
+        if loaded, badge.priority <= 2 {
+            parts.append("Loaded")
+        } else if badge.priority == 3, let of = openface, of.trustState.isVerifiedTrust {
+            let prefix = of.signatureVersion.lowercased() == "v2" ? "OpenFace v2" : "OpenFace"
+            parts.append(prefix)
+        }
+        if let quant = quant ?? hardwareFit?.recommendedQuant {
+            parts.append(quant)
+        }
+        if let formattedSize = formattedSize?.trimmedOrNil {
+            parts.append(formattedSize)
+        }
+        if let tps = measuredTokPerSec {
+            parts.append(String(format: "%.1f tok/s", tps))
+        }
+        if let ctx = contextWindow {
+            parts.append(ctx >= 1024 ? "\(ctx / 1024)K ctx" : "\(ctx) ctx")
+        }
+        if let fit = hardwareFit, fit.status != .unknown {
+            let target = desktopShortLabel?.trimmedOrNil ?? "Desktop"
+            let ramSuffix: String = {
+                guard let hw = fit.desktopHardwareLabel else { return "" }
+                if let range = hw.range(of: #"\b\d+(?:\.\d+)?\s*(?:GB|TB)\b"#, options: .regularExpression) {
+                    return " (\(hw[range]))"
+                }
+                return ""
+            }()
+            switch fit.status {
+            case .optimal, .fits: parts.append("Fits \(target)\(ramSuffix)")
+            case .tight: parts.append("Tight on \(target)\(ramSuffix)")
+            case .tooLarge: parts.append("Too large for \(target)\(ramSuffix)")
+            case .unknown: break
+            }
+        }
+        if openface?.sharingState?.lowercased() == "active" {
+            parts.append("Seeding")
+        }
+        if openface?.swarmHealth?.lowercased() == "endangered" {
+            if let seeds = openface?.seedCount {
+                parts.append("Endangered (\(seeds) \(seeds == 1 ? "seed" : "seeds"))")
+            } else {
+                parts.append("Endangered")
+            }
+        }
+        if openface == nil && hardwareFit == nil && measuredTokPerSec == nil && contextWindow == nil && !capabilities.isEmpty {
+            parts.append(capabilities.prefix(3).joined(separator: " · "))
+        }
+        return parts
+    }
+
+    public func metadataSummary(formattedSize: String? = nil, desktopShortLabel: String? = nil) -> String {
+        let parts = metadataParts(formattedSize: formattedSize, desktopShortLabel: desktopShortLabel)
+        return parts.isEmpty ? id : parts.joined(separator: " · ")
     }
 
     public func validateRedaction() throws {
-        for field in [id, name, family, quant ?? ""] + capabilities {
-            if let first = SecretTripwire.scan(field).first {
-                throw CloakCompanionValidationError.redactionViolation(first.kind)
-            }
-            let lower = field.lowercased()
-            if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("c:\\users\\") || lower.contains("file://") {
-                throw CloakCompanionValidationError.redactionViolation("Local filesystem path")
-            }
+        for field in [id, name, family, quant ?? "", sourceKind ?? ""] + capabilities + verifiedChecks {
+            try CloakMeshRedactionGuard.validateSafeText(field)
         }
+        if let commitSha {
+            try CloakMeshRedactionGuard.validateRevisionHex(commitSha, fieldName: "Invalid commitSha")
+        }
+        try openface?.validateRedaction()
+        try hardwareFit?.validateRedaction()
     }
 
     public static func sortedCatalog(_ models: [CloakMeshModel]) -> [CloakMeshModel] {
@@ -2140,11 +2596,11 @@ public enum CloakHybridCascadePlanner {
         }
 
         if !ctx.isInternetOnline {
-            return .unavailable("You’re offline. Install On-Device Inkling for Airplane Mode chat, or reconnect to use Private Cloud.")
+            return .unavailable("You’re offline. Install an on-device model for Airplane Mode chat, or reconnect to use Private Cloud.")
         }
         if ctx.allowedConnections == .localOnly {
-            return .unavailable("No local model is ready. Install On-Device Inkling or connect to your paired Cloak Desktop over local Wi-Fi.")
+            return .unavailable("No local model is ready. Install an on-device model or connect to your paired Cloak Desktop over local Wi-Fi.")
         }
-        return .unavailable("No inference backend is available. Install Inkling, connect Cloak Desktop, or configure Venice / Boundless in Settings.")
+        return .unavailable("No inference backend is available. Install an on-device model, connect Cloak Desktop, or configure Venice / Boundless in Settings.")
     }
 }

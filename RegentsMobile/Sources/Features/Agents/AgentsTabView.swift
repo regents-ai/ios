@@ -397,7 +397,7 @@ struct AgentsTabView: View {
                     .padding(.vertical, RegentSpacing.xxs)
                     .background(Color.regentTrack, in: Capsule())
             }
-            Text("Trains a personal writing model on Techtree from your best posts, then downloads to Inkling & Cloak so your local AI drafts tweets and replies in your exact voice — privately on-device. Payments aren’t live yet.")
+            Text("Trains a personal writing model on Techtree from your best posts, then downloads to your on-device model & Cloak so your local AI drafts tweets and replies in your exact voice — privately on-device. Payments aren’t live yet.")
                 .font(.regentBody(13, relativeTo: .footnote))
                 .foregroundStyle(Color.regentTextMuted)
                 .fixedSize(horizontal: false, vertical: true)

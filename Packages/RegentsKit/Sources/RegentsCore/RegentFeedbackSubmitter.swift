@@ -96,7 +96,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
     public var subtitle: String {
         switch self {
         case .chat:
-            "Private conversations powered by on-device Inkling 2 Mini, paired Cloak Desktop, or shielded Private Cloud."
+            "Private conversations powered by on-device models, paired Cloak Desktop, or shielded Private Cloud."
         case .wallet:
             "Your gasless Base Smart Account for USDC transfers, Coinbase funding, and connected Cloak vaults."
         case .agents:
@@ -106,7 +106,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         case .work:
             "Remotely monitor and control Darkbloom, Antseed, Taskmarket, and Cloak Incognito guardrails on your paired laptop."
         case .controlDeck:
-            "Inspect on-device RAM/GPU telemetry, manage Inkling weights, and control your paired Cloak Desktop."
+            "Inspect on-device RAM/GPU telemetry, manage local model weights, and control your paired Cloak Desktop."
         case .settings:
             "Configure Face ID lock, Local-Only mode, Privacy Shield redaction, Private Cloud keys, and encrypted histories."
         case .modelPicker:
@@ -116,7 +116,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         case .activity:
             "Review verified BaseScan receipts across transfers, ramps, and agent payments, or export CSV/JSON."
         case .signIn:
-            "Sign in with Passkey, Apple, email, or SMS to open your Base Smart Account. On-device Inkling needs no sign-in."
+            "Sign in with Passkey, Apple, email, or SMS to open your Base Smart Account. On-device models need no sign-in."
         case .transfer:
             "Send gasless Base USDC or co-sign an agent payment request with deliberate Slide-to-Sign confirmation."
         case .funding:
@@ -140,8 +140,8 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         switch self {
         case .chat:
             [
-                .init(id: "chat-local", symbol: "cpu", title: "100% Offline Inkling 2 Mini", detail: "Download Inkling once in Control Deck (8 GB+ iPhone, 13 GB free) to chat in Airplane Mode with zero bytes leaving your iPhone."),
-                .init(id: "chat-hybrid", symbol: "arrow.triangle.branch", title: "Auto (Hybrid) & Cloak Mesh", detail: "Routes to your paired Cloak Desktop over LAN or Tailscale first, falls back to on-device Inkling, and only uses Private Cloud if allowed."),
+                .init(id: "chat-local", symbol: "cpu", title: "100% Offline On-Device Models", detail: "Download Nanbeige 4.3 3B (3.20 GB) or Inkling 2 Mini (9.45 GB) once in Models or Control Deck to chat in Airplane Mode with zero bytes leaving your iPhone."),
+                .init(id: "chat-hybrid", symbol: "arrow.triangle.branch", title: "Auto (Hybrid) & Cloak Mesh", detail: "Routes to your paired Cloak Desktop over LAN or Tailscale first, falls back to an on-device model, and only uses Private Cloud if allowed."),
                 .init(id: "chat-shield", symbol: "lock.shield", title: "Pre-Send Privacy Shield", detail: "Blocks API keys, private keys, and seed phrases before cloud send, masks sensitive entities locally, and lets you inspect every cloud request."),
                 .init(id: "chat-attach", symbol: "doc.viewfinder", title: "Local Files & Photo OCR", detail: "PDFs, text files, and photos are extracted on-device and never uploaded to third-party cloud models."),
             ]
@@ -172,7 +172,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
             ]
         case .controlDeck:
             [
-                .init(id: "deck-weights", symbol: "arrow.down.circle", title: "Resumable Inkling Downloads", detail: "Downloads use 4-way parallel HTTP ranges with SHA-256 verification and Wait-for-Wi-Fi protection by default."),
+                .init(id: "deck-weights", symbol: "arrow.down.circle", title: "Resumable On-Device Model Downloads", detail: "Downloads use 4-way parallel HTTP ranges with SHA-256 verification and Wait-for-Wi-Fi protection by default."),
                 .init(id: "deck-cloak", symbol: "laptopcomputer.and.iphone", title: "Cloak Desktop Pairing", detail: "Pair macOS, Windows, or Linux Cloak over Bonjour LAN with automatic Tailscale failover to stream desktop models and pause Cloak Incognito apps."),
                 .init(id: "deck-lock", symbol: "lock.fill", title: "One-Way Local-Only Lock", detail: "Emergency lock forces your paired Cloak Desktop to Local Only; re-enabling cloud requires physical confirmation on the desktop."),
             ]
@@ -200,7 +200,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
             ]
         case .signIn:
             [
-                .init(id: "si-local", symbol: "cpu", title: "Chat Without Signing In", detail: "You can close this sheet and run On-Device Inkling 2 Mini completely offline without an account."),
+                .init(id: "si-local", symbol: "cpu", title: "Chat Without Signing In", detail: "You can close this sheet and run on-device models completely offline without an account."),
                 .init(id: "si-wallet", symbol: "person.badge.key", title: "Passkey, Apple, Email, or SMS", detail: "Signing in creates or restores your gasless Base Smart Account and syncs your paired agents."),
             ]
         case .transfer:
@@ -250,7 +250,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
     public var offlineNote: String {
         switch self {
         case .chat, .modelPicker, .controlDeck:
-            "Airplane Mode: On-Device Inkling runs with zero internet once downloaded; LAN Cloak works on local Wi-Fi without internet."
+            "Airplane Mode: On-device models run with zero internet once downloaded; LAN Cloak works on local Wi-Fi without internet."
         case .wallet, .agents, .requests, .work, .activity, .connectedVaults, .accountCard:
             "Airplane Mode: Your last synced balances, Receive QR, agents, and request history stay readable locally; reconnect to sign or send."
         case .vaultGuardian, .settings:

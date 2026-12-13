@@ -67,7 +67,7 @@ struct RegentsWalletWidget: Widget {
                 .containerBackground(RegentsExtPalette.forestGradient, for: .widget)
         }
         .configurationDisplayName("Base Wallet & Agents")
-        .description("Track Base USDC, agent requests, and on-device Inkling status — respecting Balance Privacy Shield.")
+        .description("Track Base USDC, agent requests, and on-device model status — respecting Balance Privacy Shield.")
         .supportedFamilies([
             .systemSmall,
             .systemMedium,
@@ -256,7 +256,7 @@ private struct RegentsWalletWidgetView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.up.right")
                             .font(.caption2.weight(.semibold))
-                        Text("Ask Inkling")
+                        Text("Ask Local AI")
                             .font(.caption2.weight(.semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
@@ -475,7 +475,7 @@ struct AskRegentsControl: ControlWidget {
             }
         }
         .displayName("Ask Regents")
-        .description("Jump straight into a private on-device Inkling chat.")
+        .description("Jump straight into a private on-device chat.")
     }
 }
 

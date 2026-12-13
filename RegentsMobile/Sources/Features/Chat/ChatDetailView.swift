@@ -476,7 +476,7 @@ private struct ChatMessageRow: View, Equatable {
 
     private var interruptionText: String {
         switch message.interruption {
-        case .memoryPressure: "Inkling stopped because your iPhone was low on memory."
+        case .memoryPressure: "On-device model stopped because your iPhone was low on memory."
         case .background: "The reply stopped when Regents went into the background."
         case nil: message.wasStopped ? "Response stopped." : "No answer was generated."
         }
@@ -674,7 +674,7 @@ private struct EmptyChatWelcomeView: View {
             ]
         }
         return [
-            PromptTile(id: "privacy", eyebrow: "Local · TEE", title: "Compare local AI and private cloud", footer: "inkling · tee", prompt: "Compare local AI and private cloud", tone: .teal, motif: .radarRing),
+            PromptTile(id: "privacy", eyebrow: "Local · TEE", title: "Compare local AI and private cloud", footer: "local · tee", prompt: "Compare local AI and private cloud", tone: .teal, motif: .radarRing),
             PromptTile(id: "swift", eyebrow: "Code · On-Device", title: "Write a rate limiter in Swift", footer: "0 bytes sent", prompt: "Write a rate limiter in Swift", tone: .cobalt, motif: .signalBars([0.90, 0.68, 0.46])),
             PromptTile(id: "usdc", eyebrow: "Base USDC", title: "Explain how USDC approvals work", footer: "slide-to-sign", prompt: "Explain how USDC approvals work", tone: .terracotta, motif: .matrixGrid(active: 5, spark: 2)),
             PromptTile(id: "summary", eyebrow: "Private Draft", title: "Summarize a dense technical paper", footer: "local · mlx", prompt: "Help me summarize key findings and open questions from a technical paper", tone: .steel, motif: .triangleNodes),
@@ -708,7 +708,7 @@ private struct EmptyChatWelcomeView: View {
                     .accessibilityAddTraits(.isHeader)
                 Text(thread.toolsEnabled
                      ? "Inspect your Base wallet, manage paired agents, and draft approvals in one thread."
-                     : "Think privately on-device with Inkling, stream from paired Cloak Desktop, or route through zero-retention cloud.")
+                     : "Think privately on-device, stream from paired Cloak Desktop, or route through zero-retention cloud.")
                     .font(.regentBody(13, relativeTo: .footnote))
                     .lineSpacing(1.8)
                     .foregroundStyle(Color.regentTextMuted)

@@ -1045,7 +1045,7 @@ struct WorkTabView: View {
                     Text("Control Deck & Local Models")
                         .font(.regentSemiBold(15, relativeTo: .callout))
                         .foregroundStyle(Color.regentChrome)
-                    Text("On-device Inkling RAM gauge, desktop models & chat handoff")
+                    Text("On-device model RAM gauge, desktop models & chat handoff")
                         .font(.regentBody(12, relativeTo: .caption))
                         .foregroundStyle(Color.regentTextMuted)
                         .lineLimit(2)

@@ -502,7 +502,7 @@ public enum RegentPrivacySubsystem: String, Codable, Sendable, CaseIterable, Ide
         case .balanceShield: ("Balance Privacy Shield", "Hide Base USDC, agent balances, and Venice credits on screen.", "eye.slash")
         case .appSwitcherCurtain: ("App Switcher Curtain", "Blur screens in App Switcher and require Face ID lock.", "lock.app.dashed")
         case .widgetMasking: ("Mask Home & Lock Widgets", "Replace widget figures with •••• on Home & Lock Screen.", "rectangle.grid.2x2")
-        case .cloakLocalOnly: ("Cloak Local-Only Routing", "Keep chats on-device with Inkling; block remote cloud AI.", "lock.iphone")
+        case .cloakLocalOnly: ("Cloak Local-Only Routing", "Keep chats on-device; block remote cloud AI.", "lock.iphone")
         }
     }
     public var title: String { meta.title }

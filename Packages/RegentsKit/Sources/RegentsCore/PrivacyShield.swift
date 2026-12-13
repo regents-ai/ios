@@ -36,7 +36,7 @@ public enum PrivacyShieldError: Error, LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .secretBlocked(let findings):
-            "Blocked before leaving your iPhone — detected possible secret (\(findings.map(\.kind).joined(separator: ", "))). Remove it or switch to On-Device Inkling 2 Mini."
+            "Blocked before leaving your iPhone — detected possible secret (\(findings.map(\.kind).joined(separator: ", "))). Remove it or switch to an on-device model."
         }
     }
 }

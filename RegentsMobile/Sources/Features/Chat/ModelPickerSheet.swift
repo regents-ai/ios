@@ -14,6 +14,8 @@ struct ModelPickerSheet: View {
     @State private var pickedRoute = 0
     @State private var selectedEffort: ReasoningEffort
     @State private var deleteWeightsTarget: OnDeviceModelID?
+    @State private var inspectedMeshModel: CloakMeshModel?
+    @State private var pendingRouteAfterInspect: InferenceRoute?
 
     init(threadID: UUID, currentRoute: InferenceRoute) {
         self.threadID = threadID; self.currentRoute = currentRoute
@@ -62,20 +64,7 @@ struct ModelPickerSheet: View {
                             }
                         } else {
                             ForEach(cloak.remoteModels) { remote in
-                                let metaParts = [
-                                    remote.quant,
-                                    remote.sizeBytes > 0 ? ByteFormatters.formatBytes(remote.sizeBytes) : nil,
-                                    remote.capabilities.isEmpty ? nil : remote.capabilities.prefix(3).joined(separator: " · "),
-                                ].compactMap { $0 }
-                                modelRow(
-                                    title: remote.pinned ? "★ \(remote.name)" : remote.name,
-                                    subtitle: metaParts.isEmpty ? remote.id : metaParts.joined(separator: " · "),
-                                    badge: remote.loaded ? "Loaded" : (remote.family.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Mesh" : remote.family),
-                                    badgeTone: remote.loaded ? .regentSuccess : chapter.key,
-                                    selected: currentRoute == .cloakMac(modelName: remote.id)
-                                ) {
-                                    selectRoute(.cloakMac(modelName: remote.id))
-                                }
+                                meshModelRow(remote, selected: currentRoute == .cloakMac(modelName: remote.id))
                             }
                         }
                     } else {
@@ -134,6 +123,19 @@ struct ModelPickerSheet: View {
             }
             .regentGroupedList(.plain).navigationTitle("Select Model").navigationBarTitleDisplayMode(.inline)
             .modelDeleteConfirmation(target: $deleteWeightsTarget, chat: chat, includeInstalled: false)
+            .regentFastSheet(item: $inspectedMeshModel, onDismiss: {
+                guard let pendingRoute = pendingRouteAfterInspect else { return }
+                pendingRouteAfterInspect = nil
+                selectRoute(pendingRoute)
+            }) { remote in
+                CloakMeshModelDetailSheet(
+                    model: remote,
+                    desktopName: cloak.pairedDeviceName,
+                    desktopPlatformLabel: cloak.pairedPlatform.label,
+                    isSelected: currentRoute == .cloakMac(modelName: remote.id),
+                    onSelect: { pendingRouteAfterInspect = .cloakMac(modelName: remote.id) }
+                )
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button("Done") { dismiss() }
@@ -170,18 +172,85 @@ struct ModelPickerSheet: View {
         router.runAfterDismiss { chat.requestRouteChange(route, for: threadID) }
     }
 
-    private func modelHeading(_ title: String, font: Font, badge: String?, tone: Color) -> some View {
+    private func modelHeading(_ title: String, font: Font, badge: String?, badgeSymbol: String? = nil, tone: Color) -> some View {
         let name = Text(title).font(font).foregroundStyle(.regentText)
-        let tag = badge.map {
-            Text($0).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(tone)
-                .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
-                .background(Color.regentTintFill(tone), in: Capsule())
+        let tag = badge.map { label in
+            HStack(spacing: RegentSpacing.xxxs) {
+                if let badgeSymbol {
+                    Image(systemName: badgeSymbol)
+                        .font(.regentIconMicroBold)
+                        .accessibilityHidden(true)
+                }
+                Text(label).font(.regentMono(10, relativeTo: .caption2))
+            }
+            .foregroundStyle(tone)
+            .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
+            .background(Color.regentTintFill(tone), in: Capsule())
         }
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: RegentSpacing.xs) { name; tag }
             VStack(alignment: .leading, spacing: RegentSpacing.xxxs) { name; tag }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func meshBadgeTone(_ tone: CloakMeshModelBadge.Tone) -> Color {
+        switch tone {
+        case .warning: .regentWarning
+        case .success: .regentSuccess
+        case .muted: .regentTextMuted
+        case .accent: chapter.key
+        }
+    }
+
+    private func meshModelRow(_ remote: CloakMeshModel, selected: Bool) -> some View {
+        let badge = remote.primaryBadge
+        let formattedSize = remote.sizeBytes > 0 ? ByteFormatters.formatBytes(remote.sizeBytes) : nil
+        let metadata = remote.metadataSummary(formattedSize: formattedSize, desktopShortLabel: cloak.pairedPlatform.shortLabel)
+        return HStack(spacing: RegentSpacing.xs) {
+            Button {
+                selectRoute(.cloakMac(modelName: remote.id))
+            } label: {
+                HStack(spacing: RegentSpacing.sm) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.pillInset) {
+                        modelHeading(
+                            remote.pinned ? "★ \(remote.name)" : remote.name,
+                            font: .regentDisplay(17, relativeTo: .headline),
+                            badge: badge.label,
+                            badgeSymbol: badge.symbol,
+                            tone: meshBadgeTone(badge.tone)
+                        )
+                        Text(metadata)
+                            .font(.regentMono(11, relativeTo: .caption2))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.regentTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: RegentSpacing.xs)
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .foregroundStyle(.regentAccent)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RegentPressScaleButtonStyle())
+            .accessibilityAddTraits(selected ? .isSelected : [])
+
+            Button {
+                inspectedMeshModel = remote
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(.regentIconMedium)
+                    .foregroundStyle(Color.regentTextMuted)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Provenance and details for \(remote.name)")
+        }
     }
 
     private func onDeviceModelCard(_ modelID: OnDeviceModelID, subtitle: String) -> some View {

@@ -57,8 +57,8 @@ public enum AllowedConnectionsPolicy: String, Codable, Sendable, CaseIterable, I
 
     public var summary: String {
         switch self {
-        case .localOnly: "Inkling answers on this iPhone. Venice and Boundless requests are blocked. Model downloads are blocked. You can import a folder from Files, check installed files offline and choose chat text to send to your paired Cloak desktop."
-        case .cloudAllowed: "Allows on-device Inkling 2 Mini plus Venice (Private/TEE) and Boundless (MPP), with pre-send Secret Tripwire, reversible alias redaction, and request receipts."
+        case .localOnly: "On-device models answer on this iPhone. Venice and Boundless requests are blocked. Model downloads are blocked. You can import a folder from Files, check installed files offline and choose chat text to send to your paired Cloak desktop."
+        case .cloudAllowed: "Allows on-device models plus Venice (Private/TEE) and Boundless (MPP), with pre-send Secret Tripwire, reversible alias redaction, and request receipts."
         }
     }
 
@@ -90,8 +90,8 @@ public struct ActiveGuarantee: Identifiable, Sendable, Equatable {
                 id: "hybrid-auto-exec",
                 title: "Hybrid Cascade · Local-First\(modelHint)",
                 detail: policy == .localOnly
-                    ? "Tries paired Cloak Desktop over LAN first, then falls back to On-Device Inkling (MLX). Tailscale and cloud remain hard-blocked."
-                    : "Tries paired Cloak Desktop (LAN -> Tailscale) first, falls back to On-Device Inkling (MLX), and only escalates to Privacy-Shielded Cloud if neither is available.",
+                    ? "Tries paired Cloak Desktop over LAN first, then falls back to On-Device MLX. Tailscale and cloud remain hard-blocked."
+                    : "Tries paired Cloak Desktop (LAN -> Tailscale) first, falls back to On-Device MLX, and only escalates to Privacy-Shielded Cloud if neither is available.",
                 symbol: "sparkles.rectangle.stack.fill",
                 isStrong: true
             ))

@@ -85,7 +85,7 @@ struct SettingsView: View {
                 RegentSection {
                     statusButton("Edit local memory", symbol: "memorychip", badge: chat.localMemory.isEmpty ? "Empty" : "Active", active: !chat.localMemory.isEmpty) { showingLocalMemoryEditor = true }
                 } header: { Label("Local memory", systemImage: "memorychip") } footer: {
-                    Text("Inkling uses USER.md and MEMORY.md on this iPhone. These files stay out of cloud requests and iCloud Backup.")
+                    Text("On-device models and paired Cloak Desktop turns use USER.md and MEMORY.md on this iPhone. These files stay out of cloud requests and iCloud Backup.")
                 }
 
                 RegentSection {
@@ -142,7 +142,7 @@ struct SettingsView: View {
                 RegentSection("Privacy & Network") {
                     VStack(alignment: .leading, spacing: RegentSpacing.xs) {
                         Label("Direct HTTPS · Ephemeral Sessions", systemImage: "network.badge.shield.half.filled").font(.regentDisplay(17, relativeTo: .headline)).foregroundStyle(.regentText)
-                        Text("On-device Inkling sends 0 bytes over the network. Remote calls to Venice and Boundless use ephemeral direct HTTPS with no cookies or disk cache. To mask your IP address, route Regents through a VPN such as WireGuard or Orbot. iCloud Private Relay does not cover these HTTPS requests.")
+                        Text("On-device models send 0 bytes over the network. Remote calls to Venice and Boundless use ephemeral direct HTTPS with no cookies or disk cache. To mask your IP address, route Regents through a VPN such as WireGuard or Orbot. iCloud Private Relay does not cover these HTTPS requests.")
                             .font(.regentBody(12)).foregroundStyle(Color.regentTextMuted)
                     }.padding(.vertical, RegentSpacing.xxs)
                 }

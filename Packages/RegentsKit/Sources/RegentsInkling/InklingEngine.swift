@@ -22,7 +22,7 @@ public enum InklingEngineError: Error, LocalizedError, Sendable, Equatable {
             "On-device model weights are not downloaded yet. Open the Control Deck or Model Picker to download or import a checkpoint."
         case .emptyPrompt: "Cannot run inference on an empty prompt."
         case .tokenizerLoadFailed(let detail): "Failed to load Inkling tokenizer: \(detail)"
-        case .thermalThrottled: "Paused on-device Inkling because this iPhone reached critical temperature. Let it cool down before continuing."
+        case .thermalThrottled: "Paused on-device model because this iPhone reached critical temperature. Let it cool down before continuing."
         case .memoryPressure: "Stopped on-device generation to preserve iPhone memory headroom."
         case .modelUpdating: "On-device model files are being updated. Try again in a moment."
         }

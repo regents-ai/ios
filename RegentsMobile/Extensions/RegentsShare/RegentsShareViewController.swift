@@ -116,7 +116,7 @@ private struct RegentsShareSheetView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "lock.shield.fill")
                         .font(.caption.weight(.semibold))
-                    Text("Private · On-Device Inkling")
+                    Text("Private · On-Device AI")
                         .font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(.white)

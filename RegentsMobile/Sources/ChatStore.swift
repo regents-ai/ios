@@ -202,7 +202,7 @@ final class ChatStore {
             return false
         }
         if route.privacyBoundary.leavesDevice, let posture = networkMonitor?.posture, !posture.isOnline {
-            router?.errorMessage = "You’re offline. Switch to On-Device Inkling or reconnect to use \(route.shortProviderName)."
+            router?.errorMessage = "You’re offline. Switch to an on-device model or reconnect to use \(route.shortProviderName)."
             return false
         }
         return true
@@ -710,24 +710,31 @@ final class ChatStore {
         persistThreads()
     }
     func togglePinThread(id: UUID) { guard let i = threadIndex(id) else { return }; threads[i].isPinned.toggle(); persistThreads() }
-    func requestRouteChange(_ newRoute: InferenceRoute, for threadID: UUID) {
-        if streamingThreadID == threadID {
-            router?.showToast("Stop the current reply before switching models.")
-            return
-        }
-        guard let i = threadIndex(threadID), requireRemoteAI(for: newRoute) else { return }
+    func requiresProviderSwitchConfirmation(_ newRoute: InferenceRoute, for threadID: UUID) -> Bool {
+        guard let i = threadIndex(threadID) else { return false }
         let thread = threads[i]
         let mayLeaveDevice = newRoute.privacyBoundary.leavesDevice
             || (newRoute.isHybridAuto && preferences.allowedConnections.allowsRemoteAI)
         let hasContext = !thread.messages.isEmpty || !thread.systemPrompt.isEmpty
-        if mayLeaveDevice && hasContext && thread.route.shortProviderName != newRoute.shortProviderName {
+        return mayLeaveDevice && hasContext && thread.route.shortProviderName != newRoute.shortProviderName
+    }
+    @discardableResult
+    func requestRouteChange(_ newRoute: InferenceRoute, for threadID: UUID) -> Bool {
+        if streamingThreadID == threadID {
+            router?.showToast("Stop the current reply before switching models.")
+            return false
+        }
+        guard let i = threadIndex(threadID), requireRemoteAI(for: newRoute) else { return false }
+        let thread = threads[i]
+        if requiresProviderSwitchConfirmation(newRoute, for: threadID) {
             pendingProviderSwitch = PendingProviderSwitch(
                 threadID: threadID, from: thread.route, to: newRoute,
                 priorMessageCount: thread.messages.count { $0.role == .user || $0.role == .assistant }
             )
-            return
+            return false
         }
         updateRoute(newRoute, for: threadID)
+        return true
     }
     func confirmProviderSwitchNewThread(_ p: PendingProviderSwitch) { pendingProviderSwitch = nil; _ = createNewThread(route: p.to, toolsEnabled: activeThread?.toolsEnabled ?? false) }
     func confirmProviderSwitchSendContext(_ p: PendingProviderSwitch) { pendingProviderSwitch = nil; updateRoute(p.to, for: p.threadID) }
@@ -837,7 +844,7 @@ final class ChatStore {
             if case .privateCloud = hybridCascadeDecision(for: thread.route) { return true }
             return false
         }()
-        if willEscalateToCloud && !attachments.isEmpty { router?.errorMessage = "Attachments stay on this device. Remove them or choose Inkling to send."; return }
+        if willEscalateToCloud && !attachments.isEmpty { router?.errorMessage = "Attachments stay on this device. Remove them or choose an on-device model to send."; return }
         thread.messages.append(ChatMessage(role: .user, text: trimmed, attachments: attachments))
         if thread.title == "New Chat" { thread.title = String((trimmed.isEmpty ? attachments.first?.name ?? "Attachment" : trimmed).prefix(42)) }
         dispatch(ProposedTurn(thread: thread, sourceID: threadID, clearsDraft: true))
