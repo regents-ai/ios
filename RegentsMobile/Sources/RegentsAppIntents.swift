@@ -100,7 +100,7 @@ final class RegentsAppRouteRelay {
 
 struct AskRegentsIntent: AppIntent {
     static let title: LocalizedStringResource = "Ask Regents"
-    static let description = IntentDescription("Opens Regents directly into a private on-device Inkling 2 Mini chat.")
+    static let description = IntentDescription("Opens Regents directly into a private on-device chat.")
     static let openAppWhenRun = true
 
     @MainActor

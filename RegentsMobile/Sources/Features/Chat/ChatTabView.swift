@@ -62,7 +62,7 @@ struct ChatTabView: View {
                             .id(thread.id)
                     }
                 } else if chat.isHydratingHistory { Color.clear } else {
-                    RegentEmptyState(title: "Start a private chat", detail: "Ask Inkling a question on this iPhone.", actionTitle: "New Chat") { _ = chat.createNewThread() }
+                    RegentEmptyState(title: "Start a private chat", detail: "Ask a private question on this iPhone.", actionTitle: "New Chat") { _ = chat.createNewThread() }
                         .padding(RegentSpacing.md)
                 }
             }
@@ -95,7 +95,7 @@ struct ChatTabView: View {
                     }
                     .buttonStyle(RegentPressScaleButtonStyle()).disabled(chat.activeThread == nil || chat.streamingThreadID == chat.activeThread?.id)
                     .accessibilityLabel("Choose model, \(modelTitle)").accessibilityValue(localEffort.map { "\($0.label) reasoning" } ?? "")
-                    .accessibilityHint(chat.streamingThreadID == chat.activeThread?.id ? "Stop generating to switch models." : "Choose a model or change Inkling’s reasoning effort.")
+                    .accessibilityHint(chat.streamingThreadID == chat.activeThread?.id ? "Stop generating to switch models." : "Choose a model or change on-device reasoning effort.")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {

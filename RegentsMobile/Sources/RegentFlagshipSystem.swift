@@ -113,16 +113,33 @@ struct RegentOfflineStatusPill: View {
 
     var body: some View {
         HStack(spacing: RegentSpacing.xs) {
-            Image(systemName: symbol).font(.regentIconSmallBold).foregroundStyle(accent)
-            Text(customTitle ?? "Offline · On-Device Ready").font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentChrome).lineLimit(1)
+            HStack(spacing: RegentSpacing.xs) {
+                Image(systemName: symbol)
+                    .font(.regentIconSmallBold)
+                    .foregroundStyle(accent)
+                    .accessibilityHidden(true)
+                Text(customTitle ?? "Offline · On-Device Ready")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(Color.regentChrome)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: RegentSpacing.xxs)
             if showSwitchToLocalAction {
-                Button("Use Inkling", action: onSwitchToLocal).font(.regentSemiBold(12, relativeTo: .caption)).foregroundStyle(.regentAccent).buttonStyle(.plain)
+                Button("Use Local", action: onSwitchToLocal)
+                    .font(.regentSemiBold(12, relativeTo: .caption))
+                    .foregroundStyle(.regentAccent)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("Use Local")
+                    .accessibilityHint("Switch this chat to an on-device model.")
             }
-        }.padding(.horizontal, RegentSpacing.cardInset).padding(.vertical, RegentSpacing.xs)
-            .background(Color.regentSurface, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: RegentSpacing.hairline))
-            .accessibilityElement(children: .combine)
+        }
+        .padding(.horizontal, RegentSpacing.cardInset)
+        .padding(.vertical, showSwitchToLocalAction ? 0 : RegentSpacing.xs)
+        .background(Color.regentSurface, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.regentBorder, lineWidth: RegentSpacing.hairline))
     }
 }
 
@@ -216,9 +233,9 @@ struct RegentCommandPaletteSheet: View {
     private var allCommands: [CommandEntry] {
         let prefs = model.preferences, router = model.router, waiting = model.wallet.waitingPaymentRequestCount
         var entries: [CommandEntry] = [
-            .init(id: "new-chat", title: "New Private Inkling Chat", subtitle: "Start a fresh on-device conversation",
-                  symbol: "bubble.left.and.text.bubble.right.fill", shortcutBadge: "⌘N", keywords: ["chat", "inkling", "local", "ask", "new"],
-                  accent: RegentChapter.lilac.key) { router.selectedTab = .chat; _ = model.chat.createNewThread(route: .onDeviceInkling(effort: .medium)) },
+            .init(id: "new-chat", title: "New Private Local Chat", subtitle: "Start a fresh on-device conversation",
+                  symbol: "bubble.left.and.text.bubble.right.fill", shortcutBadge: "⌘N", keywords: ["chat", "local", "nanbeige", "inkling", "ask", "new"],
+                  accent: RegentChapter.lilac.key) { router.selectedTab = .chat; _ = model.chat.createNewThread(route: model.chat.preferredOnDeviceRoute(effort: .medium)) },
             .init(id: "send-usdc", title: "Send Base USDC", subtitle: "Gasless Smart Account transfer with Slide-to-Sign",
                   symbol: "arrow.up.right.circle.fill", shortcutBadge: nil, keywords: ["wallet", "pay", "transfer", "usdc", "base"],
                   accent: RegentChapter.lime.key) { router.selectedTab = .wallet; router.present(.sendUSDC(initialRecipient: nil)) },

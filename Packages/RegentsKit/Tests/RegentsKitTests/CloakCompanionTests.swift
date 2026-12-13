@@ -1343,6 +1343,299 @@ struct CloakCompanionTests {
             }
         }
     }
+
+    @Test("CloakMeshModel decodes OpenFace v0.3.7 Golden JSON, preserves all fields across CompanionCacheSnapshot Codable round-trip, and handles legacy/unknown enums")
+    func cloakMeshModelOpenFaceGoldenRoundTripAndLegacy() throws {
+        let artifact = "sha256:" + String(repeating: "a1", count: 32)
+        let infohash = String(repeating: "b2", count: 32)
+        let revision = String(repeating: "c3", count: 20)
+        let goldenJSON = """
+        {
+          "models": [
+            {
+              "id": "qwen3.5-27b-q4",
+              "name": "Keyfleet Signing Key Model",
+              "family": "qwen",
+              "sizeBytes": 17400000000,
+              "loaded": true,
+              "pinned": true,
+              "capabilities": ["tools", "reasoning"],
+              "quant": "Q4_K_M",
+              "contextWindow": 32768,
+              "commitSha": "\(revision)",
+              "verifiedChecks": ["ed25519_v2", "safetensors_audit"],
+              "measuredTokPerSec": 46.8,
+              "sourceKind": "openface",
+              "openface": {
+                "mirrorHost": "openface.co",
+                "repoId": "Qwen/Qwen3.5-27B-Instruct-GGUF",
+                "revision": "\(revision)",
+                "trustState": "verified_witness",
+                "verifiedWitnessCount": 2,
+                "validSignatureCount": 2,
+                "signatureVersion": "v2",
+                "transport": "p2p_hybrid",
+                "swarmHealth": "healthy",
+                "seedCount": 14,
+                "securityAuditStatus": "safe",
+                "licenseSpdx": "Apache-2.0",
+                "sharingState": "active",
+                "artifactId": "\(artifact)",
+                "infohashV2": "\(infohash)"
+              },
+              "hardwareFit": {
+                "status": "optimal",
+                "recommendedQuant": "Q4_K_M",
+                "estimatedMemoryBytes": 19200000000,
+                "desktopHardwareLabel": "Apple Silicon · 64 GB",
+                "selectiveQuantInclude": "*Q4_K_M*.gguf"
+              }
+            },
+            {
+              "id": "legacy-8field-model",
+              "name": "Legacy Desktop Model",
+              "family": "llama",
+              "sizeBytes": 8000000000,
+              "loaded": false,
+              "pinned": false,
+              "capabilities": ["tools"],
+              "quant": "Q4_K_M"
+            },
+            {
+              "id": "future-enum-tor-model",
+              "name": "Future Enum Model",
+              "family": "mistral",
+              "sizeBytes": -500,
+              "loaded": false,
+              "pinned": false,
+              "capabilities": [],
+              "contextWindow": -1024,
+              "measuredTokPerSec": -12.5,
+              "openface": {
+                "mirrorHost": "openface.co",
+                "repoId": "mistralai/Future-Model",
+                "revision": "\(revision)",
+                "trustState": "future_trust_state_v9",
+                "verifiedWitnessCount": -3,
+                "validSignatureCount": -1,
+                "signatureVersion": "v2",
+                "transport": "tor_onion",
+                "swarmHealth": "endangered",
+                "seedCount": null
+              },
+              "hardwareFit": {
+                "status": "future_fit_v9",
+                "estimatedMemoryBytes": -999
+              }
+            }
+          ]
+        }
+        """
+
+        let decoded = try RegentsJSON.decode(CloakMeshModelsResponse.self, from: Data(goldenJSON.utf8))
+        try decoded.validateRedaction()
+        #expect(decoded.models.count == 3)
+
+        // Round-trip through JSONEncoder -> JSONDecoder (mirrors CompanionCacheSnapshot disk persistence)
+        let persistedBytes = try RegentsJSON.encode(decoded)
+        let restored = try RegentsJSON.decode(CloakMeshModelsResponse.self, from: persistedBytes)
+        try restored.validateRedaction()
+        #expect(restored == decoded)
+
+        let rich = try #require(restored.models.first(where: { $0.id == "qwen3.5-27b-q4" }))
+        #expect(rich.contextWindow == 32_768)
+        #expect(rich.commitSha == revision)
+        #expect(rich.verifiedChecks == ["ed25519_v2", "safetensors_audit"])
+        #expect(rich.measuredTokPerSec == 46.8)
+        #expect(rich.sourceKind == "openface")
+        let of = try #require(rich.openface)
+        #expect(of.mirrorHost == "openface.co")
+        #expect(of.repoId == "Qwen/Qwen3.5-27B-Instruct-GGUF")
+        #expect(of.revision == revision)
+        #expect(of.trustState == .verifiedWitness)
+        #expect(of.verifiedWitnessCount == 2)
+        #expect(of.validSignatureCount == 2)
+        #expect(of.signatureVersion == "v2")
+        #expect(of.transport == "p2p_hybrid")
+        #expect(of.swarmHealth == "healthy")
+        #expect(of.seedCount == 14)
+        #expect(of.securityAuditStatus == "safe")
+        #expect(of.licenseSpdx == "Apache-2.0")
+        #expect(of.sharingState == "active")
+        #expect(of.artifactId == artifact)
+        #expect(of.infohashV2 == infohash)
+        let fit = try #require(rich.hardwareFit)
+        #expect(fit.status == .optimal)
+        #expect(fit.recommendedQuant == "Q4_K_M")
+        #expect(fit.estimatedMemoryBytes == 19_200_000_000)
+        #expect(fit.desktopHardwareLabel == "Apple Silicon · 64 GB")
+        #expect(fit.selectiveQuantInclude == "*Q4_K_M*.gguf")
+
+        // Legacy 8-field model decodes cleanly with nil optional extensions
+        let legacy = try #require(restored.models.first(where: { $0.id == "legacy-8field-model" }))
+        #expect(legacy.openface == nil)
+        #expect(legacy.hardwareFit == nil)
+        #expect(legacy.contextWindow == nil)
+        #expect(legacy.measuredTokPerSec == nil)
+        #expect(legacy.verifiedChecks.isEmpty)
+
+        // Unknown future enums fall back to .unknown, negative counts clamp to 0, nil seedCount preserved under Tor
+        let future = try #require(restored.models.first(where: { $0.id == "future-enum-tor-model" }))
+        #expect(future.sizeBytes == 0)
+        #expect(future.contextWindow == nil)
+        #expect(future.measuredTokPerSec == nil)
+        #expect(future.openface?.trustState == .unknown)
+        #expect(future.openface?.verifiedWitnessCount == 0)
+        #expect(future.openface?.validSignatureCount == 0)
+        #expect(future.openface?.seedCount == nil)
+        #expect(future.hardwareFit?.status == .unknown)
+        #expect(future.hardwareFit?.estimatedMemoryBytes == 0)
+
+        // Direct init also sanitizes NaN / Infinity / non-positive metrics
+        let nanModel = CloakMeshModel(id: "nan-test", name: "NaN Test", contextWindow: 0, measuredTokPerSec: .nan)
+        let infModel = CloakMeshModel(id: "inf-test", name: "Inf Test", measuredTokPerSec: .infinity)
+        #expect(nanModel.contextWindow == nil)
+        #expect(nanModel.measuredTokPerSec == nil)
+        #expect(infModel.measuredTokPerSec == nil)
+    }
+
+    @Test("CloakMeshModel redaction allows per-field OpenFace digests alongside key-named models and rejects secrets, 0x keys, bad hosts, and path traversal")
+    func cloakMeshModelOpenFaceRedactionAndPrivacyShield54() throws {
+        let validRevision = String(repeating: "d4", count: 20)
+        let validArtifact = "sha256:" + String(repeating: "e5", count: 32)
+        let validInfohash = String(repeating: "f6", count: 32)
+
+        // Non-false-positive: PrivacyShield.swift:54 MUST NOT trigger across separate fields when name contains "signing key"
+        let safeKeyNamedModel = CloakMeshModel(
+            id: "keyfleet-model",
+            name: "Keyfleet Signing Key Model",
+            commitSha: validRevision,
+            openface: CloakOpenFaceProvenance(
+                mirrorHost: "openface.co",
+                repoId: "regents/keyfleet-model",
+                revision: validRevision,
+                trustState: .verifiedWitness,
+                artifactId: validArtifact,
+                infohashV2: validInfohash
+            ),
+            hardwareFit: CloakDesktopHardwareFit(
+                status: .fits,
+                desktopHardwareLabel: "Apple Silicon · 64 GB",
+                selectiveQuantInclude: "gguf/*Q4_K_M*.gguf"
+            )
+        )
+        try safeKeyNamedModel.validateRedaction()
+
+        // Fail-closed cases that MUST throw redactionViolation
+        let invalidModels: [CloakMeshModel] = [
+            // Inline signing_key + 64-hex inside a single field triggers PrivacyShield:54
+            CloakMeshModel(id: "bad-inline-key", name: "signing_key " + validInfohash),
+            // Bare 0x 64-hex private key
+            CloakMeshModel(id: "bad-0x-key", name: "0x" + validInfohash),
+            // API secret key
+            CloakMeshModel(id: "bad-api-key", name: "sk-proj-1234567890abcdefghijklmno"),
+            // Invalid artifactId format (missing sha256: prefix or wrong length)
+            CloakMeshModel(id: "bad-artifact", name: "Bad Artifact", openface: .init(mirrorHost: "openface.co", repoId: "org/repo", revision: validRevision, artifactId: "0x" + validInfohash)),
+            // Invalid infohashV2 format (0x prefix)
+            CloakMeshModel(id: "bad-infohash", name: "Bad Infohash", openface: .init(mirrorHost: "openface.co", repoId: "org/repo", revision: validRevision, infohashV2: "0x" + validInfohash)),
+            // Invalid revision (branch name instead of 40-hex commit SHA)
+            CloakMeshModel(id: "bad-rev", name: "Bad Rev", openface: .init(mirrorHost: "openface.co", repoId: "org/repo", revision: "main")),
+            // Mirror host with scheme / credentials / path
+            CloakMeshModel(id: "bad-host-scheme", name: "Bad Host", openface: .init(mirrorHost: "https://openface.co", repoId: "org/repo", revision: validRevision)),
+            CloakMeshModel(id: "bad-host-creds", name: "Bad Creds", openface: .init(mirrorHost: "user@openface.co", repoId: "org/repo", revision: validRevision)),
+            // Path traversal or absolute path in selectiveQuantInclude
+            CloakMeshModel(id: "bad-traversal", name: "Bad Glob", hardwareFit: .init(status: .fits, selectiveQuantInclude: "../secrets/*.gguf")),
+            CloakMeshModel(id: "bad-abs-glob", name: "Bad Abs", hardwareFit: .init(status: .fits, selectiveQuantInclude: "/Users/sean/models/*.gguf")),
+            // Local filesystem paths in desktopHardwareLabel or repoId
+            CloakMeshModel(id: "bad-home-path", name: "Bad Path", hardwareFit: .init(status: .fits, desktopHardwareLabel: "/home/alice/models")),
+            CloakMeshModel(id: "bad-win-path", name: "Bad Win", openface: .init(mirrorHost: "openface.co", repoId: "C:\\Users\\alice\\repo", revision: validRevision)),
+        ]
+        for bad in invalidModels {
+            #expect(throws: CloakCompanionValidationError.self) {
+                try bad.validateRedaction()
+            }
+        }
+    }
+
+    @Test("CloakMeshModel primaryBadge enforces safety-first precedence so security cautions and unapproved signers unconditionally outrank Loaded")
+    func cloakMeshModelSafetyBadgePrecedence() {
+        let rev = String(repeating: "a0", count: 20)
+
+        // Priority 1: caution_pickle / caution_python_code / caution_pickle_and_code ALWAYS outrank Loaded
+        for (audit, expectedLabel) in [
+            ("caution_pickle", "Caution: Pickle"),
+            ("caution_python_code", "Caution: Python"),
+            ("caution_pickle_and_code", "Caution: Pickle + Code"),
+        ] {
+            let loadedCaution = CloakMeshModel(
+                id: "m-\(audit)", name: "Risky Loaded Model", loaded: true, quant: "Q4_K_M",
+                openface: .init(mirrorHost: "openface.co", repoId: "org/repo", revision: rev, trustState: .verifiedWitness, securityAuditStatus: audit)
+            )
+            #expect(loadedCaution.primaryBadge.priority == 1)
+            #expect(loadedCaution.primaryBadge.label == expectedLabel)
+            #expect(loadedCaution.primaryBadge.tone == .warning)
+            #expect(loadedCaution.primaryBadge.symbol == "exclamationmark.triangle.fill")
+            let parts = loadedCaution.metadataParts(formattedSize: "16.4 GB", desktopShortLabel: "Mac")
+            #expect(parts.first == "Loaded")
+        }
+
+        // Priority 2: valid_unapproved_signer ALWAYS outranks Loaded
+        let loadedUnapproved = CloakMeshModel(
+            id: "m-unapproved", name: "Unapproved Loaded", loaded: true, quant: "Q5_K_M",
+            openface: .init(mirrorHost: "mirror.example", repoId: "org/repo", revision: rev, trustState: .validUnapprovedSigner, securityAuditStatus: "safe")
+        )
+        #expect(loadedUnapproved.primaryBadge.priority == 2)
+        #expect(loadedUnapproved.primaryBadge.label == "Unapproved · HTTPS")
+        #expect(loadedUnapproved.primaryBadge.tone == .warning)
+        #expect(loadedUnapproved.metadataParts(formattedSize: "14.2 GB").first == "Loaded")
+
+        // Priority 3: Loaded wins ONLY when safe & approved, keeping OpenFace v2 provenance in leading mono metadata
+        let loadedVerified = CloakMeshModel(
+            id: "m-loaded-safe", name: "Qwen 3.5 27B", loaded: true, quant: "Q4_K_M", contextWindow: 32_768, measuredTokPerSec: 46.8,
+            openface: .init(mirrorHost: "openface.co", repoId: "Qwen/Qwen3.5-27B", revision: rev, trustState: .verifiedWitness, signatureVersion: "v2", securityAuditStatus: "safe", sharingState: "active"),
+            hardwareFit: .init(status: .optimal, desktopHardwareLabel: "Apple Silicon · 64 GB")
+        )
+        #expect(loadedVerified.primaryBadge.priority == 3)
+        #expect(loadedVerified.primaryBadge.label == "Loaded")
+        #expect(loadedVerified.primaryBadge.tone == .success)
+        let loadedMeta = loadedVerified.metadataSummary(formattedSize: "16.4 GB", desktopShortLabel: "Mac")
+        #expect(loadedMeta.hasPrefix("OpenFace v2 · Q4_K_M · 16.4 GB · 46.8 tok/s · 32K ctx · Fits Mac (64 GB) · Seeding"))
+
+        // Priority 4: Unloaded verified OpenFace shows OpenFace Verified badge
+        let unloadedVerified = CloakMeshModel(
+            id: "m-unloaded-safe", name: "Llama 3.3", loaded: false,
+            openface: .init(mirrorHost: "openface.co", repoId: "meta/Llama", revision: rev, trustState: .verifiedWitness, swarmHealth: "endangered", seedCount: 2, securityAuditStatus: "safe")
+        )
+        #expect(unloadedVerified.primaryBadge.priority == 4)
+        #expect(unloadedVerified.primaryBadge.label == "OpenFace Verified")
+        #expect(unloadedVerified.metadataParts().contains("Endangered (2 seeds)"))
+
+        // Priority 5 & 6: Custom mirror and plain fallback
+        let customMirror = CloakMeshModel(
+            id: "m-custom", name: "Custom", loaded: false,
+            openface: .init(mirrorHost: "models.corp.example", repoId: "corp/model", revision: rev, trustState: .customMirror)
+        )
+        #expect(customMirror.primaryBadge.priority == 5)
+        #expect(customMirror.primaryBadge.label == "Custom Mirror")
+
+        let legacyFallback = CloakMeshModel(id: "m-legacy", name: "Legacy", family: "qwen", loaded: false)
+        #expect(legacyFallback.primaryBadge.priority == 6)
+        #expect(legacyFallback.primaryBadge.label == "qwen")
+    }
+
+    @Test("Phase 2A on-device copy avoids stale Inkling-only wording in shared core policies and help")
+    func phase2AOnDeviceCopyGeneralization() {
+        #expect(PrivacyShieldError.secretBlocked([.init(kind: "API Key")]).localizedDescription.contains("an on-device model"))
+        #expect(!AllowedConnectionsPolicy.localOnly.summary.contains("Inkling"))
+        #expect(!AllowedConnectionsPolicy.cloudAllowed.summary.contains("Inkling"))
+        #expect(!RegentQuickAction.newChat.subtitle(pendingRequestCount: 0).contains("Inkling"))
+        #expect(!RegentPrivacySubsystem.cloakLocalOnly.subtitle.contains("Inkling"))
+        #expect(RegentsWidgetSnapshot.signedOut.inklingStatusLabel == "On-Device AI")
+        for topic in [RegentHelpTopic.chat, .controlDeck, .signIn] {
+            #expect(!topic.subtitle.contains("Inkling"))
+            #expect(!topic.offlineNote.contains("Inkling"))
+        }
+    }
 }
 
 private final class MockCloakSSEURLProtocol: URLProtocol, @unchecked Sendable {

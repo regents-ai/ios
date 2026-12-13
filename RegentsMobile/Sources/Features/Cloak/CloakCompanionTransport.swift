@@ -1281,8 +1281,78 @@ final class CloakCompanionTransport {
         )
         activeRoute = .lan; lastWalletsSummaryWasAuthenticatedTLS = true; walletsSummary = summary; pendingApprovals = approvals
         remoteModels = customModels ?? [
-            CloakMeshModel(id: "qwen3.5-27b-q4", name: "Qwen 3.5 27B", family: "qwen", sizeBytes: 17_400_000_000, loaded: true, pinned: true, capabilities: ["tools", "reasoning"], quant: "Q4_K_M"),
-            CloakMeshModel(id: "llama3.3-70b-q4", name: "Llama 3.3 70B", family: "llama", sizeBytes: 42_500_000_000, loaded: false, pinned: false, capabilities: ["tools"], quant: "Q4_K_M"),
+            CloakMeshModel(
+                id: "qwen3.5-27b-q4",
+                name: "Qwen 3.5 27B",
+                family: "qwen",
+                sizeBytes: 17_400_000_000,
+                loaded: true,
+                pinned: true,
+                capabilities: ["tools", "reasoning"],
+                quant: "Q4_K_M",
+                contextWindow: 32_768,
+                commitSha: "9f8e7d6c5b4a32109f8e7d6c5b4a32109f8e7d6c",
+                verifiedChecks: ["ed25519_v2", "safetensors_audit"],
+                measuredTokPerSec: 46.8,
+                sourceKind: "openface",
+                openface: CloakOpenFaceProvenance(
+                    mirrorHost: "openface.co",
+                    repoId: "Qwen/Qwen3.5-27B-Instruct-GGUF",
+                    revision: "9f8e7d6c5b4a32109f8e7d6c5b4a32109f8e7d6c",
+                    trustState: .verifiedWitness,
+                    verifiedWitnessCount: 2,
+                    validSignatureCount: 2,
+                    signatureVersion: "v2",
+                    transport: "p2p_hybrid",
+                    swarmHealth: "healthy",
+                    seedCount: 14,
+                    securityAuditStatus: "safe",
+                    licenseSpdx: "Apache-2.0",
+                    sharingState: "active",
+                    artifactId: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                    infohashV2: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+                ),
+                hardwareFit: CloakDesktopHardwareFit(
+                    status: .optimal,
+                    recommendedQuant: "Q4_K_M",
+                    estimatedMemoryBytes: 19_200_000_000,
+                    desktopHardwareLabel: "Apple Silicon · 64 GB",
+                    selectiveQuantInclude: "*Q4_K_M*.gguf"
+                )
+            ),
+            CloakMeshModel(
+                id: "llama3.3-70b-q4",
+                name: "Llama 3.3 70B",
+                family: "llama",
+                sizeBytes: 42_500_000_000,
+                loaded: false,
+                pinned: false,
+                capabilities: ["tools"],
+                quant: "Q4_K_M",
+                contextWindow: 131_072,
+                sourceKind: "openface",
+                openface: CloakOpenFaceProvenance(
+                    mirrorHost: "openface.co",
+                    repoId: "meta-llama/Llama-3.3-70B-Instruct-GGUF",
+                    revision: "abcdef0123456789abcdef0123456789abcdef01",
+                    trustState: .publisherSigned,
+                    verifiedWitnessCount: 1,
+                    validSignatureCount: 1,
+                    signatureVersion: "v2",
+                    transport: "https",
+                    swarmHealth: "vulnerable",
+                    seedCount: 4,
+                    securityAuditStatus: "safe",
+                    licenseSpdx: "Llama-3.3",
+                    sharingState: "off"
+                ),
+                hardwareFit: CloakDesktopHardwareFit(
+                    status: .fits,
+                    recommendedQuant: "Q4_K_M",
+                    estimatedMemoryBytes: 46_000_000_000,
+                    desktopHardwareLabel: "Apple Silicon · 64 GB"
+                )
+            ),
         ]
         controlStatus = control ?? CloakRemoteControlStatus(
             platform: platform, deviceName: deviceName, securityProfile: summary.securityProfile, appsPaused: false, connectedAppCount: 2,

@@ -24,6 +24,7 @@ struct CloakControlDeckSheet: View {
     @State private var pendingConfirmAction: DangerousDesktopAction?
     @State private var confirmForceDisconnect = false
     @State private var disconnectErrorDetail = ""
+    @State private var inspectedMeshModel: CloakMeshModel?
 
     private enum DangerousDesktopAction: Identifiable {
         case lockLocalOnly, pauseApps, disconnectDesktop
@@ -107,6 +108,24 @@ struct CloakControlDeckSheet: View {
             .modelFolderImporter(isPresented: $showingFolderImporter, chat: chat)
             .modelDeleteConfirmation(target: $deleteWeightsTarget, chat: chat, includeInstalled: false)
             .regentFastSheet(item: $handoffReview, onDismiss: { handoffError = nil }) { reviewSheet($0) }
+            .regentFastSheet(item: $inspectedMeshModel) { remote in
+                let isSelected: Bool = {
+                    if case .cloakMac(let activeID) = chat.activeThread?.route { return activeID == remote.id }
+                    return false
+                }()
+                CloakMeshModelDetailSheet(
+                    model: remote,
+                    desktopName: cloak.pairedDeviceName,
+                    desktopPlatformLabel: cloak.pairedPlatform.label,
+                    isSelected: isSelected,
+                    onSelect: {
+                        guard let activeThread = chat.activeThread else { return }
+                        commandCount += 1
+                        chat.requestRouteChange(.cloakMac(modelName: remote.id), for: activeThread.id)
+                        router.showToast("Using \(remote.name) on \(cloak.pairedDeviceName).")
+                    }
+                )
+            }
             .alert("Cloak handoff", isPresented: Binding(get: { handoffError != nil && handoffReview == nil && !confirmForceDisconnect }, set: { if !$0 { handoffError = nil } })) { Button("OK") { handoffError = nil } } message: { Text(handoffError ?? "") }
             .alert("Laptop Unreachable", isPresented: $confirmForceDisconnect) {
                 Button("Remove from this iPhone anyway", role: .destructive) {
@@ -261,29 +280,103 @@ struct CloakControlDeckSheet: View {
                             HStack {
                                 Label("Use Auto (Hybrid Cascade)", systemImage: "sparkles.rectangle.stack.fill")
                                 Spacer()
-                                if activeThread.route.isHybridAuto { Image(systemName: "checkmark").foregroundStyle(.regentAccent) }
+                                if activeThread.route.isHybridAuto {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.regentAccent)
+                                        .accessibilityHidden(true)
+                                }
                             }
                         }
+                        .accessibilityAddTraits(activeThread.route.isHybridAuto ? .isSelected : [])
                         if !cloak.remoteModels.isEmpty {
                             ForEach(cloak.remoteModels.prefix(6)) { remote in
                                 let isSelected: Bool = {
                                     if case .cloakMac(let activeID) = activeThread.route { return activeID == remote.id }
                                     return false
                                 }()
-                                Button {
-                                    commandCount += 1
-                                    chat.requestRouteChange(.cloakMac(modelName: remote.id), for: activeThread.id)
-                                    router.showToast("Using \(remote.name) on \(mac.deviceName).")
-                                } label: {
-                                    HStack(spacing: RegentSpacing.xs) {
-                                        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                                            Text(remote.pinned ? "★ \(remote.name)" : remote.name).font(.regentMedium(14, relativeTo: .subheadline)).foregroundStyle(.regentText)
-                                            Text([remote.loaded ? "Loaded" : nil, remote.quant, remote.sizeBytes > 0 ? ByteFormatters.formatBytes(remote.sizeBytes) : nil].compactMap { $0 }.joined(separator: " · "))
-                                                .font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted)
+                                let badge = remote.primaryBadge
+                                let badgeColor: Color = switch badge.tone {
+                                case .warning: .regentWarning
+                                case .success: .regentSuccess
+                                case .muted: .regentTextMuted
+                                case .accent: chapter.key
+                                }
+                                let formattedSize = remote.sizeBytes > 0 ? ByteFormatters.formatBytes(remote.sizeBytes) : nil
+                                let meta = remote.metadataSummary(formattedSize: formattedSize, desktopShortLabel: cloak.pairedPlatform.shortLabel)
+                                HStack(spacing: RegentSpacing.xs) {
+                                    Button {
+                                        commandCount += 1
+                                        chat.requestRouteChange(.cloakMac(modelName: remote.id), for: activeThread.id)
+                                        router.showToast("Using \(remote.name) on \(mac.deviceName).")
+                                    } label: {
+                                        HStack(spacing: RegentSpacing.xs) {
+                                            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                                ViewThatFits(in: .horizontal) {
+                                                    HStack(spacing: RegentSpacing.xs) {
+                                                        Text(remote.pinned ? "★ \(remote.name)" : remote.name)
+                                                            .font(.regentMedium(14, relativeTo: .subheadline))
+                                                            .foregroundStyle(.regentText)
+                                                        if badge.priority <= 5 {
+                                                            HStack(spacing: RegentSpacing.xxxs) {
+                                                                if let symbol = badge.symbol {
+                                                                    Image(systemName: symbol)
+                                                                        .font(.regentIconMicroBold)
+                                                                        .accessibilityHidden(true)
+                                                                }
+                                                                Text(badge.label)
+                                                                    .font(.regentMono(10, relativeTo: .caption2))
+                                                            }
+                                                            .foregroundStyle(badgeColor)
+                                                        }
+                                                    }
+                                                    VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                                        Text(remote.pinned ? "★ \(remote.name)" : remote.name)
+                                                            .font(.regentMedium(14, relativeTo: .subheadline))
+                                                            .foregroundStyle(.regentText)
+                                                        if badge.priority <= 5 {
+                                                            HStack(spacing: RegentSpacing.xxxs) {
+                                                                if let symbol = badge.symbol {
+                                                                    Image(systemName: symbol)
+                                                                        .font(.regentIconMicroBold)
+                                                                        .accessibilityHidden(true)
+                                                                }
+                                                                Text(badge.label)
+                                                                    .font(.regentMono(10, relativeTo: .caption2))
+                                                            }
+                                                            .foregroundStyle(badgeColor)
+                                                        }
+                                                    }
+                                                }
+                                                Text(meta)
+                                                    .font(.regentMono(11, relativeTo: .caption2))
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(Color.regentTextMuted)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                            Spacer(minLength: RegentSpacing.xs)
+                                            if isSelected {
+                                                Image(systemName: "checkmark")
+                                                    .foregroundStyle(.regentAccent)
+                                                    .accessibilityHidden(true)
+                                            }
                                         }
-                                        Spacer()
-                                        if isSelected { Image(systemName: "checkmark").foregroundStyle(.regentAccent) }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
                                     }
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+                                    Button {
+                                        inspectedMeshModel = remote
+                                    } label: {
+                                        Image(systemName: "info.circle")
+                                            .font(.regentIconMedium)
+                                            .foregroundStyle(Color.regentTextMuted)
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Provenance and details for \(remote.name)")
                                 }
                             }
                         }

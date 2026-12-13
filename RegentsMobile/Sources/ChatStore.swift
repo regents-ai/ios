@@ -202,7 +202,7 @@ final class ChatStore {
             return false
         }
         if route.privacyBoundary.leavesDevice, let posture = networkMonitor?.posture, !posture.isOnline {
-            router?.errorMessage = "You’re offline. Switch to On-Device Inkling or reconnect to use \(route.shortProviderName)."
+            router?.errorMessage = "You’re offline. Switch to an on-device model or reconnect to use \(route.shortProviderName)."
             return false
         }
         return true
@@ -662,7 +662,7 @@ final class ChatStore {
         guard !claimed.isEmpty else { return }
         defer { for item in claimed { state.inFlightInboxIDs.remove(item.id) } }
 
-        let target = (activeThread?.messages.isEmpty == true && activeThread?.route.privacyBoundary.leavesDevice == false) ? activeThread! : createNewThread(route: .onDeviceInkling(effort: .medium))
+        let target = (activeThread?.messages.isEmpty == true && activeThread?.route.privacyBoundary.leavesDevice == false) ? activeThread! : createNewThread(route: preferredOnDeviceRoute(effort: .medium))
         router?.selectedTab = .chat; selectedThreadID = target.id
         let d = draft(for: target.id)
         for item in claimed {
@@ -691,7 +691,7 @@ final class ChatStore {
     @concurrent private static func readFileOffMain(at url: URL) async throws -> Data { let h = try FileHandle(forReadingFrom: url); defer { try? h.close() }; return try h.readToEnd() ?? Data() }
 
     func createNewThread(route: InferenceRoute? = nil, toolsEnabled: Bool = false) -> ChatThread {
-        let fallback: InferenceRoute = preferences.allowedConnections.allowsRemoteAI ? (activeThread?.route ?? .onDeviceInkling(effort: .medium)) : .onDeviceInkling(effort: .medium)
+        let fallback: InferenceRoute = preferences.allowedConnections.allowsRemoteAI ? (activeThread?.route ?? preferredOnDeviceRoute(effort: .medium)) : preferredOnDeviceRoute(effort: .medium)
         let thread = ChatThread(title: "New Chat", route: route ?? fallback, toolsEnabled: toolsEnabled, parameters: activeThread?.parameters ?? .balanced)
         insertAndSelect(thread); return thread
     }
@@ -836,7 +836,7 @@ final class ChatStore {
             if case .privateCloud = hybridCascadeDecision(for: thread.route) { return true }
             return false
         }()
-        if willEscalateToCloud && !attachments.isEmpty { router?.errorMessage = "Attachments stay on this device. Remove them or choose Inkling to send."; return }
+        if willEscalateToCloud && !attachments.isEmpty { router?.errorMessage = "Attachments stay on this device. Remove them or choose an on-device model to send."; return }
         thread.messages.append(ChatMessage(role: .user, text: trimmed, attachments: attachments))
         if thread.title == "New Chat" { thread.title = String((trimmed.isEmpty ? attachments.first?.name ?? "Attachment" : trimmed).prefix(42)) }
         dispatch(ProposedTurn(thread: thread, sourceID: threadID, clearsDraft: true))

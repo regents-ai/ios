@@ -51,7 +51,7 @@ public struct RegentsWidgetSnapshot: Codable, Sendable, Equatable {
     public static let signedOut = RegentsWidgetSnapshot(
         updatedAt: Date(), isSignedIn: false, hideBalances: false, smartAccountUSDC: nil,
         totalEcosystemUSDC: nil, waitingPaymentRequestCount: 0,
-        latestRequestSummary: nil, inklingInstalled: false, inklingStatusLabel: "Inkling 2 Mini"
+        latestRequestSummary: nil, inklingInstalled: false, inklingStatusLabel: "On-Device AI"
     )
 
     public var displayBalanceText: String {

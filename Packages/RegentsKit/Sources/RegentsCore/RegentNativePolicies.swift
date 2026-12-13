@@ -35,7 +35,7 @@ public enum RegentQuickAction: String, CaseIterable, Sendable, Equatable {
 
     public func subtitle(pendingRequestCount: Int) -> String {
         switch self {
-        case .newChat: "On-device Inkling 2 Mini"
+        case .newChat: "On-device private model"
         case .sendUSDC: "Gasless Smart Account transfer"
         case .pendingRequests: pendingRequestCount > 0 ? "\(pendingRequestCount) awaiting your signature" : "Review Base USDC requests"
         case .macScreenshots: "Search paired Cloak folders"

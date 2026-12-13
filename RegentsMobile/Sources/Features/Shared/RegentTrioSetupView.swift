@@ -15,7 +15,7 @@ struct RegentTrioSetupCard: View {
     var compact: Bool = false
 
     private var phoneReady: Bool {
-        wallet.isSignedIn || chat.modelInstallState.isInstalled
+        wallet.isSignedIn || chat.hasAnyOnDeviceModelInstalled
     }
 
     private var desktopPaired: Bool {
@@ -163,7 +163,7 @@ struct RegentTrioConnectSheet: View {
     @Environment(\.regentChapter) private var chapter
 
     private var phoneReady: Bool {
-        wallet.isSignedIn || chat.modelInstallState.isInstalled
+        wallet.isSignedIn || chat.hasAnyOnDeviceModelInstalled
     }
 
     private var desktopPaired: Bool {
@@ -350,9 +350,9 @@ struct RegentTrioConnectSheet: View {
                     title: wallet.isSignedIn
                         ? "Signed in · \(wallet.session?.smartAccountAddress?.shortDisplay ?? "Base Ready")"
                         : "Using offline / guest mode",
-                    detail: chat.modelInstallState.isInstalled
-                        ? "Inkling 2 Mini is installed on-device for 100% offline Airplane Mode chat."
-                        : "You can chat offline anytime by downloading Inkling 2 Mini in Control Deck (8 GB+ iPhone, 13 GB free).",
+                    detail: chat.hasAnyOnDeviceModelInstalled
+                        ? "An on-device model is installed for 100% offline Airplane Mode chat."
+                        : "You can chat offline anytime by downloading Nanbeige 4.3 3B (3.20 GB) or Inkling 2 Mini in Models or Control Deck.",
                     connected: phoneReady
                 )
                 HStack(spacing: RegentSpacing.sm) {
@@ -364,8 +364,8 @@ struct RegentTrioConnectSheet: View {
                         .buttonStyle(.borderedProminent)
                         .tint(chapter.key)
                     }
-                    if !chat.modelInstallState.isInstalled {
-                        Button("Download Inkling") {
+                    if !chat.hasAnyOnDeviceModelInstalled {
+                        Button("Get On-Device Model") {
                             dismiss()
                             router.present(.controlDeck)
                         }

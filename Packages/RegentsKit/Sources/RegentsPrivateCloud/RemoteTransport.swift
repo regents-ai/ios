@@ -33,7 +33,7 @@ public enum RemoteTransportError: Error, LocalizedError, Sendable, Equatable {
         case .insecureScheme: "Only HTTPS connections are allowed for private remote models."
         case .nonHTTPResponse: "The remote server did not return an HTTP response."
         case .responseTooLarge: "The remote response exceeded the safety size limit."
-        case .offline: "You’re offline. Switch to On-Device Inkling or reconnect to use Private Cloud."
+        case .offline: "You’re offline. Switch to an on-device model or reconnect to use Private Cloud."
         case .unreachable(let detail): "Connection failed: \(detail)"
         }
     }

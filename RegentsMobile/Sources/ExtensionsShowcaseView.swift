@@ -20,8 +20,8 @@ struct ExtensionsShowcaseSheet: View {
                     mediumWidgetCard(snapshot: .placeholder).dynamicTypeSize(...DynamicTypeSize.xxLarge)
 
                     Text("Dynamic Island & Lock Screen Live Activities").regentEyebrowStyle(13)
-                    liveActivityCard(symbol: "cpu.fill", title: "Inkling 2 Mini", subtitle: "Downloading weights privately",
-                                     progress: 0.44, metric: "4.20 GB / 9.45 GB", badge: "44%", accent: RegentChapter.lilac.key)
+                    liveActivityCard(symbol: "cpu.fill", title: "Nanbeige 4.3 3B", subtitle: "Downloading weights privately",
+                                     progress: 0.44, metric: "1.41 GB / 3.20 GB", badge: "44%", accent: RegentChapter.lilac.key)
                     liveActivityCard(symbol: "arrow.left.arrow.right.circle.fill", title: "Add Money · Base", subtitle: "Coinbase purchase settling",
                                      progress: 0.78, metric: "$250.00 USDC", badge: "Settling", accent: RegentChapter.lime.key)
 
@@ -78,7 +78,7 @@ struct ExtensionsShowcaseSheet: View {
                     Text(snapshot.latestRequestSummary ?? "All caught up").font(.regentBody(11, relativeTo: .caption2)).foregroundStyle(RegentChapter.coral.key).lineLimit(2)
                 }.padding(RegentSpacing.xs).frame(maxWidth: .infinity, alignment: .leading).background(Color.regentBg, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
 
-                HStack(spacing: RegentSpacing.xxs) { Image(systemName: "sparkles").font(.regentIconMicroBold); Text("Ask Inkling").font(.regentSemiBold(11, relativeTo: .caption2)) }
+                HStack(spacing: RegentSpacing.xxs) { Image(systemName: "sparkles").font(.regentIconMicroBold); Text("Ask Local AI").font(.regentSemiBold(11, relativeTo: .caption2)) }
                     .foregroundStyle(Color.regentOnChrome).frame(maxWidth: .infinity).padding(.vertical, RegentSpacing.xs).background(RegentChapter.lilac.key, in: Capsule())
             }.frame(width: 128)
         }.frame(minHeight: 148).regentCard(padding: RegentSpacing.cardInset)
@@ -107,7 +107,7 @@ struct ExtensionsShowcaseSheet: View {
 
     private var shareCardPreview: some View {
         VStack(alignment: .leading, spacing: RegentSpacing.sm) {
-            HStack(spacing: RegentSpacing.xxs) { Image(systemName: "lock.shield.fill").font(.regentIconMicroBold); Text("Private · On-Device Inkling").font(.regentSemiBold(11, relativeTo: .caption2)) }
+            HStack(spacing: RegentSpacing.xxs) { Image(systemName: "lock.shield.fill").font(.regentIconMicroBold); Text("Private · On-Device AI").font(.regentSemiBold(11, relativeTo: .caption2)) }
                 .foregroundStyle(Color.regentSuccess).padding(.horizontal, RegentSpacing.compact).padding(.vertical, RegentSpacing.xxs).background(Color.regentTintFill(Color.regentSuccess), in: Capsule())
             VStack(alignment: .leading, spacing: RegentSpacing.xxs) {
                 Label("quarterly-treasury-memo.pdf", systemImage: "doc.text").font(.regentSemiBold(14, relativeTo: .subheadline)).foregroundStyle(Color.regentChrome)

@@ -64,7 +64,7 @@ public enum InklingHardwareGate {
         guard physicalMemoryBytes >= minimumPhysicalMemoryBytes else {
             return .unsupported(
                 reason: String(
-                    format: "On-device Inkling 2 Mini requires an 8 GB+ iPhone (this device reports %.1f GB RAM). Use Venice Private/TEE or Boundless MPP instead.",
+                    format: "On-device models require an 8 GB+ iPhone (this device reports %.1f GB RAM). Use Venice Private/TEE or Boundless MPP instead.",
                     gb
                 ),
                 physicalMemoryGB: gb

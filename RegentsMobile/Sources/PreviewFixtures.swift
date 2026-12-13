@@ -516,7 +516,72 @@ enum PreviewFixtures {
             updatedAt: summary.generatedAt
         )
         let models = [
-            CloakMeshModel(id: longModelID, name: longModelID, family: "qwen", sizeBytes: 142_800_000_000, loaded: true, pinned: true, capabilities: ["tools", "reasoning"], quant: "Q4_K_M_XL")
+            CloakMeshModel(
+                id: longModelID,
+                name: longModelID,
+                family: "qwen",
+                sizeBytes: 142_800_000_000,
+                loaded: true,
+                pinned: true,
+                capabilities: ["tools", "reasoning"],
+                quant: "Q4_K_M_XL",
+                contextWindow: 262_144,
+                commitSha: "11223344556677889900aabbccddeeff00112233",
+                verifiedChecks: ["ed25519_v2"],
+                measuredTokPerSec: 142.8,
+                sourceKind: "openface",
+                openface: CloakOpenFaceProvenance(
+                    mirrorHost: "openface.co",
+                    repoId: "mlx-community/Qwen3-235B-A22B-Instruct-2507-LookAtMyQuant-4bit-DWQ",
+                    revision: "11223344556677889900aabbccddeeff00112233",
+                    trustState: .verifiedWitness,
+                    verifiedWitnessCount: 3,
+                    validSignatureCount: 3,
+                    signatureVersion: "v2",
+                    transport: "p2p_hybrid",
+                    swarmHealth: "endangered",
+                    seedCount: 2,
+                    securityAuditStatus: "caution_pickle_and_code",
+                    licenseSpdx: "Apache-2.0",
+                    sharingState: "active",
+                    artifactId: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    infohashV2: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                ),
+                hardwareFit: CloakDesktopHardwareFit(
+                    status: .tight,
+                    recommendedQuant: "Q4_K_M_XL",
+                    estimatedMemoryBytes: 120_000_000_000,
+                    desktopHardwareLabel: "Apple Silicon M4 Max · 128 GB",
+                    selectiveQuantInclude: "weights/*Q4_K_M_XL*.safetensors"
+                )
+            ),
+            CloakMeshModel(
+                id: "community-custom-checkpoint",
+                name: "Đặng Thị Ngọc Hân · Community Checkpoint (Benachrichtigungseinstellungen)",
+                family: "mistral",
+                sizeBytes: 14_200_000_000,
+                loaded: true,
+                pinned: false,
+                capabilities: ["tools"],
+                quant: "Q5_K_M",
+                sourceKind: "openface",
+                openface: CloakOpenFaceProvenance(
+                    mirrorHost: "mirror.community.example",
+                    repoId: "community/custom-checkpoint-gguf",
+                    revision: "aabbccddeeff00112233445566778899aabbccdd",
+                    trustState: .validUnapprovedSigner,
+                    verifiedWitnessCount: 0,
+                    validSignatureCount: 1,
+                    signatureVersion: "v2",
+                    transport: "https",
+                    securityAuditStatus: "safe",
+                    sharingState: "pausedByPolicy"
+                ),
+                hardwareFit: CloakDesktopHardwareFit(
+                    status: .tooLarge,
+                    desktopHardwareLabel: "RTX 4060 · 8 GB"
+                )
+            ),
         ]
         cloak.transport.seedPreviewCompanion(deviceName: longDevice, platform: .macos, summary: summary, approvals: [approval], control: control, remoteModels: models, darkbloomHistory: worstDarkbloomHistory)
         if applyNavigation { routeForPreview(mode: mode, router: router, preferences: preferences, wallet: wallet, onAppLock: onAppLock) }
@@ -615,7 +680,41 @@ enum PreviewFixtures {
             darkbloom: oneDarkbloom,
             updatedAt: summary.generatedAt
         )
-        cloak.transport.seedPreviewCompanion(deviceName: "Mac", platform: .macos, summary: summary, approvals: [], control: control)
+        let oneModel = CloakMeshModel(
+            id: "qwen-solo",
+            name: "Qwen Solo",
+            family: "qwen",
+            sizeBytes: 7_500_000_000,
+            loaded: true,
+            pinned: true,
+            capabilities: ["tools"],
+            quant: "Q4_K_M",
+            contextWindow: 32_768,
+            measuredTokPerSec: 31.2,
+            sourceKind: "openface",
+            openface: CloakOpenFaceProvenance(
+                mirrorHost: "openface.co",
+                repoId: "Qwen/Qwen-Solo-GGUF",
+                revision: "0123456789abcdef0123456789abcdef01234567",
+                trustState: .verifiedWitness,
+                verifiedWitnessCount: 1,
+                validSignatureCount: 1,
+                signatureVersion: "v2",
+                transport: "p2p_hybrid",
+                swarmHealth: "endangered",
+                seedCount: 1,
+                securityAuditStatus: "safe",
+                licenseSpdx: "MIT",
+                sharingState: "active"
+            ),
+            hardwareFit: CloakDesktopHardwareFit(
+                status: .optimal,
+                recommendedQuant: "Q4_K_M",
+                estimatedMemoryBytes: 8_000_000_000,
+                desktopHardwareLabel: "Apple Silicon · 24 GB"
+            )
+        )
+        cloak.transport.seedPreviewCompanion(deviceName: "Mac", platform: .macos, summary: summary, approvals: [], control: control, remoteModels: [oneModel])
         if applyNavigation { routeForPreview(mode: mode, router: router, preferences: preferences, wallet: wallet, onAppLock: onAppLock) }
     }
 
