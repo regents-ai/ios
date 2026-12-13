@@ -13,6 +13,7 @@ public enum InklingEngineError: Error, LocalizedError, Sendable, Equatable {
     case tokenizerLoadFailed(String)
     case thermalThrottled
     case memoryPressure
+    case modelUpdating
 
     public var errorDescription: String? {
         switch self {
@@ -23,6 +24,7 @@ public enum InklingEngineError: Error, LocalizedError, Sendable, Equatable {
         case .tokenizerLoadFailed(let detail): "Failed to load Inkling tokenizer: \(detail)"
         case .thermalThrottled: "Paused on-device Inkling because this iPhone reached critical temperature. Let it cool down before continuing."
         case .memoryPressure: "Stopped on-device generation to preserve iPhone memory headroom."
+        case .modelUpdating: "On-device model files are being updated. Try again in a moment."
         }
     }
 }
@@ -101,6 +103,9 @@ public actor InklingEngine {
     private var maxGlobalKVLen: Int = 2048
     private var generationAbortError: InklingEngineError?
     private var pendingKVCacheClear = false
+    private var storageUpdateLockCount = 0
+    private var activeGenerationIDs: Set<UUID> = []
+    private var generationWaiters: [CheckedContinuation<Void, Never>] = []
 
     #if !targetEnvironment(simulator)
     private enum LoadedModel {
@@ -261,6 +266,9 @@ public actor InklingEngine {
     /// Loads `Inkling2Model` and `AutoTokenizer` eagerly (Warm Up) or lazily before first turn.
     public func prepare(modelDirectory: URL) async throws {
         ensureThermalMonitor()
+        guard storageUpdateLockCount == 0 else {
+            throw InklingEngineError.modelUpdating
+        }
         guard ProcessInfo.processInfo.thermalState != .critical else {
             unload()
             throw InklingEngineError.thermalThrottled
@@ -279,10 +287,16 @@ public actor InklingEngine {
                 try Task.checkCancellation()
             }
         }
+        guard storageUpdateLockCount == 0 else {
+            throw InklingEngineError.modelUpdating
+        }
         // Prevent double-loading 4+ GB weights while a previously cancelled detached loader is still unwinding.
         if let pendingCleanup = detachedLoaderCleanupTask {
             await pendingCleanup.value
             try Task.checkCancellation()
+        }
+        guard storageUpdateLockCount == 0 else {
+            throw InklingEngineError.modelUpdating
         }
         if loadedDirectory == modelDirectory, isLoaded() {
             scheduleIdleUnload()
@@ -299,12 +313,17 @@ public actor InklingEngine {
             do {
                 try await loadWeights(modelDirectory: modelDirectory)
                 if loadID == id {
+                    guard storageUpdateLockCount == 0 else {
+                        discardWeights()
+                        throw InklingEngineError.modelUpdating
+                    }
                     loadedDirectory = modelDirectory
                     snapshot.phase = .ready
                 }
             } catch {
                 if loadID == id {
-                    snapshot.phase = error is CancellationError ? .unloaded : .failed(error.localizedDescription)
+                    let isCancelledOrUpdating = error is CancellationError || (error as? InklingEngineError) == .modelUpdating
+                    snapshot.phase = isCancelledOrUpdating ? .unloaded : .failed(error.localizedDescription)
                     finishLoad()
                 }
                 throw error
@@ -343,6 +362,7 @@ public actor InklingEngine {
         let start = ProcessInfo.processInfo.systemUptime
         try await Task.sleep(for: .milliseconds(150))
         try Task.checkCancellation()
+        guard storageUpdateLockCount == 0 else { throw InklingEngineError.modelUpdating }
         simulatorLoaded = true
         snapshot.loadDurationSeconds = ProcessInfo.processInfo.systemUptime - start
         #else
@@ -404,9 +424,45 @@ public actor InklingEngine {
             Task { await self.trackDetachedLoaderCleanup(modelLoader) }
         }
         try Task.checkCancellation()
+        guard storageUpdateLockCount == 0 else {
+            MLX.Memory.clearCache()
+            throw InklingEngineError.modelUpdating
+        }
         tokenizer = loadedTokenizer; model = loadedModelBox.value
         snapshot.loadDurationSeconds = ProcessInfo.processInfo.systemUptime - loadStart
         #endif
+    }
+
+    /// Cancels active generation and weight loading, waits for unwinding to complete, unloads weights from RAM,
+    /// and prevents reloading until `endStorageUpdate()` is called.
+    public func beginStorageUpdate() async {
+        storageUpdateLockCount += 1
+        idleUnload?.cancel()
+        idleUnload = nil
+        snapshot.generationID = nil
+        generationAbortError = nil
+        loadTask?.cancel()
+
+        while !activeGenerationIDs.isEmpty {
+            await withCheckedContinuation { continuation in
+                generationWaiters.append(continuation)
+            }
+        }
+        while let pendingLoad = loadTask {
+            pendingLoad.cancel()
+            _ = try? await pendingLoad.value
+        }
+        #if !targetEnvironment(simulator)
+        while let pendingCleanup = detachedLoaderCleanupTask {
+            await pendingCleanup.value
+        }
+        #endif
+        unload()
+    }
+
+    /// Releases a storage-update lock acquired by `beginStorageUpdate()`.
+    public func endStorageUpdate() {
+        storageUpdateLockCount = max(0, storageUpdateLockCount - 1)
     }
 
     #if !targetEnvironment(simulator)
@@ -485,6 +541,11 @@ public actor InklingEngine {
     }
 
     private func finishGenerationState(id: UUID, completed: Bool) {
+        if activeGenerationIDs.remove(id) != nil, activeGenerationIDs.isEmpty {
+            let waiters = generationWaiters
+            generationWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
         guard snapshot.generationID == id else { return }
         if !completed || pendingKVCacheClear {
             pendingKVCacheClear = false
@@ -527,6 +588,8 @@ public actor InklingEngine {
         continuation: AsyncThrowingStream<StreamEvent, Error>.Continuation
     ) async throws {
         try Task.checkCancellation()
+        guard storageUpdateLockCount == 0 else { throw InklingEngineError.modelUpdating }
+        activeGenerationIDs.insert(generationID)
         generationAbortError = nil
         pendingKVCacheClear = false
         snapshot.generationID = generationID; snapshot.lastTTFTSeconds = nil; snapshot.lastTokensPerSecond = nil

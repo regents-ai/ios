@@ -537,18 +537,15 @@ struct RegentsInklingTests {
             networkPostureProvider: { cellularPosture }
         )
 
-        // 1. User chooses "Wait for Wi-Fi" -> zero network requests, checkpoint intact, paused state reflects saved bytes.
+        // 1. User chooses "Wait for Wi-Fi" -> zero network requests, checkpoint intact, unified .waitingForWiFi state.
         await manager.waitForWiFi()
         #expect(requestCount.withLock { $0 } == 0)
         #expect(FileManager.default.fileExists(atPath: partURL.path))
         #expect(FileManager.default.fileExists(atPath: sidecarURL.path))
         #expect(try Data(contentsOf: partURL) == originalPart)
         #expect(try Data(contentsOf: sidecarURL) == originalSidecar)
-        if case .paused(let savedBytes, _) = await manager.currentState() {
-            #expect(savedBytes == seededPlan.totalCompletedBytes)
-        } else {
-            Issue.record("Expected .paused state preserving saved parallel bytes under Wait for Wi-Fi")
-        }
+        #expect(await manager.currentState() == .waitingForWiFi)
+        #expect(storage.partialParallelCheckpointBytes() == seededPlan.totalCompletedBytes)
 
         // 2. Calling default startDownload() (.wifiOnly) on cellular MUST still issue zero requests and keep checkpoint intact.
         await manager.startDownload()
@@ -558,10 +555,15 @@ struct RegentsInklingTests {
         #expect(FileManager.default.fileExists(atPath: sidecarURL.path))
         #expect(try Data(contentsOf: partURL) == originalPart)
         #expect(try Data(contentsOf: sidecarURL) == originalSidecar)
+        #expect(await manager.currentState() == .waitingForWiFi)
+        #expect(storage.partialParallelCheckpointBytes() == seededPlan.totalCompletedBytes)
+
+        // 3. Cancelling Wi-Fi wait surfaces the preserved paused bytes cleanly.
+        await manager.pauseDownload()
         if case .paused(let savedBytes, _) = await manager.currentState() {
             #expect(savedBytes == seededPlan.totalCompletedBytes)
         } else {
-            Issue.record("Expected .paused state after default wifiOnly startDownload on cellular")
+            Issue.record("Expected .paused state preserving saved parallel bytes after cancelling Wait for Wi-Fi")
         }
     }
 

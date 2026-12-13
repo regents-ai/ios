@@ -82,6 +82,7 @@ final class ChatStore {
         var catalogRefreshTask: Task<Void, Never>?
         var inFlightInboxIDs: Set<UUID> = []
         var hasExplicitLocalMemoryMutation = false
+        var localModelSwapCount = 0
     }
 
     let preferences: RegentPreferences, hardwareStatus: InklingHardwareStatus, inklingEngine = InklingEngine(), modelManager: InklingModelManager, nanbeigeModelManager: InklingModelManager
@@ -383,17 +384,57 @@ final class ChatStore {
         let target = modelID ?? activeThread?.route.onDeviceModelID ?? preferredInstalledOnDeviceModel
         let mgr = manager(for: target)
         await runModelOp(preview: { self.engineSnapshot.phase = .ready; self.engineSnapshot.footprintCurrentGB = target == .nanbeige43_3B ? 3.55 : 4.28 }) {
+            guard state.localModelSwapCount == 0 else { throw InklingEngineError.modelUpdating }
             try await inklingEngine.prepare(modelDirectory: mgr.storage.modelDirectory)
             return "\(target.displayName) loaded into RAM."
         }
     }
     func ejectLocalModel() async { await runModelOp(preview: { self.engineSnapshot.phase = .unloaded; self.engineSnapshot.footprintCurrentGB = 0.21; self.engineSnapshot.kvCacheTokens = 0; self.engineSnapshot.lastTokensPerSecond = nil; self.engineSnapshot.coldExpertHitRate = nil }) { stopStreaming(); await inklingEngine.unload(); return "Ejected on-device model from RAM." } }
     func clearLocalKVCache() async { await runModelOp(preview: { self.engineSnapshot.kvCacheTokens = 0 }) { await inklingEngine.clearKVCache(); return "Cleared KV prefix cache." } }
+    private func beginLocalModelSwap() async {
+        state.localModelSwapCount += 1
+        stopStreaming()
+        await inklingEngine.beginStorageUpdate()
+    }
+    private func endLocalModelSwap() async {
+        await inklingEngine.endStorageUpdate()
+        state.localModelSwapCount = max(0, state.localModelSwapCount - 1)
+    }
     func importLocalCheckpointFolder(_ folderURL: URL, for modelID: OnDeviceModelID? = nil) async {
         await runModelOp {
             let target = modelID ?? InklingCheckpointSpec.detectModelID(in: folderURL)
-            try await manager(for: target).importLocalDirectory(from: folderURL)
+            let engine = inklingEngine
+            try await manager(for: target).importLocalDirectory(
+                from: folderURL,
+                beforeSwap: { [weak self] in
+                    if let self {
+                        await self.beginLocalModelSwap()
+                    } else {
+                        await engine.beginStorageUpdate()
+                    }
+                },
+                afterSwap: { [weak self] in
+                    if let self {
+                        await self.endLocalModelSwap()
+                    } else {
+                        await engine.endStorageUpdate()
+                    }
+                }
+            )
             return "Imported and verified \(target.displayName)."
+        }
+    }
+    func deleteLocalModel(_ target: OnDeviceModelID) async {
+        await runModelOp {
+            await beginLocalModelSwap()
+            do {
+                try await manager(for: target).deleteModel()
+                await endLocalModelSwap()
+                return "Deleted \(target.displayName) weights."
+            } catch {
+                await endLocalModelSwap()
+                throw error
+            }
         }
     }
     func verifyInstalledCheckpoint(for target: OnDeviceModelID) async {
@@ -1107,9 +1148,11 @@ final class ChatStore {
     private func makeInferenceStream(threadID: UUID, messageID: UUID, route: InferenceRoute, messages: [ChatMessage], tools: [RegentsToolSpec], parameters: InferenceParameters, onRequestSent: @escaping @Sendable () async -> Void) async throws -> AsyncThrowingStream<StreamEvent, any Error> {
         switch route {
         case .onDeviceNanbeige(let effort):
+            guard state.localModelSwapCount == 0 else { throw InklingEngineError.modelUpdating }
             let dir = nanbeigeModelManager.storage.modelDirectory
             return inklingEngine.streamChat(threadID: threadID, generationID: messageID, messages: messages, effort: effort, tools: tools, modelDirectory: dir, parameters: parameters)
         case .hybridAuto(let effort, _):
+            guard state.localModelSwapCount == 0 else { throw InklingEngineError.modelUpdating }
             let target = preferredInstalledOnDeviceModel
             let dir = manager(for: target).storage.modelDirectory
             if target == .inkling2Mini {
@@ -1119,6 +1162,7 @@ final class ChatStore {
             }
             return inklingEngine.streamChat(threadID: threadID, generationID: messageID, messages: messages, effort: effort, tools: tools, modelDirectory: dir, parameters: parameters)
         case .onDeviceInkling(let effort):
+            guard state.localModelSwapCount == 0 else { throw InklingEngineError.modelUpdating }
             let dir = modelManager.storage.modelDirectory
             #if compiler(>=6.4) && canImport(FoundationModels)
             if #available(iOS 27.0, *), tools.isEmpty, let s = InklingLanguageModel(engine: inklingEngine, modelDirectory: dir, threadID: threadID, effort: effort, parameters: parameters).chatStream(messages: messages, generationID: messageID) { return s }
