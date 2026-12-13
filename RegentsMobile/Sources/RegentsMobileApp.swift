@@ -381,14 +381,9 @@ final class RegentsAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
         guard let model = appModel else { completionHandler(); return }; backgroundHandlers[identifier] = completionHandler
         Task { [weak self] in
-            if identifier.contains("nanbeige") {
-                await model.chat.nanbeigeModelManager.registerBackgroundEventsCompletionHandler(identifier: identifier) { [weak self] in
-                    Task { @MainActor [weak self] in self?.backgroundHandlers.removeValue(forKey: identifier)?() }
-                }
-            } else {
-                await model.chat.modelManager.registerBackgroundEventsCompletionHandler(identifier: identifier) { [weak self] in
-                    Task { @MainActor [weak self] in self?.backgroundHandlers.removeValue(forKey: identifier)?() }
-                }
+            let manager = identifier.contains("nanbeige") ? model.chat.nanbeigeModelManager : model.chat.modelManager
+            await manager.registerBackgroundEventsCompletionHandler(identifier: identifier) { [weak self] in
+                Task { @MainActor [weak self] in self?.backgroundHandlers.removeValue(forKey: identifier)?() }
             }
         }
     }

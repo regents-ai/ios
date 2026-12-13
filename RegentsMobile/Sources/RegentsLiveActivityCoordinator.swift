@@ -4,6 +4,10 @@ import RegentsCore
 import RegentsInkling
 import WidgetKit
 
+private extension InklingDownloadProgress {
+    var percent: Int { Int((fractionCompleted * 100).rounded()) }
+}
+
 private actor WidgetSnapshotWriter {
     static let shared = WidgetSnapshotWriter()
     private var latestSeq: UInt64 = 0
@@ -62,7 +66,8 @@ final class RegentsLiveActivityCoordinator {
             ? chat.nanbeigeInstallState : chat.modelInstallState
         let activeState = chat.pendingModelTransfer.map { chat.installState(for: $0) } ?? fallback
         let inklingLabel: String = switch activeState {
-        case .installed: "On-Device Ready"; case .downloading(let p): "Downloading \(Int((p.fractionCompleted * 100).rounded()))%"
+        case .installed: "On-Device Ready"
+        case .downloading(let progress): "Downloading \(progress.percent)%"
         case .verifying(_, let done, let total): "Verifying \(done)/\(total)"; case .paused: "Download Paused"
         case .waitingForWiFi: "Waiting for Wi-Fi"
         case .checkingManifest: "Checking Weights"; case .failed: "Model needs attention"; case .notInstalled: "Weights Required"
@@ -82,49 +87,49 @@ final class RegentsLiveActivityCoordinator {
 
     func syncModelDownloadActivity(state: InklingModelInstallState) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        func show(_ content: RegentsLiveActivityAttributes.ContentState) {
+            upsert(kind: .modelDownload, title: "On-device model", deepLinkURL: "regentsmobile://chat", state: content)
+        }
+
+        func finish(_ content: RegentsLiveActivityAttributes.ContentState, after seconds: TimeInterval) {
+            guard let id = activeActivity(for: .modelDownload)?.id else { return }
+            lastDownloadPercent = -1
+            endActivity(id: id, state: content, dismissAfterSeconds: seconds)
+        }
+
         switch state {
         case .downloading(let progress):
-            let pct = Int((min(max(progress.fractionCompleted, 0), 1) * 100).rounded()), now = Date()
+            let pct = progress.percent, now = Date()
             if activeActivity(for: .modelDownload) != nil, abs(pct - lastDownloadPercent) < 2, now.timeIntervalSince(lastDownloadUpdateAt) < 1.5 { return }
-            lastDownloadPercent = pct; lastDownloadUpdateAt = now
-            upsert(kind: .modelDownload, title: "On-device model", deepLinkURL: "regentsmobile://chat",
-                   state: .init(subtitle: "Downloading weights privately", progress: min(max(progress.fractionCompleted, 0.02), 0.99),
-                                metricText: "\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes))",
-                                badgeText: "\(pct)%", isComplete: false, isFailed: false))
+            lastDownloadPercent = pct
+            lastDownloadUpdateAt = now
+            show(.init(subtitle: "Downloading weights privately", progress: min(max(progress.fractionCompleted, 0.02), 0.99),
+                       metricText: "\(ByteFormatters.formatBytes(progress.downloadedBytes)) / \(ByteFormatters.formatBytes(progress.totalBytes))",
+                       badgeText: "\(pct)%", isComplete: false, isFailed: false))
         case .verifying(_, let done, let total):
             let frac = total > 0 ? Double(done) / Double(total) : 0.95
-            upsert(kind: .modelDownload, title: "On-device model", deepLinkURL: "regentsmobile://chat",
-                   state: .init(subtitle: "Verifying SHA-256 checksums", progress: min(max(frac, 0.05), 0.99),
-                                metricText: "\(done) / \(total) files", badgeText: "Verify", isComplete: false, isFailed: false))
+            show(.init(subtitle: "Verifying SHA-256 checksums", progress: min(max(frac, 0.05), 0.99),
+                       metricText: "\(done) / \(total) files", badgeText: "Verify", isComplete: false, isFailed: false))
         case .installed(let totalBytes, _):
-            guard let id = activeActivity(for: .modelDownload)?.id else { return }
-            lastDownloadPercent = -1
-            endActivity(id: id, state: .init(subtitle: "Ready for offline chat", progress: 1.0,
-                                             metricText: ByteFormatters.formatBytes(totalBytes), badgeText: "Ready", isComplete: true, isFailed: false), dismissAfterSeconds: 20)
+            finish(.init(subtitle: "Ready for offline chat", progress: 1.0, metricText: ByteFormatters.formatBytes(totalBytes),
+                         badgeText: "Ready", isComplete: true, isFailed: false), after: 20)
         case .paused(let bytes, let total):
-            guard let id = activeActivity(for: .modelDownload)?.id else { return }
-            lastDownloadPercent = -1
             let frac = total > 0 ? Double(bytes) / Double(total) : 0
-            endActivity(id: id, state: .init(subtitle: "Download paused", progress: min(max(frac, 0), 1),
-                                             metricText: "\(ByteFormatters.formatBytes(bytes)) saved", badgeText: "Paused", isComplete: false, isFailed: false), dismissAfterSeconds: 12)
+            finish(.init(subtitle: "Download paused", progress: min(max(frac, 0), 1), metricText: "\(ByteFormatters.formatBytes(bytes)) saved",
+                         badgeText: "Paused", isComplete: false, isFailed: false), after: 12)
         case .waitingForWiFi:
-            guard let id = activeActivity(for: .modelDownload)?.id else { return }
-            lastDownloadPercent = -1
-            endActivity(id: id, state: .init(subtitle: "Waiting for Wi-Fi", progress: 0,
-                                             metricText: "Paused on cellular", badgeText: "Wi-Fi", isComplete: false, isFailed: false), dismissAfterSeconds: 12)
+            finish(.init(subtitle: "Waiting for Wi-Fi", progress: 0, metricText: "Paused on cellular",
+                         badgeText: "Wi-Fi", isComplete: false, isFailed: false), after: 12)
         case .failed:
-            guard let id = activeActivity(for: .modelDownload)?.id else { return }
-            lastDownloadPercent = -1
-            endActivity(id: id, state: .init(subtitle: "Model needs attention", progress: 0,
-                                             metricText: "Open Settings to retry", badgeText: "Retry", isComplete: false, isFailed: true), dismissAfterSeconds: 15)
+            finish(.init(subtitle: "Model needs attention", progress: 0, metricText: "Open Settings to retry",
+                         badgeText: "Retry", isComplete: false, isFailed: true), after: 15)
         case .notInstalled:
             lastDownloadPercent = -1
             Task(priority: .utility) { await LiveActivityOpQueue.shared.endAll(kind: .modelDownload) }
         case .checkingManifest:
             lastDownloadPercent = -1
             if activeActivity(for: .modelDownload) != nil {
-                upsert(kind: .modelDownload, title: "On-device model", deepLinkURL: "regentsmobile://chat",
-                       state: .init(subtitle: "Checking model files", progress: 0, metricText: "", badgeText: "Check", isComplete: false, isFailed: false))
+                show(.init(subtitle: "Checking model files", progress: 0, metricText: "", badgeText: "Check", isComplete: false, isFailed: false))
             }
         }
     }

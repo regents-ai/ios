@@ -37,22 +37,8 @@ struct ModelPickerSheet: View {
                 } header: { Text("Hybrid Auto") }.unboxed()
 
                 RegentSection {
-                    onDeviceModelCard(
-                        modelID: .nanbeige43_3B,
-                        title: "Nanbeige 4.3 3B",
-                        badge: "Recommended",
-                        subtitle: "4.17B looped reasoning · 3.20 GB · Apache-2.0 · QAT 4-bit MLX",
-                        isSelected: { if case .onDeviceNanbeige = currentRoute { return true }; return false }(),
-                        route: .onDeviceNanbeige(effort: selectedEffort)
-                    )
-                    onDeviceModelCard(
-                        modelID: .inkling2Mini,
-                        title: "Inkling 2 Mini",
-                        badge: nil,
-                        subtitle: "Split-quant MoE · 9.45 GB · \(localRuntimeDescription)",
-                        isSelected: { if case .onDeviceInkling = currentRoute { return true }; return false }(),
-                        route: .onDeviceInkling(effort: selectedEffort)
-                    )
+                    onDeviceModelCard(.nanbeige43_3B, subtitle: "4.17B looped reasoning · 3.20 GB · Apache-2.0 · QAT 4-bit MLX")
+                    onDeviceModelCard(.inkling2Mini, subtitle: "Split-quant MoE · 9.45 GB · \(localRuntimeDescription)")
                 } header: { Text("On-device") }.unboxed()
 
                 RegentSection {
@@ -75,10 +61,6 @@ struct ModelPickerSheet: View {
                             }
                         } else {
                             ForEach(cloak.remoteModels) { remote in
-                                let isSelected: Bool = {
-                                    if case .cloakMac(let activeID) = currentRoute { return activeID == remote.id }
-                                    return false
-                                }()
                                 let metaParts = [
                                     remote.quant,
                                     remote.sizeBytes > 0 ? ByteFormatters.formatBytes(remote.sizeBytes) : nil,
@@ -89,7 +71,7 @@ struct ModelPickerSheet: View {
                                     subtitle: metaParts.isEmpty ? remote.id : metaParts.joined(separator: " · "),
                                     badge: remote.loaded ? "Loaded" : (remote.family.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Mesh" : remote.family),
                                     badgeTone: remote.loaded ? .regentSuccess : chapter.key,
-                                    selected: isSelected
+                                    selected: currentRoute == .cloakMac(modelName: remote.id)
                                 ) {
                                     selectRoute(.cloakMac(modelName: remote.id))
                                 }
@@ -186,40 +168,44 @@ struct ModelPickerSheet: View {
         router.runAfterDismiss { chat.requestRouteChange(route, for: threadID) }
     }
 
-    @ViewBuilder
-    private func onDeviceModelCard(
-        modelID: OnDeviceModelID,
-        title: String,
-        badge: String?,
-        subtitle: String,
-        isSelected: Bool,
-        route: InferenceRoute
-    ) -> some View {
+    private func modelHeading(_ title: String, font: Font, badge: String?, tone: Color) -> some View {
+        let name = Text(title).font(font).foregroundStyle(.regentText)
+        let tag = badge.map {
+            Text($0).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(tone)
+                .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
+                .background(Color.regentTintFill(tone), in: Capsule())
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: RegentSpacing.xs) { name; tag }
+            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) { name; tag }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func onDeviceModelCard(_ modelID: OnDeviceModelID, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: RegentSpacing.cardInset) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
-                    HStack(spacing: RegentSpacing.xs) {
-                        Text(title).font(.regentDisplay(20, relativeTo: .title3)).lineLimit(1).foregroundStyle(.regentText)
-                        if let badge {
-                            Text(badge).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(chapter.key)
-                                .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs)
-                                .background(Color.regentTintFill(chapter.key), in: Capsule())
-                        }
-                    }
+                    modelHeading(modelID.displayName, font: .regentDisplay(20, relativeTo: .title3),
+                                 badge: modelID.isRecommended ? "Recommended" : nil, tone: chapter.key)
                     Text(subtitle).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentSuccess)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                if isSelected { Image(systemName: "checkmark.circle.fill").foregroundStyle(.regentAccent) }
+                if currentRoute.onDeviceModelID == modelID {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.regentAccent)
+                }
             }
             ReasoningEffortPicker(selection: $selectedEffort)
             ModelTransferControls(modelID: modelID)
             if chat.installState(for: modelID).isInstalled {
                 InklingWarmUpControl(modelID: modelID).buttonStyle(.bordered).controlSize(.small).disabled(!preferences.allowsLiveActions)
             }
-            Button("Use \(title) (\(selectedEffort.label))") { selectRoute(route) }
-                .buttonStyle(RegentPrimaryButtonStyle())
-                .disabled(!chat.hardwareStatus.canRunOnDevice && !chat.hardwareStatus.isSimulatorMock)
+            Button("Use \(modelID.displayName) (\(selectedEffort.label))") {
+                selectRoute(modelID.route(effort: selectedEffort))
+            }
+            .buttonStyle(RegentPrimaryButtonStyle())
+            .disabled(!chat.hardwareStatus.canRunOnDevice && !chat.hardwareStatus.isSimulatorMock)
         }.padding(.vertical, RegentSpacing.xxs)
     }
     private func policyBlockedLabel(_ text: String) -> some View { Label(text, systemImage: "lock.iphone").font(.regentBody(13)).foregroundStyle(Color.regentWarning) }
@@ -228,13 +214,7 @@ struct ModelPickerSheet: View {
         Button(action: action) {
             HStack(spacing: RegentSpacing.sm) {
                 VStack(alignment: .leading, spacing: RegentSpacing.pillInset) {
-                    HStack(spacing: RegentSpacing.xs) {
-                        Text(title).font(.regentDisplay(17, relativeTo: .headline)).lineLimit(1).truncationMode(.tail).foregroundStyle(.regentText)
-                        if let badge {
-                            Text(badge).font(.regentMono(10, relativeTo: .caption2)).foregroundStyle(badgeTone)
-                                .padding(.horizontal, RegentSpacing.xs).padding(.vertical, RegentSpacing.xxxs).background(Color.regentTintFill(badgeTone), in: Capsule())
-                        }
-                    }
+                    modelHeading(title, font: .regentDisplay(17, relativeTo: .headline), badge: badge, tone: badgeTone)
                     Text(subtitle).font(.regentMono(11, relativeTo: .caption2)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: RegentSpacing.xs)

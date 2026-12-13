@@ -11,9 +11,8 @@ struct ChatTabView: View {
 
     private var modelTitle: String {
         guard let route = chat.activeThread?.route else { return chat.preferredInstalledOnDeviceModel.displayName }
+        if let modelID = route.onDeviceModelID { return modelID.displayName }
         switch route {
-        case .onDeviceNanbeige: return "Nanbeige 4.3 3B"
-        case .onDeviceInkling: return "Inkling 2 Mini"
         case .hybridAuto(_, let preferred):
             if let preferred, let match = cloak.remoteModels.first(where: { $0.id == preferred }) {
                 return "Auto · \(match.name)"

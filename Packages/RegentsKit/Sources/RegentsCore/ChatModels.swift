@@ -64,8 +64,8 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
     public var displayTitle: String {
         switch self {
         case .hybridAuto(_, let preferred): preferred?.trimmedOrNil.map { "Auto · \($0)" } ?? "Auto (Hybrid)"
-        case .onDeviceNanbeige(let effort): "Nanbeige 4.3 3B · \(effort.label)"
-        case .onDeviceInkling(let effort): "Inkling 2 Mini · \(effort.label)"
+        case .onDeviceNanbeige(let effort): "\(OnDeviceModelID.nanbeige43_3B.displayName) · \(effort.label)"
+        case .onDeviceInkling(let effort): "\(OnDeviceModelID.inkling2Mini.displayName) · \(effort.label)"
         case .cloakMac(let name): name.trimmedOrNil ?? "Cloak Desktop"
         case .venice(_, let name, _), .boundless(_, let name): name
         }
@@ -80,12 +80,7 @@ public enum InferenceRoute: Codable, Sendable, Equatable, Hashable {
         }
     }
 
-    public var isOnDevice: Bool {
-        switch self {
-        case .onDeviceNanbeige, .onDeviceInkling: true
-        default: false
-        }
-    }
+    public var isOnDevice: Bool { onDeviceModelID != nil }
 
     public var onDeviceModelID: OnDeviceModelID? {
         switch self {

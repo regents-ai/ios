@@ -110,7 +110,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
         case .settings:
             "Configure Face ID lock, Local-Only mode, Privacy Shield redaction, Private Cloud keys, and encrypted histories."
         case .modelPicker:
-            "Switch between On-Device Inkling, Auto Hybrid cascade, paired Cloak Desktop models, and Private Cloud."
+            "Choose an on-device model, Auto (Hybrid Cascade), a paired Cloak Desktop model, or Private Cloud."
         case .vaultGuardian:
             "Store a biometric-locked recovery shard for your desktop .cloakvault inside this iPhone's Keychain."
         case .activity:
@@ -184,7 +184,7 @@ public enum RegentHelpTopic: String, CaseIterable, Identifiable, Sendable, Hasha
             ]
         case .modelPicker:
             [
-                .init(id: "mp-local", symbol: "cpu", title: "On-Device Inkling", detail: "Runs directly on Apple Silicon MLX with adjustable Low, Medium, or High reasoning effort."),
+                .init(id: "mp-local", symbol: "cpu", title: "On-device models", detail: "Choose Nanbeige 4.3 3B or Inkling 2 Mini. Set reasoning effort to Instant, Fast, Balanced, or Deep, then tap Use."),
                 .init(id: "mp-desktop", symbol: "desktopcomputer", title: "Paired Cloak Desktop", detail: "Stream larger local models (Qwen 3.8, Llama 3.3, MLX/llama.cpp) from your paired computer over LAN or Tailscale."),
                 .init(id: "mp-cloud", symbol: "cloud", title: "Venice & Boundless", detail: "Private/TEE cloud inference guarded by Pre-Send Privacy Shield and optional Review Before Send."),
             ]

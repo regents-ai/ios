@@ -9,6 +9,15 @@ import Security
 
 struct PendingProviderSwitch: Identifiable, Equatable { let id = UUID(); let threadID: UUID; let from, to: InferenceRoute; let priorMessageCount: Int }
 
+extension OnDeviceModelID {
+    func route(effort: ReasoningEffort) -> InferenceRoute {
+        switch self {
+        case .nanbeige43_3B: .onDeviceNanbeige(effort: effort)
+        case .inkling2Mini: .onDeviceInkling(effort: effort)
+        }
+    }
+}
+
 @MainActor @Observable
 final class ChatStore {
     private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "ChatStore")
@@ -247,9 +256,7 @@ final class ChatStore {
     }
 
     func preferredOnDeviceRoute(effort: ReasoningEffort = .medium) -> InferenceRoute {
-        preferredInstalledOnDeviceModel == .nanbeige43_3B
-            ? .onDeviceNanbeige(effort: effort)
-            : .onDeviceInkling(effort: effort)
+        preferredInstalledOnDeviceModel.route(effort: effort)
     }
 
     private func makeDefaultThread() -> ChatThread {
@@ -588,14 +595,17 @@ final class ChatStore {
             router?.showToast("Stop the current reply before switching models.")
             return
         }
-        guard let i = threadIndex(threadID), requireRemoteAI(for: newRoute) else { return }; let cur = threads[i].route
-        let mayLeaveDevice: Bool = {
-            if newRoute.privacyBoundary.leavesDevice { return true }
-            if case .hybridAuto = newRoute, preferences.allowedConnections.allowsRemoteAI { return true }
-            return false
-        }()
-        if cur.shortProviderName != newRoute.shortProviderName && (!threads[i].messages.isEmpty || !threads[i].systemPrompt.isEmpty) && mayLeaveDevice {
-            pendingProviderSwitch = PendingProviderSwitch(threadID: threadID, from: cur, to: newRoute, priorMessageCount: threads[i].messages.filter { $0.role == .user || $0.role == .assistant }.count); return
+        guard let i = threadIndex(threadID), requireRemoteAI(for: newRoute) else { return }
+        let thread = threads[i]
+        let mayLeaveDevice = newRoute.privacyBoundary.leavesDevice
+            || (newRoute.isHybridAuto && preferences.allowedConnections.allowsRemoteAI)
+        let hasContext = !thread.messages.isEmpty || !thread.systemPrompt.isEmpty
+        if mayLeaveDevice && hasContext && thread.route.shortProviderName != newRoute.shortProviderName {
+            pendingProviderSwitch = PendingProviderSwitch(
+                threadID: threadID, from: thread.route, to: newRoute,
+                priorMessageCount: thread.messages.count { $0.role == .user || $0.role == .assistant }
+            )
+            return
         }
         updateRoute(newRoute, for: threadID)
     }
@@ -623,11 +633,10 @@ final class ChatStore {
         mutateThread(threadID) {
             $0.parameters = parameters; $0.systemPrompt = systemPrompt
             if let effortOverride {
-                switch $0.route {
-                case .onDeviceNanbeige: $0.route = .onDeviceNanbeige(effort: effortOverride)
-                case .onDeviceInkling: $0.route = .onDeviceInkling(effort: effortOverride)
-                case .hybridAuto(_, let pref): $0.route = .hybridAuto(effort: effortOverride, preferredDesktopModel: pref)
-                default: break
+                if let modelID = $0.route.onDeviceModelID {
+                    $0.route = modelID.route(effort: effortOverride)
+                } else if case .hybridAuto(_, let preferred) = $0.route {
+                    $0.route = .hybridAuto(effort: effortOverride, preferredDesktopModel: preferred)
                 }
             }
         }
@@ -1147,27 +1156,23 @@ final class ChatStore {
     private func recordSentRequest(_ req: PreparedCloudRequest, messageID: UUID) { guard let (t, m) = messageIndices(threadID: req.threadID, messageID: messageID) else { return }; threads[t].messages[m].cloudReceipt = SentCloudReceipt(from: req); persistThreads() }
     private func makeInferenceStream(threadID: UUID, messageID: UUID, route: InferenceRoute, messages: [ChatMessage], tools: [RegentsToolSpec], parameters: InferenceParameters, onRequestSent: @escaping @Sendable () async -> Void) async throws -> AsyncThrowingStream<StreamEvent, any Error> {
         switch route {
-        case .onDeviceNanbeige(let effort):
+        case .onDeviceNanbeige(let effort), .onDeviceInkling(let effort), .hybridAuto(let effort, _):
             guard state.localModelSwapCount == 0 else { throw InklingEngineError.modelUpdating }
-            let dir = nanbeigeModelManager.storage.modelDirectory
-            return inklingEngine.streamChat(threadID: threadID, generationID: messageID, messages: messages, effort: effort, tools: tools, modelDirectory: dir, parameters: parameters)
-        case .hybridAuto(let effort, _):
-            guard state.localModelSwapCount == 0 else { throw InklingEngineError.modelUpdating }
-            let target = preferredInstalledOnDeviceModel
-            let dir = manager(for: target).storage.modelDirectory
-            if target == .inkling2Mini {
-                #if compiler(>=6.4) && canImport(FoundationModels)
-                if #available(iOS 27.0, *), tools.isEmpty, let s = InklingLanguageModel(engine: inklingEngine, modelDirectory: dir, threadID: threadID, effort: effort, parameters: parameters).chatStream(messages: messages, generationID: messageID) { return s }
-                #endif
-            }
-            return inklingEngine.streamChat(threadID: threadID, generationID: messageID, messages: messages, effort: effort, tools: tools, modelDirectory: dir, parameters: parameters)
-        case .onDeviceInkling(let effort):
-            guard state.localModelSwapCount == 0 else { throw InklingEngineError.modelUpdating }
-            let dir = modelManager.storage.modelDirectory
+            let target = route.onDeviceModelID ?? preferredInstalledOnDeviceModel
+            let directory = manager(for: target).storage.modelDirectory
             #if compiler(>=6.4) && canImport(FoundationModels)
-            if #available(iOS 27.0, *), tools.isEmpty, let s = InklingLanguageModel(engine: inklingEngine, modelDirectory: dir, threadID: threadID, effort: effort, parameters: parameters).chatStream(messages: messages, generationID: messageID) { return s }
+            if #available(iOS 27.0, *), target == .inkling2Mini, tools.isEmpty,
+               let stream = InklingLanguageModel(
+                   engine: inklingEngine, modelDirectory: directory, threadID: threadID,
+                   effort: effort, parameters: parameters
+               ).chatStream(messages: messages, generationID: messageID) {
+                return stream
+            }
             #endif
-            return inklingEngine.streamChat(threadID: threadID, generationID: messageID, messages: messages, effort: effort, tools: tools, modelDirectory: dir, parameters: parameters)
+            return inklingEngine.streamChat(
+                threadID: threadID, generationID: messageID, messages: messages,
+                effort: effort, tools: tools, modelDirectory: directory, parameters: parameters
+            )
         case .cloakMac:
             throw CloakCompanionTransportError.serverError(0, "Cloak Mesh streaming must run through consumeCloakMeshStream.")
         case .venice(let modelID, _, _):
