@@ -29,6 +29,8 @@ struct RegentsWidgetsBundle: WidgetBundle {
         RegentsLiveActivityWidget()
         AskRegentsControl()
         ReviewRequestsControl()
+        LockCloakLocalControl()
+        PauseCloakAppsControl()
     }
 }
 
@@ -430,6 +432,7 @@ struct RegentsLiveActivityWidget: Widget {
         switch context.attributes.kind {
         case .modelDownload: return "cpu.fill"
         case .rampSettlement: return "arrow.left.arrow.right.circle.fill"
+        case .desktopWork: return "laptopcomputer.and.iphone"
         }
     }
 
@@ -439,6 +442,7 @@ struct RegentsLiveActivityWidget: Widget {
         switch context.attributes.kind {
         case .modelDownload: return RegentsExtPalette.cerulean
         case .rampSettlement: return RegentsExtPalette.spark
+        case .desktopWork: return RegentsExtPalette.pineLight
         }
     }
 }
@@ -476,6 +480,54 @@ struct AskRegentsControl: ControlWidget {
         }
         .displayName("Ask Regents")
         .description("Jump straight into a private on-device chat.")
+    }
+}
+
+struct LaunchCloakLockLocalControlIntent: AppIntent {
+    static let title: LocalizedStringResource = "Lock Cloak Desktop"
+    static let description = IntentDescription("Opens Regents Work to lock your paired Cloak Desktop to Local only.")
+    static let openAppWhenRun: Bool = true
+
+    func perform() async throws -> some IntentResult & OpensIntent {
+        .result(opensIntent: OpenURLIntent(URL(string: "regentsmobile://work?action=lock-local")!))
+    }
+}
+
+struct LaunchCloakPauseAppsControlIntent: AppIntent {
+    static let title: LocalizedStringResource = "Pause Cloak Incognito"
+    static let description = IntentDescription("Opens Regents Work to pause connected coding agents on your paired Cloak Desktop.")
+    static let openAppWhenRun: Bool = true
+
+    func perform() async throws -> some IntentResult & OpensIntent {
+        .result(opensIntent: OpenURLIntent(URL(string: "regentsmobile://work?action=pause-apps")!))
+    }
+}
+
+struct LockCloakLocalControl: ControlWidget {
+    static let kind = "com.regentslabs.mobile.control.cloak-lock-local"
+
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: Self.kind) {
+            ControlWidgetButton(action: LaunchCloakLockLocalControlIntent()) {
+                Label("Lock Cloak Local", systemImage: "lock.shield.fill")
+            }
+        }
+        .displayName("Lock Cloak Desktop")
+        .description("One-way emergency lock switching your paired Cloak Desktop to Local only.")
+    }
+}
+
+struct PauseCloakAppsControl: ControlWidget {
+    static let kind = "com.regentslabs.mobile.control.cloak-pause-apps"
+
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: Self.kind) {
+            ControlWidgetButton(action: LaunchCloakPauseAppsControlIntent()) {
+                Label("Pause Cloak Apps", systemImage: "pause.circle.fill")
+            }
+        }
+        .displayName("Pause Cloak Incognito")
+        .description("Pause connected coding agents on your paired Cloak Desktop.")
     }
 }
 

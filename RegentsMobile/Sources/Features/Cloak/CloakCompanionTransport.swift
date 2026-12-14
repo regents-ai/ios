@@ -291,6 +291,15 @@ enum CloakCompanionKeychain {
         return try loadOrCreateApprovalSigningKey().signDERBase64(payload)
     }
 
+    /// Signs a v3 RFC 8785 JCS exact-effect approval binding (`v3|<decision>|<jcs-json>`)
+    /// with the device-bound P-256 key stored in Secure Enclave or Keychain.
+    static func signApprovalDecisionV3(binding: CloakApprovalBindingV3, decision: CloakRemoteApprovalDecision) throws -> String {
+        let payload = try CloakRemoteApprovalDecisionRequest.canonicalSigningPayloadV3(
+            binding: binding, decision: decision
+        )
+        return CloakCompanionProtocol.approvalSignaturePrefix + (try loadOrCreateApprovalSigningKey().signDERBase64(payload))
+    }
+
     private static func readRaw(service: String) -> Data? {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
@@ -315,6 +324,27 @@ final class CloakCompanionTransport {
     private static let logger = Logger(subsystem: "com.regentslabs.mobile", category: "CloakCompanion")
     private struct EmptyBody: Encodable {}
 
+    private struct DevicePayload: Decodable {
+        let name: String
+        let platform: String?
+        let capabilities: [String]?
+
+        enum CodingKeys: String, CodingKey { case name, platform, capabilities }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decode(String.self, forKey: .name)
+            platform = try c.decodeIfPresent(String.self, forKey: .platform)
+            if let arr = try? c.decodeIfPresent([String].self, forKey: .capabilities) {
+                capabilities = arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
+            } else if let str = try? c.decodeIfPresent(String.self, forKey: .capabilities) {
+                capabilities = str.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
+            } else {
+                capabilities = nil
+            }
+        }
+    }
+
     private struct CompanionCacheSnapshot: Codable, Sendable {
         let walletsSummary: CloakLocalWalletsSummary?
         let controlStatus: CloakRemoteControlStatus?
@@ -329,7 +359,11 @@ final class CloakCompanionTransport {
     private(set) var darkbloomTelemetryHistory: [DarkbloomTelemetrySample] = []
     private(set) var pendingApprovals: [CloakRemoteApprovalRequest] = []
     private(set) var remoteModels: [CloakMeshModel] = []
+    private(set) var agentHomeSnapshot: CloakAgentHomeSnapshot?
+    private(set) var desktopAllowances: CloakDesktopAllowancesResponse?
     private(set) var isLoadingRemoteModels = false
+    private(set) var isLoadingAgentHome = false
+    private(set) var isLoadingAllowances = false
     private(set) var isRefreshing = false
     private(set) var isPairing = false
     private(set) var isBrowsingLAN = false
@@ -366,6 +400,27 @@ final class CloakCompanionTransport {
     var isPairedAndConfirmed: Bool { pairedMac?.confirmed == true }
     var pairedDeviceName: String { pairedMac?.deviceName ?? "Cloak Desktop" }
     var pairedPlatform: CloakDesktopPlatform { controlStatus?.platform ?? pairedMac?.platform ?? .unknown }
+
+    /// Authenticated desktop capabilities sourced from HMAC-signed `/v1/control/status`
+    /// and authenticated `/v1/device` (never from unauthenticated mDNS TXT alone).
+    var effectiveCapabilities: Set<String> {
+        var set = Set<String>()
+        if let caps = controlStatus?.capabilities {
+            for c in caps { set.insert(c.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
+        }
+        if let caps = pairedMac?.capabilities {
+            for c in caps { set.insert(c.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
+        }
+        return set
+    }
+
+    func hasCapability(_ capability: String) -> Bool {
+        effectiveCapabilities.contains(capability.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    var supportsOpenFaceBrowse: Bool { hasCapability("openface-browse") }
+    var supportsAgentHome: Bool { hasCapability("agent-home") }
+    var supportsClearSign: Bool { hasCapability("clear-sign") }
 
     func hydrate() async {
         guard !hasHydrated else { return }; hasHydrated = true
@@ -630,17 +685,23 @@ final class CloakCompanionTransport {
             publicKey: publicKey,
             deviceKind: "phone"
         ))
-        let (reg, _, _, _, _) = try await performRequest(mac: endpoint, method: "POST", path: "pair", body: body, authorizationOverride: invite.invite)
-        guard reg == 200 || reg == 202 else { throw CloakCompanionTransportError.unauthorized }
+        let (reg, regData, _, _, _) = try await performRequest(mac: endpoint, method: "POST", path: "pair", body: body, authorizationOverride: invite.invite)
+        guard reg == 200 || reg == 202 else {
+            let bodyText = String(data: regData, encoding: .utf8)?.lowercased() ?? ""
+            if reg == 401 && (bodyText.contains("invitation") || bodyText.contains("expired") || bodyText.contains("unavailable")) {
+                throw CloakCompanionTransportError.expired("This 5-minute pairing QR code has expired. Generate a fresh QR code in Cloak Desktop.")
+            }
+            throw CloakCompanionTransportError.unauthorized
+        }
         let (status, data, _, route, _) = try await performRequest(mac: endpoint, method: "GET", path: "device")
         guard status == 200 || status == 202 else {
             if status == 401 { throw CloakCompanionTransportError.unauthorized }
             throw CloakCompanionTransportError.serverError(status, nil)
         }
-        struct DevicePayload: Decodable { let name: String; let platform: String? }
         if let decoded = try? RegentsJSON.decode(DevicePayload.self, from: data) {
             endpoint.deviceName = decoded.name
             if let p = CloakDesktopPlatform.parse(decoded.platform) { endpoint.platform = p }
+            if let caps = decoded.capabilities, !caps.isEmpty { endpoint.capabilities = caps }
         }
         endpoint.confirmed = (status == 200)
         if endpoint.confirmed { endpoint.invitation = nil }
@@ -669,9 +730,15 @@ final class CloakCompanionTransport {
                 publicKey: publicKey,
                 deviceKind: "phone"
             ))
-            let (reg, _, _, _, _) = try await performRequest(mac: mac, method: "POST", path: "pair", body: body, authorizationOverride: invite)
+            let (reg, regData, _, _, _) = try await performRequest(mac: mac, method: "POST", path: "pair", body: body, authorizationOverride: invite)
             guard pairingEpoch == epoch, pairedMac?.id == mac.id else { throw CancellationError() }
-            guard reg == 200 || reg == 202 else { throw CloakCompanionTransportError.unauthorized }
+            guard reg == 200 || reg == 202 else {
+                let bodyText = String(data: regData, encoding: .utf8)?.lowercased() ?? ""
+                if reg == 401 && (bodyText.contains("invitation") || bodyText.contains("expired") || bodyText.contains("unavailable")) {
+                    throw CloakCompanionTransportError.expired("This 5-minute pairing QR code has expired. Generate a fresh QR code in Cloak Desktop.")
+                }
+                throw CloakCompanionTransportError.unauthorized
+            }
             (status, data, _, route, authenticatedTransport) = try await performRequest(mac: mac, method: "GET", path: "device")
             guard pairingEpoch == epoch, pairedMac?.id == mac.id else { throw CancellationError() }
         }
@@ -682,10 +749,10 @@ final class CloakCompanionTransport {
             }
             throw CloakCompanionTransportError.serverError(status, nil)
         }
-        struct DevicePayload: Decodable { let name: String; let platform: String? }
         if let decoded = try? RegentsJSON.decode(DevicePayload.self, from: data) {
             mac.deviceName = decoded.name
             if let p = CloakDesktopPlatform.parse(decoded.platform) { mac.platform = p }
+            if let caps = decoded.capabilities, !caps.isEmpty { mac.capabilities = caps }
         }
         mac.confirmed = (status == 200); if mac.confirmed { mac.invitation = nil }
         mac.lastResolvedRoute = route; mac.lastSeenAt = Date()
@@ -722,7 +789,7 @@ final class CloakCompanionTransport {
         sessionDelegate.setExpectedSPKIPin(nil)
         lastWalletsSummaryWasAuthenticatedTLS = false
         CloakCompanionKeychain.deletePairedEndpointAsync()
-        pairedMac = nil; walletsSummary = nil; controlStatus = nil; darkbloomTelemetryHistory = []; pendingApprovals = []; remoteModels = []; activeRoute = .offline; lastError = nil
+        pairedMac = nil; walletsSummary = nil; controlStatus = nil; darkbloomTelemetryHistory = []; pendingApprovals = []; remoteModels = []; agentHomeSnapshot = nil; desktopAllowances = nil; lastLockdownDeliveryState = nil; lastLockdownNotice = nil; activeRoute = .offline; lastError = nil
         onDisconnected?()
     }
 
@@ -745,6 +812,9 @@ final class CloakCompanionTransport {
         async let m: [CloakMeshModel]? = try? await fetchRemoteModels()
         let (summary, _, control, models) = await (s, a, c, m)
         guard pairingEpoch == epoch, isPairedAndConfirmed else { return }
+        if supportsAgentHome {
+            _ = try? await fetchAgentHomeStatus()
+        }
         if summary != nil || control != nil || models != nil { persistCompanionSnapshot() }
     }
 
@@ -867,7 +937,7 @@ final class CloakCompanionTransport {
             try st.validateRedaction()
             applyControlStatus(st, epoch: epoch, generation: gen)
             lastLockdownDeliveryState = .executed
-            lastLockdownNotice = "Desktop confirmed Local-only lockdown."
+            lastLockdownNotice = "Desktop locked to Local Only (companion listener paused while Local Only is active)."
             return st
         } catch {
             lastLockdownDeliveryState = .unreachablePendingConnectivity
@@ -876,12 +946,211 @@ final class CloakCompanionTransport {
         }
     }
 
+    func triggerStrictOfflineSession() async throws -> CloakRemoteControlStatus {
+        let epoch = pairingEpoch
+        controlGeneration &+= 1
+        let gen = controlGeneration
+        lastLockdownDeliveryState = .sent
+        lastLockdownNotice = "Sending one-way Strict Offline Session request to paired desktop…"
+        do {
+            let st: CloakRemoteControlStatus = try await requestJSON(
+                method: "POST",
+                path: "control/strict-offline",
+                body: EmptyBody(),
+                verifySignature: true,
+                notFoundMessage: "Update Cloak Desktop to trigger Strict Offline Session remotely."
+            )
+            try st.validateRedaction()
+            applyControlStatus(st, epoch: epoch, generation: gen)
+            lastLockdownDeliveryState = .executed
+            lastLockdownNotice = "Desktop confirmed Strict Offline Session. Re-enable physically on your Mac."
+            return st
+        } catch {
+            lastLockdownDeliveryState = .unreachablePendingConnectivity
+            lastLockdownNotice = "Strict Offline Session not confirmed — desktop is unreachable or asleep."
+            throw error
+        }
+    }
+
+    func rotatePolicyEpoch() async throws -> CloakRemoteControlStatus {
+        let epoch = pairingEpoch
+        controlGeneration &+= 1
+        let gen = controlGeneration
+        let st: CloakRemoteControlStatus = try await requestJSON(
+            method: "POST",
+            path: "control/policy-epoch/rotate",
+            body: EmptyBody(),
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to rotate PolicyEpoch remotely."
+        )
+        try st.validateRedaction()
+        applyControlStatus(st, epoch: epoch, generation: gen)
+        return st
+    }
+
+    func preemptMemoryForChat(modelID: String? = nil) async throws -> CloakRemoteControlStatus {
+        struct PreemptBody: Encodable { let modelId: String? }
+        let epoch = pairingEpoch
+        controlGeneration &+= 1
+        let gen = controlGeneration
+        let st: CloakRemoteControlStatus = try await requestJSON(
+            method: "POST",
+            path: "control/memory/preempt",
+            body: PreemptBody(modelId: modelID),
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to preempt serving memory remotely."
+        )
+        try st.validateRedaction()
+        applyControlStatus(st, epoch: epoch, generation: gen)
+        return st
+    }
+
+    func fetchAgentHomeStatus() async throws -> CloakAgentHomeSnapshot {
+        let epoch = pairingEpoch
+        isLoadingAgentHome = true; defer { isLoadingAgentHome = false }
+        let snap: CloakAgentHomeSnapshot = try await requestJSON(
+            method: "GET",
+            path: "agent-home/status",
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to inspect Personal Agent Home."
+        )
+        try snap.validateRedaction()
+        if pairingEpoch == epoch {
+            agentHomeSnapshot = snap
+        }
+        return snap
+    }
+
+    func captureIntoContextPack(packID: String, title: String, content: String, source: String = "iphone") async throws -> CloakAgentHomeCaptureResponse {
+        let trimmedPackID = packID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPackID.isEmpty,
+              trimmedPackID != ".",
+              trimmedPackID != "..",
+              !trimmedPackID.contains("/"),
+              !trimmedPackID.contains("?"),
+              !trimmedPackID.contains("#")
+        else {
+            throw CloakCompanionTransportError.notFound("Invalid Project Context Pack identifier.")
+        }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty, !cleanContent.isEmpty else {
+            throw CloakCompanionTransportError.forbidden("Enter both a title and note before capturing to desktop.")
+        }
+        if let leak = SecretTripwire.scan(cleanTitle).first ?? SecretTripwire.scan(cleanContent).first {
+            throw CloakCompanionTransportError.forbidden("Blocked capture: detected sensitive \(leak.kind). Remove secrets before sending.")
+        }
+        let res: CloakAgentHomeCaptureResponse = try await requestJSON(
+            method: "POST",
+            path: "agent-home/packs/\(trimmedPackID)/capture",
+            body: CloakAgentHomeCaptureRequest(title: String(cleanTitle.prefix(120)), content: String(cleanContent.prefix(4_000)), source: source),
+            verifySignature: true,
+            notFoundMessage: "This Project Context Pack is no longer available on Cloak Desktop."
+        )
+        _ = try? await fetchAgentHomeStatus()
+        return res
+    }
+
+    func discoverOpenFaceModels(query: String = "", verifiedOnly: Bool = true, limit: Int = 20) async throws -> OpenFaceDiscoverResponse {
+        guard allowedConnectionsProvider() != .localOnly else {
+            throw CloakCompanionTransportError.forbidden("OpenFace discovery is blocked while iPhone is in Local-Only mode.")
+        }
+        var items: [URLQueryItem] = [
+            URLQueryItem(name: "source", value: "openface"),
+            URLQueryItem(name: "verified_only", value: verifiedOnly ? "true" : "false"),
+            URLQueryItem(name: "limit", value: String(max(1, min(40, limit)))),
+        ]
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedQuery.isEmpty {
+            items.append(URLQueryItem(name: "q", value: String(trimmedQuery.prefix(120))))
+        }
+        let res: OpenFaceDiscoverResponse = try await requestJSON(
+            method: "GET",
+            path: "models/discover",
+            queryItems: items,
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to browse OpenFace models from iPhone.",
+            timeoutOverride: 20.0
+        )
+        try res.validateRedaction()
+        return res
+    }
+
+    func stageOpenFaceModel(_ request: OpenFaceStageRequest) async throws -> OpenFaceStageResponse {
+        guard allowedConnectionsProvider() != .localOnly else {
+            throw CloakCompanionTransportError.forbidden("Staging OpenFace models is blocked while iPhone is in Local-Only mode.")
+        }
+        return try await requestJSON(
+            method: "POST",
+            path: "models/openface/stage",
+            body: request,
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to stage OpenFace models remotely.",
+            timeoutOverride: 20.0
+        )
+    }
+
+    func fetchDesktopAllowances() async throws -> CloakDesktopAllowancesResponse {
+        let epoch = pairingEpoch
+        isLoadingAllowances = true; defer { isLoadingAllowances = false }
+        let res: CloakDesktopAllowancesResponse = try await requestJSON(
+            method: "GET",
+            path: "wallets/allowances",
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to inspect Tor-routed token allowances.",
+            timeoutOverride: 15.0
+        )
+        try res.validateRedaction()
+        if pairingEpoch == epoch {
+            desktopAllowances = res
+        }
+        return res
+    }
+
+    func requestLANEmbeddings(texts: [String]) async throws -> CloakLANEmbeddingsResponse {
+        let clean = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !clean.isEmpty else {
+            return CloakLANEmbeddingsResponse(data: [], model: nil)
+        }
+        return try await requestJSON(
+            method: "POST",
+            path: "embeddings",
+            body: CloakLANEmbeddingsRequest(input: clean),
+            notFoundMessage: "Paired Cloak Desktop does not expose LAN embeddings.",
+            timeoutOverride: 20.0
+        )
+    }
+
+    func requestSystemOneDecision(prompt: String) async throws -> CloakSystemOneDecisionResponse {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return CloakSystemOneDecisionResponse() }
+        return try await requestJSON(
+            method: "POST",
+            path: "systemone",
+            body: CloakSystemOneDecisionRequest(prompt: String(trimmed.prefix(2_000))),
+            notFoundMessage: "Paired Cloak Desktop does not expose System One routing.",
+            timeoutOverride: 10.0
+        )
+    }
+
     private func applyControlStatus(_ status: CloakRemoteControlStatus, epoch: UInt64, generation: UInt64) {
         guard pairingEpoch == epoch, generation >= controlGeneration else { return }
         controlStatus = status
         recordDarkbloomTelemetrySample(from: status)
-        if var mac = pairedMac, mac.platform != status.platform {
-            mac.platform = status.platform; pairedMac = mac; CloakCompanionKeychain.savePairedEndpointAsync(mac)
+        if var mac = pairedMac {
+            var changed = false
+            if mac.platform != status.platform {
+                mac.platform = status.platform
+                changed = true
+            }
+            if !status.capabilities.isEmpty && mac.capabilities != status.capabilities {
+                mac.capabilities = status.capabilities
+                changed = true
+            }
+            if changed {
+                pairedMac = mac
+                CloakCompanionKeychain.savePairedEndpointAsync(mac)
+            }
         }
     }
 
@@ -1276,7 +1545,11 @@ final class CloakCompanionTransport {
             throw CloakCompanionTransportError.unauthorized
         case 403: throw CloakCompanionTransportError.forbidden(detail ?? "Cloak rejected this request due to security checks.")
         case 404: throw CloakCompanionTransportError.notFound(notFoundMessage ?? detail ?? "Resource not available on paired Cloak Desktop.")
-        case 409: throw CloakCompanionTransportError.conflict(detail ?? "This request was already decided.")
+        case 409:
+            if let detail, detail.localizedCaseInsensitiveContains("policy_epoch_drift") {
+                throw CloakCompanionTransportError.conflict("Cloak Desktop’s security posture changed (PolicyEpoch rotated). Refresh to review any updated request.")
+            }
+            throw CloakCompanionTransportError.conflict(detail ?? "This request was already decided.")
         case 410: throw CloakCompanionTransportError.expired(detail ?? "This approval request has expired.")
         default: throw CloakCompanionTransportError.serverError(status, detail)
         }
@@ -1284,7 +1557,7 @@ final class CloakCompanionTransport {
 
     #if DEBUG
     func seedPreviewUnpaired() {
-        hasHydrated = true; pairedMac = nil; activeRoute = .offline; walletsSummary = nil; pendingApprovals = []; remoteModels = []; controlStatus = nil; darkbloomTelemetryHistory = []
+        hasHydrated = true; pairedMac = nil; activeRoute = .offline; walletsSummary = nil; pendingApprovals = []; remoteModels = []; controlStatus = nil; darkbloomTelemetryHistory = []; agentHomeSnapshot = nil; desktopAllowances = nil
     }
 
     func seedPreviewCompanion(
@@ -1294,13 +1567,16 @@ final class CloakCompanionTransport {
         approvals: [CloakRemoteApprovalRequest] = [],
         control: CloakRemoteControlStatus? = nil,
         remoteModels customModels: [CloakMeshModel]? = nil,
-        darkbloomHistory: [DarkbloomTelemetrySample]? = nil
+        darkbloomHistory: [DarkbloomTelemetrySample]? = nil,
+        agentHome: CloakAgentHomeSnapshot? = nil,
+        allowances: CloakDesktopAllowancesResponse? = nil
     ) {
         hasHydrated = true
+        let defaultCaps = ["chat", "stream", "models", "embeddings", "decisions", "wallets", "approvals", "control", "screenshots", "transfers", "openface-browse", "agent-home", "clear-sign", "work-ops", "secrets-broker"]
         pairedMac = CloakPairedMacEndpoint(
             id: UUID(uuidString: "C10AC000-0000-0000-0000-000000000001") ?? UUID(), deviceName: deviceName, fingerprint: "a1b2c3d4e5f60718",
             bonjourServiceName: "SeanMacStudio._cloak-handoff._tcp", lanOrigin: URL(string: "http://192.168.1.42:17654"),
-            tailscaleOrigin: URL(string: "https://sean-mac-studio.tail1234.ts.net:8443"), token: "preview-device-token", invitation: nil, confirmed: true, lastResolvedRoute: .lan, platform: platform
+            tailscaleOrigin: URL(string: "https://sean-mac-studio.tail1234.ts.net:8443"), token: "preview-device-token", invitation: nil, confirmed: true, capabilities: defaultCaps, lastResolvedRoute: .lan, platform: platform
         )
         activeRoute = .lan; lastWalletsSummaryWasAuthenticatedTLS = true; walletsSummary = summary; pendingApprovals = approvals
         remoteModels = customModels ?? [
@@ -1383,7 +1659,62 @@ final class CloakCompanionTransport {
                 .init(id: "darkbloom", name: "Darkbloom", status: "serving", canControl: true, activeModel: "Qwen 3.8 27B", requestsServed: 48, formattedEarnedUSD: "$3.40", settlement: "0% Regents cut · EigenLayer", detail: "Serving idle compute"),
                 .init(id: "antseed", name: "Antseed", status: "coming_soon", canControl: false, settlement: "P2P USDC on Base", detail: "Peer-to-peer AI inference marketplace"),
             ]),
+            capabilities: defaultCaps,
+            policyEpoch: 7,
+            postureHash: "sha256:8f4d2e91c6a07b35d2f1e0c9b8a7654321fedcba9876543210abcdef12345678",
+            strictOfflineSession: false,
+            spendGuardrails: CloakSpendGuardrailsStatus(
+                enabled: true,
+                dailySpentMicroUSD: 4_250_000,
+                dailyLimitMicroUSD: 25_000_000,
+                formattedDailySpent: "$4.25",
+                formattedDailyLimit: "$25.00",
+                quarantined: false
+            ),
+            memoryGovernor: CloakMemoryGovernorStatus(
+                activeEngine: "local",
+                activeModel: "Qwen 3.5 27B (Q4_K_M)",
+                usedRAMGB: 19.2,
+                budgetRAMGB: 44.8,
+                totalRAMGB: 64.0,
+                canPreemptForChat: true
+            ),
+            pendingAgentHomeProposalCount: 1,
             updatedAt: summary.generatedAt
+        )
+        agentHomeSnapshot = agentHome ?? CloakAgentHomeSnapshot(
+            policyEpoch: 7,
+            postureHash: "sha256:8f4d2e91c6a07b35",
+            packs: [
+                CloakAgentHomePackSummary(id: "a1000000-0000-0000-0000-000000000001", name: "Regents iOS 10x Companion", packVersion: 4, handoffCount: 3, hasLocalNotes: true, updatedAt: summary.generatedAt),
+                CloakAgentHomePackSummary(id: "a1000000-0000-0000-0000-000000000002", name: "OpenFace v0.4.0 Witness Audit", packVersion: 2, handoffCount: 1, hasLocalNotes: false, updatedAt: summary.generatedAt),
+            ],
+            pendingProposals: [
+                CloakAgentHomePendingProposal(
+                    id: "b2000000-0000-0000-0000-000000000001",
+                    opId: "agent_home.handoff.commit",
+                    summary: "Commit architecture notes from Claude Code into Regents iOS pack",
+                    exactEffect: "Append verified handoff markdown (2.4 KB) to Regents iOS 10x Companion",
+                    proposalHash: "sha256:4a9c0e1b2d3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b",
+                    policyEpoch: 7,
+                    postureHash: "sha256:8f4d2e91c6a07b35",
+                    destinationLabel: "Regents iOS 10x Companion",
+                    costCeilingMicroUsd: 0,
+                    expiresAt: RegentsTimestamp.format(Date().addingTimeInterval(300))
+                ),
+            ],
+            recentReceipts: [
+                CloakAgentHomeReceiptSummary(id: "c3000000-0000-0000-0000-000000000001", opId: "agent_home.pack.capture", outcome: "completed", verified: true, completedAt: summary.generatedAt),
+                CloakAgentHomeReceiptSummary(id: "c3000000-0000-0000-0000-000000000002", opId: "secrets.lease.issue", outcome: "completed", verified: true, completedAt: summary.generatedAt),
+            ]
+        )
+        desktopAllowances = allowances ?? CloakDesktopAllowancesResponse(
+            routedViaTor: true,
+            network: "Base",
+            chainId: 8453,
+            allowances: [
+                CloakDesktopAllowanceEntry(chainId: 8453, token: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", tokenSymbol: "USDC", spender: "0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD", spenderLabel: "Uniswap Universal Router", allowanceFormatted: "Unlimited", isUnlimited: true),
+            ]
         )
         if let darkbloomHistory {
             darkbloomTelemetryHistory = darkbloomHistory

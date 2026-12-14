@@ -25,6 +25,7 @@ struct CloakControlDeckSheet: View {
     @State private var confirmForceDisconnect = false
     @State private var disconnectErrorDetail = ""
     @State private var inspectedMeshModel: CloakMeshModel?
+    @State private var showingOpenFaceBrowse = false
 
     private enum DangerousDesktopAction: Identifiable {
         case lockLocalOnly, pauseApps, disconnectDesktop
@@ -126,6 +127,9 @@ struct CloakControlDeckSheet: View {
                         }
                     }
                 )
+            }
+            .regentFastSheet(isPresented: $showingOpenFaceBrowse) {
+                OpenFaceDesktopBrowseSheet()
             }
             .alert("Cloak handoff", isPresented: Binding(get: { handoffError != nil && handoffReview == nil && !confirmForceDisconnect }, set: { if !$0 { handoffError = nil } })) { Button("OK") { handoffError = nil } } message: { Text(handoffError ?? "") }
             .alert("Laptop Unreachable", isPresented: $confirmForceDisconnect) {
@@ -400,6 +404,14 @@ struct CloakControlDeckSheet: View {
                                 if cloak.isLoadingRemoteModels { ProgressView().controlSize(.small) }
                             }
                         }.disabled(cloak.isLoadingRemoteModels || handoffBusy)
+                        if cloak.supportsOpenFaceBrowse {
+                            Button {
+                                showingOpenFaceBrowse = true
+                            } label: {
+                                Label("Browse OpenFace on \(mac.deviceName)…", systemImage: "magnifyingglass.circle.fill")
+                            }
+                            .disabled(!preferences.allowsLiveActions || preferences.allowedConnections == .localOnly)
+                        }
                     }
                     if let thread = chat.activeThread, !thread.messages.isEmpty, thread.pendingCloakTransfer == nil {
                         Button("Review conversation for desktop") { prepareHandoff(thread, mac: mac, compare: false) }

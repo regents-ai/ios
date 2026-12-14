@@ -1650,6 +1650,131 @@ struct CloakCompanionTests {
             #expect(!topic.offlineNote.contains("Inkling"))
         }
     }
+
+    @Test("Wave 1 Cloak 10x companion approval kinds, clear-sign risk ack, control telemetry, Agent Home, OpenFace & work deep links")
+    func wave1Companion10xContractsAndRedaction() throws {
+        // 1. All 7 Wave 1 approval kinds + unknown fallback
+        let kindsJSON = """
+        ["agent_home_proposal","erc7730_clear_sign","safe_exec_tx","allowance_revoke","arkhai_deal","secrets_broker_lease","secret_tripwire","future_unknown_kind"]
+        """
+        let decodedKinds = try RegentsJSON.decode([CloakRemoteApprovalKind].self, from: Data(kindsJSON.utf8))
+        #expect(decodedKinds == [.agentHomeProposal, .erc7730ClearSign, .safeExecTx, .allowanceRevoke, .arkhaiDeal, .secretsBrokerLease, .secretTripwire, .unknown])
+        #expect(CloakRemoteApprovalKind.erc7730ClearSign.isClearSignWalletAction)
+        #expect(CloakRemoteApprovalKind.safeExecTx.isClearSignWalletAction)
+        #expect(CloakRemoteApprovalKind.allowanceRevoke.isClearSignWalletAction)
+        #expect(!CloakRemoteApprovalKind.agentHomeProposal.isClearSignWalletAction)
+
+        // 2. ERC-7730 Clear-Sign risk acknowledgement gate
+        let safeClear = CloakApprovalClearSignMetadata(intentLabel: "Swap 10 USDC", protocolName: "Uniswap", isUnlimitedApproval: false, isUpgradeableProxy: false, warnings: [])
+        #expect(!safeClear.requiresExplicitRiskAck)
+        let unlimitedClear = CloakApprovalClearSignMetadata(intentLabel: "Approve USDC", protocolName: "Uniswap", isUnlimitedApproval: true)
+        #expect(unlimitedClear.requiresExplicitRiskAck)
+        let proxyClear = CloakApprovalClearSignMetadata(intentLabel: "Execute Safe tx", protocolName: "Safe", isUpgradeableProxy: true)
+        #expect(proxyClear.requiresExplicitRiskAck)
+        let warnClear = CloakApprovalClearSignMetadata(intentLabel: "Transfer", warnings: ["Unverified spender"])
+        #expect(warnClear.requiresExplicitRiskAck)
+
+        // 3. Extended CloakRemoteControlStatus with PolicyEpoch, capabilities, SpendGuardrails, MemoryGovernor
+        let controlJSON = """
+        {
+          "version": 1,
+          "platform": "macos",
+          "deviceName": "Sean's Mac Studio",
+          "securityProfile": "privateCloud",
+          "appsPaused": false,
+          "connectedAppCount": 3,
+          "earn": { "providers": [] },
+          "capabilities": ["chat", "openface-browse", "agent-home", "clear-sign"],
+          "policyEpoch": 9,
+          "postureHash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "strictOfflineSession": false,
+          "spendGuardrails": {
+            "enabled": true,
+            "dailySpentMicroUSD": 5000000,
+            "dailyLimitMicroUSD": 20000000,
+            "formattedDailySpent": "$5.00",
+            "formattedDailyLimit": "$20.00",
+            "quarantined": false
+          },
+          "memoryGovernor": {
+            "activeEngine": "local",
+            "activeModel": "Qwen 3.5 27B",
+            "usedRAMGB": 16.0,
+            "budgetRAMGB": 44.0,
+            "totalRAMGB": 64.0,
+            "canPreemptForChat": true
+          },
+          "pendingAgentHomeProposalCount": 2,
+          "updatedAt": "2026-12-14T18:00:00Z"
+        }
+        """
+        let control = try RegentsJSON.decode(CloakRemoteControlStatus.self, from: Data(controlJSON.utf8))
+        try control.validateRedaction()
+        #expect(control.policyEpoch == 9)
+        #expect(control.capabilities.contains("openface-browse"))
+        #expect(control.spendGuardrails?.burnRatio == 0.25)
+        #expect(control.memoryGovernor?.usageFraction == 0.25)
+        #expect(control.memoryGovernor?.canPreemptForChat == true)
+        #expect(control.pendingAgentHomeProposalCount == 2)
+        #expect(control.humanFirstPostureLabel == "All modes")
+
+        // 4. Personal Agent Home snapshot decode & redaction rejection
+        let cleanHome = CloakAgentHomeSnapshot(
+            policyEpoch: 9,
+            postureHash: "sha256:abcd",
+            packs: [.init(id: "pack-1", name: "Regents iOS", packVersion: 3, handoffCount: 2, hasLocalNotes: true, updatedAt: "2026-12-14T18:00:00Z")],
+            pendingProposals: [.init(id: "prop-1", opId: "handoff.commit", summary: "Commit notes", exactEffect: "Append 1 KB", proposalHash: "sha256:1234", policyEpoch: 9, postureHash: "sha256:abcd", destinationLabel: "Regents iOS", expiresAt: "2026-12-14T19:00:00Z")],
+            recentReceipts: [.init(id: "rcpt-1", opId: "pack.capture", outcome: "completed", verified: true, completedAt: "2026-12-14T18:00:00Z")]
+        )
+        try cleanHome.validateRedaction()
+        let leakyHome = CloakAgentHomeSnapshot(packs: [.init(id: "pack-1", name: "/Users/sean/secret", packVersion: 1)])
+        #expect(throws: CloakCompanionValidationError.self) { try leakyHome.validateRedaction() }
+
+        // 5. OpenFace discover response & redaction rejection
+        let rev = String(repeating: "a", count: 40)
+        let discover = OpenFaceDiscoverResponse(
+            mirrorHost: "openface.co",
+            verifiedOnly: true,
+            desktopHardwareLabel: "Apple Silicon · 64 GB",
+            desktopTorActive: true,
+            models: [
+                OpenFaceDiscoverModel(
+                    id: "qwen3.5-27b", name: "Qwen 3.5 27B", repoId: "Qwen/Qwen3.5-27B-GGUF", revision: rev,
+                    installedOnDesktop: false, recommendedQuant: "Q4_K_M",
+                    availableQuants: [.init(quant: "Q4_K_M", includePattern: "*Q4_K_M*.gguf", sizeBytes: 17_000_000_000)],
+                    openface: CloakOpenFaceProvenance(mirrorHost: "openface.co", repoId: "Qwen/Qwen3.5-27B-GGUF", revision: rev, trustState: .verifiedWitness, verifiedWitnessCount: 2, validSignatureCount: 2)
+                )
+            ]
+        )
+        try discover.validateRedaction()
+        let badDiscover = OpenFaceDiscoverResponse(
+            models: [
+                OpenFaceDiscoverModel(
+                    id: "bad", name: "Bad", repoId: "../etc/passwd", revision: "not-a-sha",
+                    openface: CloakOpenFaceProvenance(mirrorHost: "openface.co", repoId: "org/model", revision: rev)
+                )
+            ]
+        )
+        #expect(throws: CloakCompanionValidationError.self) { try badDiscover.validateRedaction() }
+
+        // 6. Desktop ERC-20 allowances summary
+        let allowances = CloakDesktopAllowancesResponse(
+            routedViaTor: true,
+            network: "Base",
+            chainId: 8453,
+            allowances: [
+                .init(chainId: 8453, token: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", tokenSymbol: "USDC", spender: "0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD", spenderLabel: "Uniswap", allowanceFormatted: "Unlimited", isUnlimited: true),
+                .init(chainId: 8453, token: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", tokenSymbol: "USDC", spender: "0x1111111254EEB25477B68fb85Ed929f73A960582", spenderLabel: "1inch", allowanceFormatted: "$50.00", isUnlimited: false),
+            ]
+        )
+        try allowances.validateRedaction()
+        #expect(allowances.unlimitedCount == 1)
+
+        // 7. Work deep links (Control Center / Action Button / Siri)
+        #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://work")!) == .work(action: nil))
+        #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://work?action=lock-local")!) == .work(action: "lock-local"))
+        #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://work?action=pause-apps")!) == .work(action: "pause-apps"))
+    }
 }
 
 private final class MockCloakSSEURLProtocol: URLProtocol, @unchecked Sendable {

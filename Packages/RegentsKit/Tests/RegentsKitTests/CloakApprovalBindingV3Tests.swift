@@ -28,7 +28,10 @@ struct CloakApprovalBindingV3Tests {
         // Hardware P-256 signature verifies exact stage and policyEpoch and rejects drift.
         let key = P256.Signing.PrivateKey()
         let sig = try CloakRemoteApprovalDecisionRequest.signV3(binding: binding, decision: .approved, using: key)
+        #expect(sig.hasPrefix("p256-der-base64:"))
         #expect(CloakRemoteApprovalDecisionRequest.verifyV3Signature(sig, binding: binding, decision: .approved, publicKey: key.publicKey))
+        let legacySig = CloakCompanionProtocol.legacyApprovalSignaturePrefix + String(sig.dropFirst(CloakCompanionProtocol.approvalSignaturePrefix.count))
+        #expect(CloakRemoteApprovalDecisionRequest.verifyV3Signature(legacySig, binding: binding, decision: .approved, publicKey: key.publicKey))
 
         let tamperedStage = CloakApprovalBindingV3(
             schemaVersion: 3,

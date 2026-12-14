@@ -149,6 +149,7 @@ public enum RegentsDeepLinkRoute: Equatable, Sendable {
     case wallet(rampID: UUID? = nil, openSend: Bool = false)
     case cloakPair(URL)
     case chat(newThread: Bool)
+    case work(action: String? = nil)
     case shareInbox(itemID: UUID?)
     case universalQR(RegentUniversalQR)
 
@@ -197,6 +198,7 @@ public enum RegentsDeepLinkRoute: Equatable, Sendable {
             return .wallet(rampID: q("rampId").flatMap(UUID.init(uuidString:)), openSend: q("action") == "send")
         case "cloak-pair": return .cloakPair(url)
         case "chat": return .chat(newThread: q("new") == "1")
+        case "work": return .work(action: q("action"))
         case "share-inbox": return .shareInbox(itemID: parts.first.flatMap(UUID.init(uuidString:)))
         default: return nil
         }

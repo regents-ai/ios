@@ -46,6 +46,7 @@ struct RegentApprovalSheet: View {
     @State private var approvedDevice: RegentsPairedDevice?
     @State private var errorMessage: String?
     @State private var isExpired = false
+    @State private var clearSignRiskAcknowledged = false
 
     private var slidePhase: RegentSlideToSignControl.Phase { approvalState == .approved ? .confirmed : (signing > 0 ? .signing : .ready) }
 
@@ -57,10 +58,17 @@ struct RegentApprovalSheet: View {
         return nil
     }
 
+    private var requiresClearSignAck: Bool {
+        if case .cloakRemote(let r) = target {
+            return r.clearSignMetadata?.requiresExplicitRiskAck == true
+        }
+        return false
+    }
+
     private var canAct: Bool {
         switch target {
         case .qrSignIn(let c): !isExpired && c.status == .pending && approvalState == .ready && !isActionLocked
-        case .cloakRemote(let r): !isExpired && r.safetyBlockReason == nil && cloak.isPairedAndConfirmed
+        case .cloakRemote(let r): !isExpired && r.safetyBlockReason == nil && cloak.isPairedAndConfirmed && (!requiresClearSignAck || clearSignRiskAcknowledged)
         }
     }
 
@@ -72,12 +80,34 @@ struct RegentApprovalSheet: View {
                     if case .cloakRemote(let r) = target, r.kind.isPrivateMoneyRail || r.privacyMetadata != nil {
                         privateMoneyCard(r)
                     }
+                    if case .cloakRemote(let r) = target, let cs = r.clearSignMetadata {
+                        clearSignCard(r, meta: cs)
+                    }
+                    if case .cloakRemote(let r) = target, let ah = r.agentHomeMetadata {
+                        agentHomeProposalCard(r, meta: ah)
+                    }
                     detailsCard(expired: isExpired)
                     if let block = cloakSafetyBlock {
                         calloutRow("hand.raised.shield.fill", color: .regentError, text: block, card: true)
                     } else if case .cloakRemote(let r) = target, r.kind.isPrivateMoneyRail {
                         calloutRow("lock.shield.fill", color: .regentSuccess,
                                    text: "Hardware \(RegentBiometricGate.hardwareLabel) co-signs only this single-use private-money intent. Shielded notes and spending keys never leave Cloak Desktop.",
+                                   card: false)
+                    } else if case .cloakRemote(let r) = target, r.kind.isClearSignWalletAction {
+                        calloutRow("checkmark.seal.fill", color: .regentSuccess,
+                                   text: "ERC-7730 clear-signed via Cloak Desktop’s Native Wallet-Signer. Signing keys remain sealed in desktop hardware or OS vault.",
+                                   card: false)
+                    } else if case .cloakRemote(let r) = target, r.kind == .agentHomeProposal {
+                        calloutRow("folder.badge.person.crop", color: .regentSuccess,
+                                   text: "Co-signs only this exact SHA-256 Personal Agent Home proposal at PolicyEpoch #\(r.policyEpoch ?? 0). Any edit invalidates this signature.",
+                                   card: false)
+                    } else if case .cloakRemote(let r) = target, r.kind == .secretsBrokerLease || r.kind == .secretTripwire {
+                        calloutRow("key.horizontal.fill", color: .regentWarning,
+                                   text: "Issues a time-bounded Secrets Broker handle without exposing raw credentials to the requesting agent or to this iPhone.",
+                                   card: false)
+                    } else if case .cloakRemote(let r) = target, r.kind == .arkhaiDeal {
+                        calloutRow("briefcase.fill", color: .regentSuccess,
+                                   text: "Co-signs only this single-use Arkhai deal obligation with your hardware \(RegentBiometricGate.hardwareLabel) key.",
                                    card: false)
                     } else if case .cloakRemote(let r) = target, r.kind == .taskmarketAction {
                         calloutRow("lock.shield.fill", color: .regentSuccess,
@@ -141,7 +171,14 @@ struct RegentApprovalSheet: View {
                 statusPill(expired: expired)
             }.frame(maxWidth: .infinity)
         case .cloakRemote(let r):
-            let defaultTone: YukonTileTone = r.kind.isPrivateMoneyRail ? .amethyst : (r.kind == .taskmarketAction ? .cobalt : .ochre)
+            let defaultTone: YukonTileTone = {
+                if r.clearSignMetadata?.isUnlimitedApproval == true || r.kind == .secretTripwire { return .crimson }
+                if r.kind.isPrivateMoneyRail { return .amethyst }
+                if r.kind == .agentHomeProposal { return .cerulean }
+                if r.kind == .secretsBrokerLease { return .steel }
+                if r.kind == .taskmarketAction || r.kind == .arkhaiDeal { return .cobalt }
+                return .ochre
+            }()
             let mineralTone: YukonTileTone = slidePhase == .confirmed ? .forest : (denied || expired ? .crimson : defaultTone)
             VStack(alignment: .leading, spacing: RegentSpacing.sm) {
                 HStack(alignment: .top, spacing: RegentSpacing.sm) {
@@ -234,6 +271,95 @@ struct RegentApprovalSheet: View {
         }.regentCard(padding: RegentSpacing.md)
     }
 
+    private func clearSignCard(_ r: CloakRemoteApprovalRequest, meta: CloakApprovalClearSignMetadata) -> some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+            HStack(spacing: RegentSpacing.xs) {
+                Text("ERC-7730 Clear-Signing").regentEyebrowStyle(13)
+                Spacer(minLength: 0)
+                if let proto = nonEmpty(meta.protocolName) {
+                    pillBadge(label: proto, tone: meta.requiresExplicitRiskAck ? .regentWarning : .regentSuccess)
+                }
+            }
+            if let intent = nonEmpty(meta.intentLabel) {
+                Text(intent)
+                    .font(.regentSemiBold(15, relativeTo: .callout))
+                    .foregroundStyle(Color.regentChrome)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if meta.isUnlimitedApproval {
+                calloutRow("exclamationmark.octagon.fill", color: .regentError, text: "Unlimited token approval requested. Review spender and allowance before signing.", card: false)
+            }
+            if meta.isUpgradeableProxy {
+                calloutRow("exclamationmark.triangle.fill", color: .regentWarning, text: "Target contract is an upgradeable proxy.", card: false)
+            }
+            ForEach(meta.warnings, id: \.self) { warn in
+                calloutRow("exclamationmark.triangle.fill", color: .regentWarning, text: warn, card: false)
+            }
+            RegentHairlines {
+                if let addr = nonEmpty(meta.contractAddress) {
+                    RegentFactRow("Contract", value: EVMAddress(addr)?.shortDisplay ?? addr, mono: true)
+                }
+                if let cid = meta.chainId {
+                    RegentFactRow("Chain ID", value: "\(cid)", mono: true)
+                }
+                ForEach(meta.fields) { field in
+                    RegentFactRow(field.label, value: field.value, mono: true)
+                }
+                if let cap = nonEmpty(meta.zodiacDailyCapSummary) {
+                    RegentFactRow("Zodiac daily cap", value: cap, mono: true)
+                }
+                if let guardHash = nonEmpty(meta.clearSignGuardHash) {
+                    RegentFactRow("Clear-sign guard", value: shortHash(guardHash), mono: true)
+                }
+            }
+            if meta.requiresExplicitRiskAck {
+                RegentDivider(tone: .rule)
+                Toggle(isOn: $clearSignRiskAcknowledged) {
+                    Text("I reviewed the warnings and decoded parameters above")
+                        .font(.regentMedium(13, relativeTo: .footnote))
+                        .foregroundStyle(Color.regentChrome)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .regentAccentTint()
+                .disabled(isActionLocked || approvalState != .ready)
+            }
+        }.regentCard(padding: RegentSpacing.md)
+    }
+
+    private func agentHomeProposalCard(_ r: CloakRemoteApprovalRequest, meta: CloakApprovalAgentHomeMetadata) -> some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+            HStack(spacing: RegentSpacing.xs) {
+                Text("Personal Agent Home").regentEyebrowStyle(13)
+                Spacer(minLength: 0)
+                if let epoch = r.policyEpoch {
+                    pillBadge(label: "Epoch #\(epoch)", tone: chapter.key)
+                }
+            }
+            RegentHairlines {
+                if let pack = nonEmpty(meta.packName) { RegentFactRow("Context Pack", value: pack) }
+                if let from = nonEmpty(meta.proposingAgent) { RegentFactRow("Proposing agent", value: from) }
+                if let to = nonEmpty(meta.targetAgent) { RegentFactRow("Target agent", value: to) }
+                if let count = meta.fileCount { RegentFactRow("Files touched", value: count == 1 ? "1 file" : "\(count) files", mono: true) }
+                if let hash = nonEmpty(meta.proposalHash) { RegentFactRow("Proposal SHA-256", value: shortHash(hash), mono: true) }
+            }
+            if let excerpt = nonEmpty(meta.excerpt) {
+                Text(excerpt)
+                    .font(.regentBody(12, relativeTo: .caption))
+                    .foregroundStyle(Color.regentTextMuted)
+                    .padding(RegentSpacing.cardInset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.regentSurfaceMuted, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.regentCard(padding: RegentSpacing.md)
+    }
+
+    private func shortHash(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > 18 else { return trimmed }
+        return "\(trimmed.prefix(12))…\(trimmed.suffix(6))"
+    }
+
     private func detailsCard(expired: Bool) -> some View {
         VStack(alignment: .leading, spacing: RegentSpacing.xs) {
             if target.isCloak { Text("Action details").regentEyebrowStyle(13) }
@@ -251,6 +377,25 @@ struct RegentApprovalSheet: View {
                     if let dRail = r.destinationRail { RegentFactRow("Destination rail", value: dRail.capitalized) }
                     if let dest = r.destinationShortDisplay { RegentFactRow("Destination", value: dest, mono: true) }
                     RegentFactRow("Policy reason", value: r.reason)
+                    if r.schemaVersion == 3 {
+                        RegentFactRow("Cryptographic binding", value: "RFC 8785 JCS v3", mono: true)
+                    }
+                    if let stage = r.stage {
+                        RegentFactRow("Stage", value: stage.rawValue, mono: true)
+                    }
+                    if let epoch = r.policyEpoch, epoch > 0 {
+                        RegentFactRow("PolicyEpoch", value: "#\(epoch)", mono: true)
+                    }
+                    if let digest = nonEmpty(r.artifactOrArgsSha256) {
+                        HStack {
+                            RegentFactRow("Artifact SHA-256", value: shortHash(digest), mono: true)
+                            RegentCopyButton(digest, style: .icon)
+                                .accessibilityLabel("Copy artifact SHA-256 digest")
+                        }
+                    }
+                    if let posture = nonEmpty(r.postureHash) {
+                        RegentFactRow("Posture hash", value: shortHash(posture), mono: true)
+                    }
                     if let expiry = r.expiresAtDate { RegentFactRow("Expires", value: expired ? "Expired" : expiry.formatted(date: .omitted, time: .shortened), mono: true) }
                 }
             }
@@ -333,14 +478,8 @@ struct RegentApprovalSheet: View {
                     RegentHapticEngine.shared.playCancelSnapBack()
                     return
                 }
-                let signature = try CloakCompanionKeychain.signApprovalDecision(approvalID: r.id, challengeNonce: r.challengeNonce, decision: .approved)
-                _ = try await cloak.transport.submitApprovalDecision(
-                    id: r.id,
-                    decision: try CloakRemoteApprovalDecisionRequest(
-                        decision: .approved, challengeNonce: r.challengeNonce, biometricVerified: verified,
-                        decidedByDevice: UIDevice.current.name, signature: signature
-                    )
-                )
+                let decisionReq = try buildCloakDecisionRequest(for: r, decision: .approved, biometricVerified: verified, note: nil)
+                _ = try await cloak.transport.submitApprovalDecision(id: r.id, decision: decisionReq)
                 isDismissingAfterConfirm = true
                 approvalState = .approved
                 RegentHapticEngine.shared.playTransactionConfirmed()
@@ -349,14 +488,8 @@ struct RegentApprovalSheet: View {
                 isDismissingAfterConfirm = false
                 dismiss()
             case (.cloakRemote(let r), false):
-                let signature = try CloakCompanionKeychain.signApprovalDecision(approvalID: r.id, challengeNonce: r.challengeNonce, decision: .rejected)
-                _ = try await cloak.transport.submitApprovalDecision(
-                    id: r.id,
-                    decision: try CloakRemoteApprovalDecisionRequest(
-                        decision: .rejected, challengeNonce: r.challengeNonce, biometricVerified: false,
-                        decidedByDevice: UIDevice.current.name, signature: signature, note: "Rejected from iPhone"
-                    )
-                )
+                let decisionReq = try buildCloakDecisionRequest(for: r, decision: .rejected, biometricVerified: false, note: "Rejected from iPhone")
+                _ = try await cloak.transport.submitApprovalDecision(id: r.id, decision: decisionReq)
                 approvalState = .denied
                 RegentHapticEngine.shared.playPrivacyToggle()
                 onResolved?()
@@ -366,10 +499,75 @@ struct RegentApprovalSheet: View {
             if approve { RegentHapticEngine.shared.playCancelSnapBack() }
             if target.isExpired(at: .now) { isExpired = true }
             let desc = error.localizedDescription
-            if desc.localizedCaseInsensitiveContains("already") || desc.localizedCaseInsensitiveContains("expired") || desc.localizedCaseInsensitiveContains("not found") || desc.contains("409") || desc.contains("410") {
+            if desc.localizedCaseInsensitiveContains("already")
+                || desc.localizedCaseInsensitiveContains("expired")
+                || desc.localizedCaseInsensitiveContains("not found")
+                || desc.localizedCaseInsensitiveContains("policy_epoch_drift")
+                || desc.localizedCaseInsensitiveContains("policyepoch")
+                || desc.localizedCaseInsensitiveContains("security posture changed")
+                || desc.contains("409")
+                || desc.contains("410")
+            {
                 onResolved?()
             }
             errorMessage = desc
         }
+    }
+
+    private func buildCloakDecisionRequest(
+        for r: CloakRemoteApprovalRequest,
+        decision: CloakRemoteApprovalDecision,
+        biometricVerified: Bool,
+        note: String?
+    ) throws -> CloakRemoteApprovalDecisionRequest {
+        let deviceName = UIDevice.current.name
+        if r.schemaVersion == 3 {
+            var dest = r.destinationRail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if let addr = r.destinationAddress?.trimmingCharacters(in: .whitespacesAndNewlines), !addr.isEmpty {
+                dest = dest + ":" + addr
+            }
+            let currency = nonEmpty(r.currency) ?? "USD"
+            let binding = CloakApprovalBindingV3(
+                schemaVersion: 3,
+                approvalId: r.id.uuidString.lowercased(),
+                operationKind: r.kind.rawValue,
+                stage: r.stage ?? .execute,
+                destination: dest,
+                artifactOrArgsSha256: r.artifactOrArgsSha256 ?? "",
+                maxCostMicroUsd: r.amountMicroUSD,
+                currency: currency,
+                expiresAtRfc3339: r.expiresAt,
+                policyEpoch: r.policyEpoch ?? 0,
+                postureHash: r.postureHash ?? "",
+                challengeNonce: r.challengeNonce,
+                approvingPrincipalId: r.approvingPrincipalId ?? "",
+                approvingDeviceId: deviceName
+            )
+            let sig = try CloakCompanionKeychain.signApprovalDecisionV3(binding: binding, decision: decision)
+            return try CloakRemoteApprovalDecisionRequest(
+                decision: decision,
+                challengeNonce: r.challengeNonce,
+                biometricVerified: biometricVerified,
+                decidedByDevice: deviceName,
+                signature: sig,
+                note: note,
+                signaturePayloadVersion: 3,
+                approvingDeviceId: deviceName,
+                expectedPolicyEpoch: r.policyEpoch
+            )
+        }
+        let sig = try CloakCompanionKeychain.signApprovalDecision(
+            approvalID: r.id,
+            challengeNonce: r.challengeNonce,
+            decision: decision
+        )
+        return try CloakRemoteApprovalDecisionRequest(
+            decision: decision,
+            challengeNonce: r.challengeNonce,
+            biometricVerified: biometricVerified,
+            decidedByDevice: deviceName,
+            signature: sig,
+            note: note
+        )
     }
 }

@@ -139,6 +139,50 @@ final class RegentsLiveActivityCoordinator {
         Task(priority: .utility) { await LiveActivityOpQueue.shared.endAll(kind: .rampSettlement) }
     }
 
+    var isDesktopWorkActivityActive: Bool {
+        activeActivity(for: .desktopWork) != nil
+    }
+
+    func syncDesktopWorkActivity(deviceName: String, control: CloakRemoteControlStatus, hideBalances: Bool = false) {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let serving = control.earn.providers.filter(\.isServing).count
+        let activeJobs = control.taskmarket?.activeTaskCount ?? 0
+        let earned = hideBalances ? "••••" : control.combinedEarnedUSDC.formattedUSD
+        let subtitle: String = {
+            if control.strictOfflineSession == true { return "Strict Offline Session" }
+            if control.securityProfile == .localOnly { return "Locked · Local only" }
+            if let db = control.darkbloom, let tps = db.tokensPerSecond, tps > 0 {
+                return String(format: "Darkbloom · %.1f tok/s", tps)
+            }
+            if activeJobs > 0 { return activeJobs == 1 ? "1 active Taskmarket job" : "\(activeJobs) active Taskmarket jobs" }
+            if serving > 0 { return "Serving idle compute" }
+            return control.humanFirstPostureLabel
+        }()
+        let badge: String = {
+            if control.strictOfflineSession == true || control.securityProfile == .localOnly { return "Locked" }
+            if serving > 0 || activeJobs > 0 { return "Live" }
+            return "Ready"
+        }()
+        let progress = control.memoryGovernor?.usageFraction ?? (serving > 0 ? 0.65 : (activeJobs > 0 ? 0.5 : 0.15))
+        upsert(
+            kind: .desktopWork,
+            title: deviceName,
+            deepLinkURL: "regentsmobile://work",
+            state: .init(
+                subtitle: subtitle,
+                progress: min(max(progress, 0.05), 1.0),
+                metricText: "\(earned) · \(control.connectedAppCount) apps",
+                badgeText: badge,
+                isComplete: false,
+                isFailed: control.spendGuardrails?.quarantined == true
+            )
+        )
+    }
+
+    func endDesktopWorkActivity() {
+        Task(priority: .utility) { await LiveActivityOpQueue.shared.endAll(kind: .desktopWork) }
+    }
+
     func syncRampSettlementActivity(transactions: [RampTransaction], hideBalances: Bool = false) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         if let active = transactions.first(where: { [.pending, .transferRequired, .submitted].contains($0.status) }) {

@@ -16,6 +16,7 @@ struct ModelPickerSheet: View {
     @State private var deleteWeightsTarget: OnDeviceModelID?
     @State private var inspectedMeshModel: CloakMeshModel?
     @State private var pendingRouteAfterInspect: InferenceRoute?
+    @State private var showingOpenFaceBrowse = false
 
     init(threadID: UUID, currentRoute: InferenceRoute) {
         self.threadID = threadID; self.currentRoute = currentRoute
@@ -66,6 +67,23 @@ struct ModelPickerSheet: View {
                             ForEach(cloak.remoteModels) { remote in
                                 meshModelRow(remote, selected: currentRoute == .cloakMac(modelName: remote.id))
                             }
+                        }
+                        if cloak.supportsOpenFaceBrowse {
+                            Button {
+                                showingOpenFaceBrowse = true
+                            } label: {
+                                HStack(spacing: RegentSpacing.sm) {
+                                    Label("Browse OpenFace on \(desktopLabel)…", systemImage: "magnifyingglass.circle.fill")
+                                        .font(.regentSemiBold(14, relativeTo: .callout))
+                                        .foregroundStyle(.regentAccent)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right")
+                                        .font(.regentIconSmallBold)
+                                        .foregroundStyle(Color.regentTextMuted)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!preferences.allowsLiveActions || preferences.allowedConnections == .localOnly)
                         }
                     } else {
                         RegentAdaptiveRow(horizontalSpacing: RegentSpacing.sm) {
@@ -135,6 +153,9 @@ struct ModelPickerSheet: View {
                     isSelected: currentRoute == .cloakMac(modelName: remote.id),
                     onSelect: { pendingRouteAfterInspect = .cloakMac(modelName: remote.id) }
                 )
+            }
+            .regentFastSheet(isPresented: $showingOpenFaceBrowse) {
+                OpenFaceDesktopBrowseSheet()
             }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {

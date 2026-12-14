@@ -68,6 +68,7 @@ final class NavigationRouter {
     var pendingScannedQR: RegentUniversalQR?
     var pendingScannedPaymentQR: BasePaymentQR?
     var pendingAgentPairingCodeFromQR: String?
+    var pendingDesktopQuickAction: String?
     var errorMessage: String?
     var statusMessage: String?
     var statusToastID = UUID()
@@ -136,6 +137,7 @@ final class NavigationRouter {
         case .wallet: selectedTab = .wallet
         case .requests: selectedTab = .agents; selectedAgentsSection = .requests; Task { await wallet.refreshPaymentRequests() }
         case .pairedScreenshots: selectedTab = .agents; selectedAgentsSection = .agents; shouldOpenScreenshotSearch = true
+        case .work(let action): selectedTab = .work; pendingDesktopQuickAction = action
         }
     }
 
@@ -150,6 +152,7 @@ final class NavigationRouter {
             Task { await wallet.refreshRampActivity() }
         case .cloakPair(let u): selectedTab = .chat; do { try cloak.reviewPairingURL(u) } catch { cloak.notice = error.localizedDescription }; present(.controlDeck)
         case .chat(let new): selectedTab = .chat; if new { _ = chat.createNewThread(route: chat.preferredOnDeviceRoute(effort: .medium)) }
+        case .work(let action): selectedTab = .work; pendingDesktopQuickAction = action
         case .shareInbox(let id): selectedTab = .chat; Task { await chat.ingestSharedInbox(specificID: id) }
         case .universalQR(let qr): handleScannedQR(qr, wallet: wallet, cloak: cloak)
         }

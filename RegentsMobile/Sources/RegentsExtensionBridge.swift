@@ -7,6 +7,7 @@ struct RegentsLiveActivityAttributes: ActivityAttributes, Sendable {
     enum Kind: String, Codable, Hashable, Sendable {
         case modelDownload
         case rampSettlement
+        case desktopWork
     }
 
     struct ContentState: Codable, Hashable, Sendable {

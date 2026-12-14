@@ -5,8 +5,14 @@ import UIKit
 
 struct AgentsTabView: View {
     private enum ActiveSheet: Identifiable {
-        case pair, addAddress
-        var id: Int { hashValue }
+        case pair, addAddress, capturePack(CloakAgentHomePackSummary)
+        var id: String {
+            switch self {
+            case .pair: "pair"
+            case .addAddress: "addAddress"
+            case .capturePack(let p): "capture-\(p.id)"
+            }
+        }
     }
 
     @Environment(AppModel.self) private var model
@@ -15,6 +21,7 @@ struct AgentsTabView: View {
     @Environment(AgentsStore.self) private var agentsStore
     @Environment(CloakCompanionStore.self) private var cloak
     @Environment(RegentPreferences.self) private var preferences
+    @Environment(\.regentChapter) private var chapter
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var activeSheet: ActiveSheet?
     @State private var showingScreenshotSearch = false
@@ -81,6 +88,7 @@ struct AgentsTabView: View {
                 switch sheet {
                 case .pair: PairAgentSheet()
                 case .addAddress: AddAgentAddressSheet()
+                case .capturePack(let pack): AgentHomePocketCaptureSheet(pack: pack)
                 }
             }
             .navigationDestination(isPresented: $showingScreenshotSearch) { ScreenshotSearchView().regentFastNavigation() }
@@ -149,6 +157,10 @@ struct AgentsTabView: View {
                         .listRowInsets(RegentListInsets.padded)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
+                }
+
+                if cloak.isPairedAndConfirmed && (cloak.supportsAgentHome || cloak.agentHomeSnapshot != nil) {
+                    personalAgentHomeSection
                 }
 
                 if !wallet.isSignedIn {
@@ -226,7 +238,177 @@ struct AgentsTabView: View {
                 } else {
                     await agentsStore.refreshAgents(); await wallet.refreshSpendPolicies()
                 }
+                if cloak.isPairedAndConfirmed && cloak.supportsAgentHome {
+                    _ = try? await cloak.fetchAgentHomeStatus()
+                }
             }
+            .task(id: cloak.isPairedAndConfirmed) {
+                guard cloak.isPairedAndConfirmed, cloak.supportsAgentHome, cloak.agentHomeSnapshot == nil, router.allowsLiveActions else { return }
+                _ = try? await cloak.fetchAgentHomeStatus()
+            }
+    }
+
+    @ViewBuilder
+    private var personalAgentHomeSection: some View {
+        let snap = cloak.agentHomeSnapshot
+        Section {
+            VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                HStack(spacing: RegentSpacing.xs) {
+                    Label("Personal Agent Home", systemImage: "folder.badge.person.crop")
+                        .font(.regentSemiBold(15, relativeTo: .callout))
+                        .foregroundStyle(Color.regentChrome)
+                    Spacer(minLength: 0)
+                    if let epoch = snap?.policyEpoch ?? cloak.controlStatus?.policyEpoch {
+                        Text("Epoch #\(epoch)")
+                            .font(.regentMono(10, relativeTo: .caption2))
+                            .foregroundStyle(Color.regentSuccess)
+                            .padding(.horizontal, RegentSpacing.xs)
+                            .padding(.vertical, RegentSpacing.xxxs)
+                            .background(Color.regentTintFill(.regentSuccess), in: Capsule())
+                    }
+                    Button {
+                        Task { _ = try? await cloak.fetchAgentHomeStatus() }
+                    } label: {
+                        if cloak.isLoadingAgentHome {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.regentIconSmallBold)
+                                .foregroundStyle(Color.regentTextMuted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(cloak.isLoadingAgentHome || !router.allowsLiveActions)
+                    .accessibilityLabel("Refresh Personal Agent Home")
+                }
+
+                if let snap {
+                    if !snap.pendingProposals.isEmpty {
+                        RegentDivider(tone: .rule)
+                        Text("Pending SHA-256 Proposals (\(snap.pendingProposals.count))")
+                            .font(.regentMono(11, relativeTo: .caption2))
+                            .foregroundStyle(Color.regentWarning)
+                        ForEach(Array(snap.pendingProposals.prefix(4))) { prop in
+                            Button {
+                                openProposalApproval(prop)
+                            } label: {
+                                HStack(alignment: .top, spacing: RegentSpacing.sm) {
+                                    Image(systemName: "doc.badge.gearshape.fill")
+                                        .font(.regentIconMedium)
+                                        .foregroundStyle(Color.regentWarning)
+                                    VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                        Text(prop.summary)
+                                            .font(.regentSemiBold(13, relativeTo: .footnote))
+                                            .foregroundStyle(Color.regentChrome)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        Text("\(prop.destinationLabel) · \(prop.proposalHash.prefix(16))…")
+                                            .font(.regentMono(10, relativeTo: .caption2))
+                                            .foregroundStyle(Color.regentTextMuted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right")
+                                        .font(.regentIconSmallBold)
+                                        .foregroundStyle(Color.regentWarning)
+                                }
+                                .padding(RegentSpacing.compact)
+                                .background(Color.regentTintFill(.regentWarning), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                            }
+                            .buttonStyle(RegentPressScaleButtonStyle())
+                        }
+                    }
+
+                    if !snap.packs.isEmpty {
+                        RegentDivider(tone: .rule)
+                        Text("Project Context Packs")
+                            .font(.regentMono(11, relativeTo: .caption2))
+                            .foregroundStyle(Color.regentTextMuted)
+                        ForEach(Array(snap.packs.prefix(5))) { pack in
+                            HStack(spacing: RegentSpacing.sm) {
+                                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                    Text(pack.name)
+                                        .font(.regentMedium(14, relativeTo: .subheadline))
+                                        .foregroundStyle(Color.regentChrome)
+                                        .lineLimit(1)
+                                    Text("v\(pack.packVersion) · \(pack.handoffCount) \(pack.handoffCount == 1 ? "handoff" : "handoffs")\(pack.hasLocalNotes ? " · Notes" : "")")
+                                        .font(.regentMono(10, relativeTo: .caption2))
+                                        .foregroundStyle(Color.regentTextMuted)
+                                }
+                                Spacer(minLength: RegentSpacing.xs)
+                                Button {
+                                    activeSheet = .capturePack(pack)
+                                } label: {
+                                    Label("Capture", systemImage: "square.and.pencil")
+                                        .font(.regentSemiBold(12, relativeTo: .caption))
+                                        .foregroundStyle(.regentAccent)
+                                        .padding(.horizontal, RegentSpacing.sm)
+                                        .frame(minHeight: 32)
+                                        .background(Color.regentTintFill(chapter.key), in: Capsule())
+                                }
+                                .buttonStyle(RegentPressScaleButtonStyle())
+                                .disabled(!router.allowsLiveActions)
+                            }
+                        }
+                    }
+
+                    if !snap.recentReceipts.isEmpty {
+                        RegentDivider(tone: .rule)
+                        Text("Verified Ed25519 Receipts")
+                            .font(.regentMono(11, relativeTo: .caption2))
+                            .foregroundStyle(Color.regentTextMuted)
+                        ForEach(Array(snap.recentReceipts.prefix(3))) { rec in
+                            HStack(spacing: RegentSpacing.xs) {
+                                Image(systemName: rec.verified ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                                    .font(.regentIconSmallBold)
+                                    .foregroundStyle(rec.verified ? Color.regentSuccess : Color.regentWarning)
+                                Text(rec.opId)
+                                    .font(.regentMono(11, relativeTo: .caption2))
+                                    .foregroundStyle(Color.regentChrome)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 0)
+                                Text(rec.verified ? "Verified" : rec.outcome)
+                                    .font(.regentMono(10, relativeTo: .caption2))
+                                    .foregroundStyle(rec.verified ? Color.regentSuccess : Color.regentTextMuted)
+                            }
+                        }
+                    }
+                } else {
+                    Text("Syncing Personal Agent Home packs, proposals & receipts from \(cloak.pairedDeviceName)…")
+                        .font(.regentBody(12, relativeTo: .caption))
+                        .foregroundStyle(Color.regentTextMuted)
+                }
+            }
+            .regentCard(padding: RegentSpacing.content)
+            .listRowInsets(RegentListInsets.padded)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        } header: {
+            Text("Personal Agent Home").regentEyebrowStyle(12)
+        }
+        .listSectionSeparator(.hidden)
+    }
+
+    private func openProposalApproval(_ prop: CloakAgentHomePendingProposal) {
+        if let uuid = UUID(uuidString: prop.id),
+           let existing = cloak.pendingApprovals.first(where: { $0.id == uuid }) {
+            router.present(.cloakRemoteApproval(existing))
+            return
+        }
+        Task {
+            if let uuid = UUID(uuidString: prop.id),
+               let fetched = try? await cloak.fetchApproval(id: uuid) {
+                router.present(.cloakRemoteApproval(fetched))
+                return
+            }
+            let approvals = (try? await cloak.fetchPendingApprovals()) ?? cloak.pendingApprovals
+            if let match = approvals.first(where: { $0.id.uuidString.lowercased() == prop.id.lowercased() || $0.artifactOrArgsSha256 == prop.proposalHash }) {
+                router.present(.cloakRemoteApproval(match))
+            } else {
+                router.showToast("Open Cloak Desktop to review proposal \(prop.opId).")
+            }
+        }
     }
 
     private var desktopAndFoldersBento: some View {
@@ -736,5 +918,114 @@ private struct AddAgentAddressSheet: View {
         }
         localError = nil; isSubmitting = true; defer { isSubmitting = false }
         do { _ = try await agentsStore.addAgent(name: name.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, address: addr); dismiss() } catch { localError = error.localizedDescription }
+    }
+}
+
+private struct AgentHomePocketCaptureSheet: View {
+    let pack: CloakAgentHomePackSummary
+    @Environment(CloakCompanionStore.self) private var cloak
+    @Environment(NavigationRouter.self) private var router
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var title = ""
+    @State private var content = ""
+    @State private var isSubmitting = false
+    @State private var localError: String?
+
+    private var detectedSecretKind: String? {
+        SecretTripwire.scan(title).first?.kind ?? SecretTripwire.scan(content).first?.kind
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                RegentSection("Context Pack") {
+                    LabeledContent("Pack", value: pack.name)
+                    LabeledContent("Version", value: "v\(pack.packVersion)")
+                }
+                RegentSection("Pocket Note") {
+                    TextField("Short title", text: Binding(
+                        get: { title },
+                        set: { title = String($0.prefix(120)) }
+                    ))
+                    TextEditor(text: Binding(
+                        get: { content },
+                        set: { content = String($0.prefix(4_000)) }
+                    ))
+                    .frame(minHeight: 140)
+                    Button {
+                        if let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
+                            content = String(clip.prefix(4_000))
+                            if title.isEmpty { title = "Clipboard capture" }
+                        }
+                    } label: {
+                        Label("Paste from Clipboard", systemImage: "doc.on.clipboard")
+                    }
+                    .disabled(isSubmitting)
+                }
+                if let leak = detectedSecretKind {
+                    RegentSection {
+                        Label("Blocked: detected sensitive \(leak). Remove secrets before sending to Cloak Desktop.", systemImage: "hand.raised.shield.fill")
+                            .font(.regentBody(13, relativeTo: .footnote))
+                            .foregroundStyle(Color.regentError)
+                    }
+                }
+                if let localError {
+                    RegentSection {
+                        Text(localError)
+                            .font(.regentBody(13, relativeTo: .footnote))
+                            .foregroundStyle(Color.regentError)
+                    }
+                }
+                RegentSection {
+                    Button {
+                        Task { await submit() }
+                    } label: {
+                        if isSubmitting {
+                            ProgressView().frame(maxWidth: .infinity)
+                        } else {
+                            Text("Append to Desktop Pack").frame(maxWidth: .infinity)
+                        }
+                    }
+                    .disabled(
+                        !router.allowsLiveActions
+                            || isSubmitting
+                            || detectedSecretKind != nil
+                            || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
+                }
+            }
+            .regentGroupedList(.plain)
+            .navigationTitle("Pocket Capture")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }.disabled(isSubmitting)
+                }
+            }
+            .interactiveDismissDisabled(isSubmitting)
+        }
+        .regentSheet(detents: [.medium, .large])
+    }
+
+    private func submit() async {
+        guard !isSubmitting, detectedSecretKind == nil else { return }
+        localError = nil
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            let res = try await cloak.captureIntoContextPack(
+                packID: pack.id,
+                title: title,
+                content: content,
+                source: "iphone"
+            )
+            let ver = res.packVersion.map { " (v\($0))" } ?? ""
+            router.showToast("Captured note to \(pack.name)\(ver).")
+            dismiss()
+        } catch {
+            localError = error.localizedDescription
+        }
     }
 }

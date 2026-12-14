@@ -9,6 +9,7 @@ enum RegentsAppRoute: Sendable {
     case wallet
     case requests
     case pairedScreenshots
+    case work(action: String? = nil)
 }
 
 @MainActor
@@ -148,6 +149,42 @@ struct SearchPairedScreenshotsIntent: AppIntent {
     }
 }
 
+struct LockCloakDesktopIntent: AppIntent {
+    static let title: LocalizedStringResource = "Lock Cloak Desktop Local-Only"
+    static let description = IntentDescription("Opens Regents Work with a one-tap confirmation to lock your paired Cloak Desktop to Local only.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        RegentsAppRouteRelay.shared.dispatch(.work(action: "lock-local"))
+        return .result()
+    }
+}
+
+struct PauseCloakAppsIntent: AppIntent {
+    static let title: LocalizedStringResource = "Pause Cloak Connected Apps"
+    static let description = IntentDescription("Opens Regents Work with a quick confirmation to pause connected AI apps on your paired Cloak Desktop.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        RegentsAppRouteRelay.shared.dispatch(.work(action: "pause-apps"))
+        return .result()
+    }
+}
+
+struct OpenCloakWorkIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open Cloak Desktop Control"
+    static let description = IntentDescription("Opens the Regents Work tab to inspect and control your paired Cloak Desktop.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        RegentsAppRouteRelay.shared.dispatch(.work(action: nil))
+        return .result()
+    }
+}
+
 // MARK: - Siri & Action Button Shortcuts Provider
 
 struct RegentsAppShortcuts: AppShortcutsProvider {
@@ -188,6 +225,33 @@ struct RegentsAppShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Find Paired Screenshots",
             systemImageName: "photo.on.rectangle.angled"
+        )
+        AppShortcut(
+            intent: LockCloakDesktopIntent(),
+            phrases: [
+                "Lock Cloak Desktop in \(.applicationName)",
+                "Lock my desktop local only in \(.applicationName)",
+            ],
+            shortTitle: "Lock Cloak Local",
+            systemImageName: "lock.shield.fill"
+        )
+        AppShortcut(
+            intent: PauseCloakAppsIntent(),
+            phrases: [
+                "Pause Cloak apps in \(.applicationName)",
+                "Pause connected AI apps in \(.applicationName)",
+            ],
+            shortTitle: "Pause Cloak Apps",
+            systemImageName: "pause.circle.fill"
+        )
+        AppShortcut(
+            intent: OpenCloakWorkIntent(),
+            phrases: [
+                "Open Cloak work in \(.applicationName)",
+                "Check my desktop in \(.applicationName)",
+            ],
+            shortTitle: "Cloak Control",
+            systemImageName: "desktopcomputer"
         )
     }
 }

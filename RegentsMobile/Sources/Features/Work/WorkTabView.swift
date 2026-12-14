@@ -5,12 +5,16 @@ struct WorkTabView: View {
     private enum ConfirmAction: Identifiable {
         case pauseApps
         case lockLocalOnly
+        case strictOfflineSession
+        case rotatePolicyEpoch
         case cancelTask(CloakTaskmarketTask)
 
         var id: String {
             switch self {
             case .pauseApps: "pause-apps"
             case .lockLocalOnly: "lock-local-only"
+            case .strictOfflineSession: "strict-offline-session"
+            case .rotatePolicyEpoch: "rotate-policy-epoch"
             case .cancelTask(let task): "cancel-\(task.id)"
             }
         }
@@ -19,6 +23,8 @@ struct WorkTabView: View {
             switch self {
             case .pauseApps: "Stop Cloak Incognito?"
             case .lockLocalOnly: "Lock Desktop to Local Only?"
+            case .strictOfflineSession: "Trigger Strict Offline Session?"
+            case .rotatePolicyEpoch: "Rotate PolicyEpoch?"
             case .cancelTask: "Cancel Taskmarket Job?"
             }
         }
@@ -27,6 +33,8 @@ struct WorkTabView: View {
             switch self {
             case .pauseApps: "Stop Connected Apps"
             case .lockLocalOnly: "Lock to Local Only"
+            case .strictOfflineSession: "Enforce Strict Offline"
+            case .rotatePolicyEpoch: "Rotate Epoch Now"
             case .cancelTask: "Cancel Job"
             }
         }
@@ -35,6 +43,8 @@ struct WorkTabView: View {
             switch self {
             case .pauseApps: "Connected coding agents and apps on your paired laptop will be paused immediately."
             case .lockLocalOnly: "Switches Cloak Desktop to Local Only and blocks Darkbloom, Antseed, Taskmarket, and cloud AI until re-enabled physically on the laptop."
+            case .strictOfflineSession: "One-way lockdown: blocks all cloud & remote traffic, stops serving, and pauses apps. Re-enabling requires physical interaction on your Mac."
+            case .rotatePolicyEpoch: "Increments Cloak Desktop’s PolicyEpoch so all previously staged agent proposals and stale grants immediately fail closed."
             case .cancelTask(let task): "Stops “\(task.title)” on your paired laptop. Any unsubmitted work on this job will be discarded."
             }
         }
@@ -60,6 +70,7 @@ struct WorkTabView: View {
     @State private var actionError: String?
     @State private var pendingConfirm: ConfirmAction?
     @State private var commandCount = 0
+    @State private var isLiveActivityPinned = false
     #if DEBUG
     @State private var openPreviewDarkbloomMonitor = false
     #endif
@@ -80,6 +91,9 @@ struct WorkTabView: View {
                         unpairedState
                     } else {
                         pairedHeroCard
+                        if let notice = cloak.lastLockdownNotice {
+                            lockdownDeliveryBanner(notice: notice, state: cloak.lastLockdownDeliveryState)
+                        }
                         if !cloak.pendingApprovals.isEmpty {
                             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                                 if let firstApproval = cloak.pendingApprovals.first(where: { !$0.isExpired(at: ctx.date) }) {
@@ -88,6 +102,9 @@ struct WorkTabView: View {
                             }
                         }
                         if let control {
+                            if control.memoryGovernor != nil || control.spendGuardrails != nil {
+                                desktopComputeAndSpendSection(control)
+                            }
                             inferenceServingSection(control)
                             taskmarketSection(control)
                             desktopGuardrailsSection(control)
@@ -152,16 +169,7 @@ struct WorkTabView: View {
                 presenting: pendingConfirm
             ) { action in
                 Button(action.confirmLabel, role: .destructive) {
-                    pendingConfirm = nil
-                    commandCount += 1
-                    switch action {
-                    case .pauseApps:
-                        runRemote { _ = try await cloak.setAppsPaused(true) }
-                    case .lockLocalOnly:
-                        runRemote { _ = try await cloak.lockDesktopToLocalOnly() }
-                    case .cancelTask(let task):
-                        runRemote { _ = try await cloak.performTaskmarketTaskAction(taskID: task.id, action: "cancel") }
-                    }
+                    executeConfirmedAction(action)
                 }
                 Button("Cancel", role: .cancel) { pendingConfirm = nil }
             } message: { action in
@@ -169,7 +177,39 @@ struct WorkTabView: View {
             }
             .sensoryFeedback(.impact(weight: .light), trigger: commandCount)
             .onChange(of: cloak.isPairedAndConfirmed) { _, paired in
-                if !paired { pendingConfirm = nil }
+                if !paired {
+                    pendingConfirm = nil
+                    if isLiveActivityPinned {
+                        isLiveActivityPinned = false
+                        model.liveActivityCoordinator.endDesktopWorkActivity()
+                    }
+                }
+            }
+            .onChange(of: cloak.controlStatus) { _, updated in
+                if let updated, isLiveActivityPinned, cloak.isPairedAndConfirmed {
+                    model.liveActivityCoordinator.syncDesktopWorkActivity(
+                        deviceName: cloak.pairedDeviceName,
+                        control: updated,
+                        hideBalances: preferences.hideBalances
+                    )
+                }
+            }
+            .onChange(of: router.pendingDesktopQuickAction, initial: true) { _, action in
+                guard let action else { return }
+                router.pendingDesktopQuickAction = nil
+                guard cloak.isPairedAndConfirmed else {
+                    router.showToast("Pair Cloak Desktop first to run quick lockdown actions.")
+                    return
+                }
+                switch action {
+                case "lock-local": pendingConfirm = .lockLocalOnly
+                case "pause-apps": pendingConfirm = .pauseApps
+                case "strict-offline": pendingConfirm = .strictOfflineSession
+                default: break
+                }
+            }
+            .onAppear {
+                isLiveActivityPinned = model.liveActivityCoordinator.isDesktopWorkActivityActive
             }
             .onChange(of: cloak.controlStatus?.taskmarket?.activeTasks) { _, tasks in
                 if case .cancelTask(let target) = pendingConfirm {
@@ -367,7 +407,9 @@ struct WorkTabView: View {
                     .foregroundStyle(Color.yukonOnMineralMuted)
                     .fixedSize(horizontal: false, vertical: true)
             } trailing: {
-                Text("\(cloak.pairedPlatform.shortLabel) · \(control?.securityProfile.label ?? "Connecting")")
+                let postureText = control?.humanFirstPostureLabel ?? "Connecting"
+                let epochSuffix = control?.policyEpoch.map { " · Ep #\($0)" } ?? ""
+                Text("\(cloak.pairedPlatform.shortLabel) · \(postureText)\(epochSuffix)")
                     .font(.regentMono(11, relativeTo: .caption2))
                     .foregroundStyle(Color.yukonOnMineralSubtle)
                     .fixedSize()
@@ -435,6 +477,112 @@ struct WorkTabView: View {
                 .disabled(!router.allowsLiveActions || cloak.isRefreshing)
         }
         .regentCard(padding: RegentSpacing.md)
+    }
+
+    private func lockdownDeliveryBanner(notice: String, state: CloakRemoteCommandDeliveryState?) -> some View {
+        let tone: Color = switch state {
+        case .executed, .acknowledged: .regentSuccess
+        case .unreachablePendingConnectivity, .expired, .rejectedEpochDrift: .regentError
+        case .sent, .delivered, .queuedLocally, .none: .regentWarning
+        }
+        let symbol: String = switch state {
+        case .executed, .acknowledged: "checkmark.shield.fill"
+        case .unreachablePendingConnectivity, .expired, .rejectedEpochDrift: "exclamationmark.shield.fill"
+        default: "paperplane.fill"
+        }
+        return HStack(alignment: .top, spacing: RegentSpacing.sm) {
+            Image(systemName: symbol).font(.regentIconMedium).foregroundStyle(tone)
+            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                Text(state == .executed ? "Lockdown confirmed" : "Lockdown delivery status")
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(tone)
+                Text(notice)
+                    .font(.regentBody(13, relativeTo: .footnote))
+                    .foregroundStyle(Color.regentChrome)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .regentCard(padding: RegentSpacing.content)
+    }
+
+    private func desktopComputeAndSpendSection(_ control: CloakRemoteControlStatus) -> some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+            Text("Desktop resources & limits").regentEyebrowStyle(12).padding(.horizontal, RegentSpacing.xxs)
+
+            if let mem = control.memoryGovernor {
+                VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                    RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                            Text("Unified Memory Governor")
+                                .font(.regentSemiBold(15, relativeTo: .callout))
+                                .foregroundStyle(Color.regentChrome)
+                            Text(mem.activeModel ?? (mem.activeEngine.map { "Engine: \($0)" } ?? "Idle unified memory"))
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(Color.regentTextMuted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    } trailing: {
+                        Text(String(format: "%.1f / %.0f GB", mem.usedRAMGB, max(mem.totalRAMGB, 1)))
+                            .font(.regentMono(12, relativeTo: .caption))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.regentChrome)
+                    }
+
+                    ProgressView(value: mem.usageFraction, total: 1.0)
+                        .tint(mem.usageFraction > 0.85 ? Color.regentWarning : YukonTileTone.olive.topColor)
+
+                    if mem.canPreemptForChat {
+                        Button {
+                            commandCount += 1
+                            runRemote {
+                                _ = try await cloak.preemptMemoryForChat()
+                                router.showToast("Yielded desktop serving RAM for chat.")
+                            }
+                        } label: {
+                            Label("Stop Serving & Preempt for Chat", systemImage: "bolt.horizontal.circle.fill")
+                                .font(.regentSemiBold(13, relativeTo: .footnote))
+                                .foregroundStyle(Color.regentOnChrome)
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .background(Color.regentChrome, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                        }
+                        .buttonStyle(RegentPressScaleButtonStyle())
+                        .disabled(isBusy || !router.allowsLiveActions)
+                    }
+                }
+                .regentCard(padding: RegentSpacing.content)
+            }
+
+            if let spend = control.spendGuardrails, spend.enabled || spend.quarantined {
+                VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+                    RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                            Text("Daily Spend Guardrail")
+                                .font(.regentSemiBold(15, relativeTo: .callout))
+                                .foregroundStyle(Color.regentChrome)
+                            Text(spend.quarantined ? "Ledger quarantined · spending blocked" : "Enforced locally on \(cloak.pairedDeviceName)")
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(spend.quarantined ? Color.regentError : Color.regentTextMuted)
+                        }
+                    } trailing: {
+                        Text(preferences.hideBalances ? "•••• / ••••" : "\(spend.formattedDailySpent) / \(spend.formattedDailyLimit)")
+                            .font(.regentMono(12, relativeTo: .caption))
+                            .monospacedDigit()
+                            .foregroundStyle(spend.quarantined ? Color.regentError : Color.regentChrome)
+                    }
+                    ProgressView(value: spend.burnRatio, total: 1.0)
+                        .tint(spend.quarantined || spend.burnRatio >= 0.85 ? Color.regentError : .regentSuccess)
+                    if spend.quarantined, let reason = spend.quarantineReason {
+                        Label(reason, systemImage: "exclamationmark.octagon.fill")
+                            .font(.regentBody(12, relativeTo: .caption))
+                            .foregroundStyle(Color.regentError)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .regentCard(padding: RegentSpacing.content)
+            }
+        }
     }
 
     // MARK: - Inference Serving (Darkbloom + Antseed)
@@ -1028,6 +1176,90 @@ struct WorkTabView: View {
                     .buttonStyle(RegentPressScaleButtonStyle())
                     .disabled(isBusy || !router.allowsLiveActions)
                 }
+
+                RegentDivider(tone: .rule).padding(.vertical, RegentSpacing.xs)
+
+                if control.strictOfflineSession == true {
+                    HStack(spacing: RegentSpacing.xs) {
+                        Image(systemName: "airplane.circle.fill").foregroundStyle(Color.regentSuccess)
+                        Text("Strict Offline Session enforced on Mac")
+                            .font(.regentMedium(13, relativeTo: .footnote))
+                            .foregroundStyle(Color.regentSuccess)
+                    }
+                    .padding(.vertical, RegentSpacing.xs)
+                } else {
+                    Button {
+                        pendingConfirm = .strictOfflineSession
+                    } label: {
+                        HStack(spacing: RegentSpacing.xs) {
+                            Image(systemName: "wifi.slash").foregroundStyle(Color.regentError)
+                            Text("Trigger Strict Offline Session")
+                                .font(.regentSemiBold(14, relativeTo: .callout))
+                                .foregroundStyle(Color.regentError)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(RegentPressScaleButtonStyle())
+                    .disabled(isBusy || !router.allowsLiveActions)
+                }
+
+                if let epoch = control.policyEpoch {
+                    RegentDivider(tone: .rule).padding(.vertical, RegentSpacing.xs)
+                    RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                        VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                            Text("PolicyEpoch #\(epoch)")
+                                .font(.regentSemiBold(14, relativeTo: .callout))
+                                .foregroundStyle(Color.regentChrome)
+                            Text("Rotate to invalidate stale agent grants & pending proposals")
+                                .font(.regentBody(12, relativeTo: .caption))
+                                .foregroundStyle(Color.regentTextMuted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } trailing: {
+                        Button("Rotate") {
+                            pendingConfirm = .rotatePolicyEpoch
+                        }
+                        .font(.regentSemiBold(12, relativeTo: .caption))
+                        .foregroundStyle(Color.regentWarning)
+                        .padding(.horizontal, RegentSpacing.sm)
+                        .frame(minHeight: 34)
+                        .background(Color.regentTintFill(Color.regentWarning), in: Capsule())
+                        .buttonStyle(RegentPressScaleButtonStyle())
+                        .disabled(isBusy || !router.allowsLiveActions)
+                    }
+                    .padding(.vertical, RegentSpacing.xxs)
+                }
+
+                RegentDivider(tone: .rule).padding(.vertical, RegentSpacing.xs)
+
+                Toggle(isOn: Binding(
+                    get: { isLiveActivityPinned },
+                    set: { enabled in
+                        isLiveActivityPinned = enabled
+                        if enabled {
+                            model.liveActivityCoordinator.syncDesktopWorkActivity(
+                                deviceName: cloak.pairedDeviceName,
+                                control: control,
+                                hideBalances: preferences.hideBalances
+                            )
+                        } else {
+                            model.liveActivityCoordinator.endDesktopWorkActivity()
+                        }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                        Text("Dynamic Island & Lock Screen")
+                            .font(.regentSemiBold(14, relativeTo: .callout))
+                            .foregroundStyle(Color.regentChrome)
+                        Text("Pin live serving, active jobs & posture")
+                            .font(.regentBody(12, relativeTo: .caption))
+                            .foregroundStyle(Color.regentTextMuted)
+                    }
+                }
+                .regentAccentTint()
+                .padding(.vertical, RegentSpacing.xxs)
             }
             .regentCard(padding: RegentSpacing.content)
         }
@@ -1075,6 +1307,28 @@ struct WorkTabView: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
+        }
+    }
+
+    private func executeConfirmedAction(_ action: ConfirmAction) {
+        pendingConfirm = nil
+        commandCount += 1
+        switch action {
+        case .pauseApps:
+            runRemote { _ = try await cloak.setAppsPaused(true) }
+        case .lockLocalOnly:
+            runRemote { _ = try await cloak.lockDesktopToLocalOnly() }
+        case .strictOfflineSession:
+            runRemote { _ = try await cloak.triggerStrictOfflineSession() }
+        case .rotatePolicyEpoch:
+            runRemote {
+                let updated = try await cloak.rotatePolicyEpoch()
+                if let ep = updated.policyEpoch {
+                    router.showToast("Rotated desktop PolicyEpoch to #\(ep).")
+                }
+            }
+        case .cancelTask(let task):
+            runRemote { _ = try await cloak.performTaskmarketTaskAction(taskID: task.id, action: "cancel") }
         }
     }
 

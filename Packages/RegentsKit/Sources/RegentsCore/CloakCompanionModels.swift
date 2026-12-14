@@ -14,7 +14,9 @@ public enum CloakCompanionProtocol {
     public static let minimumVaultKDFRounds = 100_000
     public static let maximumVaultKDFRounds = 5_000_000
     public static let requiredVaultSaltBytes = 32
-    public static let approvalSignaturePrefix = "ecdsa-p256-sha256="
+    /// Canonical P-256 ASN.1 DER base64 prefix matching Go `handoff/companion.go` (`decodeKeyOrSigBytes`) and Rust `agent_home.rs`.
+    public static let approvalSignaturePrefix = "p256-der-base64:"
+    public static let legacyApprovalSignaturePrefix = "ecdsa-p256-sha256="
 }
 
 public enum CloakTransportRoute: String, Codable, Sendable, Equatable, Hashable {
@@ -545,6 +547,15 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
     case arcBridge = "arc_bridge", shieldedWithdrawal = "shielded_withdrawal", spendCapOverride = "spend_cap_override", walletTransfer = "wallet_transfer"
     case railgunShielded = "railgun_shielded", privacyPoolsV2 = "privacy_pools_v2", zkapiCredential = "zkapi_credential", pqFrameTx = "pq_frame_tx"
     case taskmarketAction = "taskmarket_action"
+    case agentHomeProposal = "agent_home_proposal", erc7730ClearSign = "erc7730_clear_sign", safeExecTx = "safe_exec_tx"
+    case allowanceRevoke = "allowance_revoke", arkhaiDeal = "arkhai_deal", secretsBrokerLease = "secrets_broker_lease", secretTripwire = "secret_tripwire"
+    case unknown = "unknown"
+
+    public init(from decoder: any Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        let raw = (try? single.decode(String.self))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self = CloakRemoteApprovalKind(rawValue: raw) ?? .unknown
+    }
 
     public var label: String {
         switch self {
@@ -557,6 +568,14 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
         case .zkapiCredential: "zkAPI Anon Credential"
         case .pqFrameTx: "Post-Quantum Frame"
         case .taskmarketAction: "Taskmarket Action"
+        case .agentHomeProposal: "Agent Home Proposal"
+        case .erc7730ClearSign: "ERC-7730 Clear-Sign"
+        case .safeExecTx: "Safe v1.4.1 Execution"
+        case .allowanceRevoke: "ERC-20 Allowance Revoke"
+        case .arkhaiDeal: "Arkhai GPU Deal"
+        case .secretsBrokerLease: "Secrets & SSH Lease"
+        case .secretTripwire: "Privacy Shield Tripwire"
+        case .unknown: "Desktop Approval"
         }
     }
 
@@ -571,14 +590,104 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
         case .zkapiCredential: "key.viewfinder"
         case .pqFrameTx: "atom"
         case .taskmarketAction: "briefcase.fill"
+        case .agentHomeProposal: "doc.badge.gearshape"
+        case .erc7730ClearSign: "checkmark.shield.fill"
+        case .safeExecTx: "lock.square.stack.fill"
+        case .allowanceRevoke: "hand.raised.slash.fill"
+        case .arkhaiDeal: "server.rack"
+        case .secretsBrokerLease: "key.horizontal.fill"
+        case .secretTripwire: "exclamationmark.shield.fill"
+        case .unknown: "checkmark.seal"
         }
     }
 
     public var isPrivateMoneyRail: Bool {
         switch self {
         case .shieldedWithdrawal, .railgunShielded, .privacyPoolsV2, .zkapiCredential, .pqFrameTx: true
-        case .arcBridge, .spendCapOverride, .walletTransfer, .taskmarketAction: false
+        case .arcBridge, .spendCapOverride, .walletTransfer, .taskmarketAction,
+             .agentHomeProposal, .erc7730ClearSign, .safeExecTx, .allowanceRevoke,
+             .arkhaiDeal, .secretsBrokerLease, .secretTripwire, .unknown: false
         }
+    }
+
+    public var isClearSignWalletAction: Bool {
+        switch self {
+        case .erc7730ClearSign, .safeExecTx, .allowanceRevoke: true
+        default: false
+        }
+    }
+}
+
+public struct CloakApprovalClearSignField: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let label: String
+    public let value: String
+    public var id: String { "\(label):\(value)" }
+    public init(label: String, value: String) { self.label = label; self.value = value }
+}
+
+public struct CloakApprovalClearSignMetadata: Codable, Sendable, Equatable, Hashable {
+    public let intentLabel: String
+    public let protocolName: String?
+    public let contractAddress: String?
+    public let chainId: UInt64?
+    public let isUnlimitedApproval: Bool
+    public let isUpgradeableProxy: Bool
+    public let zodiacDailyCapSummary: String?
+    public let clearSignGuardHash: String?
+    public let warnings: [String]
+    public let fields: [CloakApprovalClearSignField]
+
+    public init(
+        intentLabel: String,
+        protocolName: String? = nil,
+        contractAddress: String? = nil,
+        chainId: UInt64? = nil,
+        isUnlimitedApproval: Bool = false,
+        isUpgradeableProxy: Bool = false,
+        zodiacDailyCapSummary: String? = nil,
+        clearSignGuardHash: String? = nil,
+        warnings: [String] = [],
+        fields: [CloakApprovalClearSignField] = []
+    ) {
+        self.intentLabel = intentLabel; self.protocolName = protocolName; self.contractAddress = contractAddress
+        self.chainId = chainId; self.isUnlimitedApproval = isUnlimitedApproval; self.isUpgradeableProxy = isUpgradeableProxy
+        self.zodiacDailyCapSummary = zodiacDailyCapSummary; self.clearSignGuardHash = clearSignGuardHash
+        self.warnings = warnings; self.fields = fields
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        intentLabel = try c.decodeIfPresent(String.self, forKey: .intentLabel) ?? ""
+        protocolName = try c.decodeIfPresent(String.self, forKey: .protocolName)?.trimmedOrNil
+        contractAddress = try c.decodeIfPresent(String.self, forKey: .contractAddress)?.trimmedOrNil
+        chainId = try c.decodeIfPresent(UInt64.self, forKey: .chainId)
+        isUnlimitedApproval = try c.decodeIfPresent(Bool.self, forKey: .isUnlimitedApproval) ?? false
+        isUpgradeableProxy = try c.decodeIfPresent(Bool.self, forKey: .isUpgradeableProxy) ?? false
+        zodiacDailyCapSummary = try c.decodeIfPresent(String.self, forKey: .zodiacDailyCapSummary)?.trimmedOrNil
+        clearSignGuardHash = try c.decodeIfPresent(String.self, forKey: .clearSignGuardHash)?.trimmedOrNil
+        warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
+        fields = try c.decodeIfPresent([CloakApprovalClearSignField].self, forKey: .fields) ?? []
+    }
+
+    public var requiresExplicitRiskAck: Bool {
+        isUnlimitedApproval || isUpgradeableProxy || !warnings.isEmpty
+    }
+}
+
+public struct CloakApprovalAgentHomeMetadata: Codable, Sendable, Equatable, Hashable {
+    public let packName: String?
+    public let proposingAgent: String?
+    public let targetAgent: String?
+    public let proposalHash: String?
+    public let fileCount: Int?
+    public let excerpt: String?
+
+    public init(
+        packName: String? = nil, proposingAgent: String? = nil, targetAgent: String? = nil,
+        proposalHash: String? = nil, fileCount: Int? = nil, excerpt: String? = nil
+    ) {
+        self.packName = packName; self.proposingAgent = proposingAgent; self.targetAgent = targetAgent
+        self.proposalHash = proposalHash; self.fileCount = fileCount; self.excerpt = excerpt
     }
 }
 
@@ -730,6 +839,8 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
     public let destinationRail, destinationAddress: String?
     public let status: CloakRemoteApprovalStatus
     public let privacyMetadata: CloakApprovalPrivacyMetadata?
+    public let clearSignMetadata: CloakApprovalClearSignMetadata?
+    public let agentHomeMetadata: CloakApprovalAgentHomeMetadata?
     public let schemaVersion: UInt32?
     public let stage: CloakApprovalStage?
     public let artifactOrArgsSha256: String?
@@ -744,6 +855,8 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
         reason: String, deviceName: String, status: CloakRemoteApprovalStatus = .pending,
         createdAt: String, expiresAt: String, challengeNonce: String,
         privacyMetadata: CloakApprovalPrivacyMetadata? = nil,
+        clearSignMetadata: CloakApprovalClearSignMetadata? = nil,
+        agentHomeMetadata: CloakApprovalAgentHomeMetadata? = nil,
         schemaVersion: UInt32? = nil, stage: CloakApprovalStage? = nil,
         artifactOrArgsSha256: String? = nil, currency: String? = nil,
         policyEpoch: UInt64? = nil, postureHash: String? = nil,
@@ -754,6 +867,8 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
         self.destinationAddress = destinationAddress; self.reason = reason; self.deviceName = deviceName
         self.status = status; self.createdAt = createdAt; self.expiresAt = expiresAt; self.challengeNonce = challengeNonce
         self.privacyMetadata = privacyMetadata
+        self.clearSignMetadata = clearSignMetadata
+        self.agentHomeMetadata = agentHomeMetadata
         self.schemaVersion = schemaVersion; self.stage = stage
         self.artifactOrArgsSha256 = artifactOrArgsSha256; self.currency = currency
         self.policyEpoch = policyEpoch; self.postureHash = postureHash
@@ -865,8 +980,9 @@ public struct CloakRemoteApprovalDecisionRequest: Codable, Sendable, Equatable {
 
     public static func verifyV3Signature(_ signature: String?, binding: CloakApprovalBindingV3, decision: CloakRemoteApprovalDecision, publicKey: P256.Signing.PublicKey) -> Bool {
         guard var raw = signature?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return false }
-        if raw.hasPrefix(CloakCompanionProtocol.approvalSignaturePrefix) {
-            raw = String(raw.dropFirst(CloakCompanionProtocol.approvalSignaturePrefix.count))
+        for prefix in [CloakCompanionProtocol.approvalSignaturePrefix, CloakCompanionProtocol.legacyApprovalSignaturePrefix] where raw.hasPrefix(prefix) {
+            raw = String(raw.dropFirst(prefix.count))
+            break
         }
         guard let der = Data(base64Encoded: raw),
               let ecdsa = try? P256.Signing.ECDSASignature(derRepresentation: der),
@@ -885,8 +1001,9 @@ public struct CloakRemoteApprovalDecisionRequest: Codable, Sendable, Equatable {
 
     public static func verifySignature(_ signature: String?, approvalID: UUID, challengeNonce: String, decision: CloakRemoteApprovalDecision, publicKey: P256.Signing.PublicKey) -> Bool {
         guard var raw = signature?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return false }
-        if raw.hasPrefix(CloakCompanionProtocol.approvalSignaturePrefix) {
-            raw = String(raw.dropFirst(CloakCompanionProtocol.approvalSignaturePrefix.count))
+        for prefix in [CloakCompanionProtocol.approvalSignaturePrefix, CloakCompanionProtocol.legacyApprovalSignaturePrefix] where raw.hasPrefix(prefix) {
+            raw = String(raw.dropFirst(prefix.count))
+            break
         }
         guard let der = Data(base64Encoded: raw),
               let ecdsa = try? P256.Signing.ECDSASignature(derRepresentation: der) else { return false }
@@ -1632,6 +1749,61 @@ public struct CloakTaskmarketStatus: Codable, Sendable, Equatable {
     }
 }
 
+public struct CloakSpendGuardrailsStatus: Codable, Sendable, Equatable, Hashable {
+    public let enabled: Bool
+    public let dailySpentMicroUSD: UInt64
+    public let dailyLimitMicroUSD: UInt64
+    public let formattedDailySpent: String
+    public let formattedDailyLimit: String
+    public let quarantined: Bool
+    public let quarantineReason: String?
+
+    public init(
+        enabled: Bool,
+        dailySpentMicroUSD: UInt64 = 0,
+        dailyLimitMicroUSD: UInt64 = 0,
+        formattedDailySpent: String = "$0.00",
+        formattedDailyLimit: String = "$0.00",
+        quarantined: Bool = false,
+        quarantineReason: String? = nil
+    ) {
+        self.enabled = enabled; self.dailySpentMicroUSD = dailySpentMicroUSD; self.dailyLimitMicroUSD = dailyLimitMicroUSD
+        self.formattedDailySpent = formattedDailySpent; self.formattedDailyLimit = formattedDailyLimit
+        self.quarantined = quarantined; self.quarantineReason = quarantineReason?.trimmedOrNil
+    }
+
+    public var burnRatio: Double {
+        guard dailyLimitMicroUSD > 0 else { return 0 }
+        return min(max(Double(dailySpentMicroUSD) / Double(dailyLimitMicroUSD), 0), 1)
+    }
+}
+
+public struct CloakMemoryGovernorStatus: Codable, Sendable, Equatable, Hashable {
+    public let activeEngine: String?
+    public let activeModel: String?
+    public let usedRAMGB: Double
+    public let budgetRAMGB: Double
+    public let totalRAMGB: Double
+    public let canPreemptForChat: Bool
+
+    public init(
+        activeEngine: String? = nil, activeModel: String? = nil,
+        usedRAMGB: Double = 0, budgetRAMGB: Double = 0, totalRAMGB: Double = 0,
+        canPreemptForChat: Bool = false
+    ) {
+        self.activeEngine = activeEngine?.trimmedOrNil; self.activeModel = activeModel?.trimmedOrNil
+        self.usedRAMGB = usedRAMGB.isFinite ? max(0, usedRAMGB) : 0
+        self.budgetRAMGB = budgetRAMGB.isFinite ? max(0, budgetRAMGB) : 0
+        self.totalRAMGB = totalRAMGB.isFinite ? max(0, totalRAMGB) : 0
+        self.canPreemptForChat = canPreemptForChat
+    }
+
+    public var usageFraction: Double {
+        guard totalRAMGB > 0 else { return 0 }
+        return min(max(usedRAMGB / totalRAMGB, 0), 1)
+    }
+}
+
 public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     public let version: Int
     public let platform: CloakDesktopPlatform
@@ -1642,18 +1814,41 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     public let earn: CloakEarnStatus
     public let taskmarket: CloakTaskmarketStatus?
     public let darkbloom: CloakDarkbloomMonitor?
+    public let capabilities: [String]
+    public let policyEpoch: UInt64?
+    public let postureHash: String?
+    public let strictOfflineSession: Bool?
+    public let spendGuardrails: CloakSpendGuardrailsStatus?
+    public let memoryGovernor: CloakMemoryGovernorStatus?
+    public let pendingAgentHomeProposalCount: Int
     public let updatedAt: String
 
     public init(
         version: Int = 1, platform: CloakDesktopPlatform = .macos, deviceName: String,
         securityProfile: CloakSecurityProfile, appsPaused: Bool, connectedAppCount: Int,
         earn: CloakEarnStatus, taskmarket: CloakTaskmarketStatus? = nil,
-        darkbloom: CloakDarkbloomMonitor? = nil, updatedAt: String
+        darkbloom: CloakDarkbloomMonitor? = nil,
+        capabilities: [String] = [],
+        policyEpoch: UInt64? = nil,
+        postureHash: String? = nil,
+        strictOfflineSession: Bool? = nil,
+        spendGuardrails: CloakSpendGuardrailsStatus? = nil,
+        memoryGovernor: CloakMemoryGovernorStatus? = nil,
+        pendingAgentHomeProposalCount: Int = 0,
+        updatedAt: String
     ) {
         self.version = version; self.platform = platform; self.deviceName = deviceName
         self.securityProfile = securityProfile; self.appsPaused = appsPaused
         self.connectedAppCount = connectedAppCount; self.earn = earn
-        self.taskmarket = taskmarket; self.darkbloom = darkbloom; self.updatedAt = updatedAt
+        self.taskmarket = taskmarket; self.darkbloom = darkbloom
+        self.capabilities = capabilities
+        self.policyEpoch = policyEpoch
+        self.postureHash = postureHash?.trimmedOrNil
+        self.strictOfflineSession = strictOfflineSession
+        self.spendGuardrails = spendGuardrails
+        self.memoryGovernor = memoryGovernor
+        self.pendingAgentHomeProposalCount = max(0, pendingAgentHomeProposalCount)
+        self.updatedAt = updatedAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1667,7 +1862,23 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
         earn = try c.decode(CloakEarnStatus.self, forKey: .earn)
         taskmarket = try c.decodeIfPresent(CloakTaskmarketStatus.self, forKey: .taskmarket)
         darkbloom = try c.decodeIfPresent(CloakDarkbloomMonitor.self, forKey: .darkbloom)
+        capabilities = try c.decodeIfPresent([String].self, forKey: .capabilities) ?? []
+        policyEpoch = try c.decodeIfPresent(UInt64.self, forKey: .policyEpoch)
+        postureHash = try c.decodeIfPresent(String.self, forKey: .postureHash)?.trimmedOrNil
+        strictOfflineSession = try c.decodeIfPresent(Bool.self, forKey: .strictOfflineSession)
+        spendGuardrails = try c.decodeIfPresent(CloakSpendGuardrailsStatus.self, forKey: .spendGuardrails)
+        memoryGovernor = try c.decodeIfPresent(CloakMemoryGovernorStatus.self, forKey: .memoryGovernor)
+        pendingAgentHomeProposalCount = max(0, try c.decodeIfPresent(Int.self, forKey: .pendingAgentHomeProposalCount) ?? 0)
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+    }
+
+    public var humanFirstPostureLabel: String {
+        if strictOfflineSession == true { return "Strict Offline Session" }
+        switch securityProfile {
+        case .localOnly: return "Local only"
+        case .anonCloud: return "Anon only"
+        case .privateCloud: return "All modes"
+        }
     }
 
     public var parsedUpdatedAt: Date? {
@@ -1685,7 +1896,20 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     }
 
     public func validateRedaction() throws {
-        var fields = [deviceName]
+        var fields = [deviceName] + capabilities
+        if let postureHash {
+            if let first = SecretTripwire.scan(postureHash).first { throw CloakCompanionValidationError.redactionViolation(first.kind) }
+            guard postureHash.hasPrefix("sha256:"), postureHash.count == 71,
+                  postureHash.dropFirst(7).allSatisfy({ ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f") }) else {
+                throw CloakCompanionValidationError.redactionViolation("Malformed postureHash")
+            }
+        }
+        if let sg = spendGuardrails {
+            fields.append(contentsOf: [sg.formattedDailySpent, sg.formattedDailyLimit, sg.quarantineReason ?? ""])
+        }
+        if let mg = memoryGovernor {
+            fields.append(contentsOf: [mg.activeEngine ?? "", mg.activeModel ?? ""])
+        }
         for p in earn.providers { fields.append(contentsOf: [p.name, p.activeModel ?? "", p.formattedEarnedUSD ?? "", p.settlement, p.detail]) }
         if let tm = taskmarket {
             fields.append(contentsOf: [tm.formattedEarnedUSD ?? "", tm.formattedPendingUSD ?? "", tm.settlement, tm.activeModel ?? "", tm.detail])
@@ -1709,6 +1933,297 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     static func isValidTransactionHash(_ raw: String) -> Bool {
         guard raw.count == 66, raw.hasPrefix("0x") || raw.hasPrefix("0X") else { return false }
         return raw.dropFirst(2).allSatisfy(\.isHexDigit)
+    }
+}
+
+// MARK: - Personal Agent Home, OpenFace Phase 2C, Wallet Allowances & LAN Intelligence DTOs
+
+public struct CloakAgentHomePackSummary: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let name: String
+    public let packVersion: UInt64
+    public let handoffCount: Int
+    public let hasLocalNotes: Bool
+    public let updatedAt: String
+
+    public init(id: String, name: String, packVersion: UInt64 = 1, handoffCount: Int = 0, hasLocalNotes: Bool = false, updatedAt: String = "") {
+        self.id = id; self.name = name; self.packVersion = packVersion
+        self.handoffCount = max(0, handoffCount); self.hasLocalNotes = hasLocalNotes; self.updatedAt = updatedAt
+    }
+}
+
+public struct CloakAgentHomePendingProposal: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let opId: String
+    public let summary: String
+    public let exactEffect: String
+    public let proposalHash: String
+    public let policyEpoch: UInt64
+    public let postureHash: String
+    public let destinationLabel: String
+    public let costCeilingMicroUsd: UInt64
+    public let expiresAt: String
+
+    public init(
+        id: String, opId: String, summary: String, exactEffect: String, proposalHash: String,
+        policyEpoch: UInt64, postureHash: String, destinationLabel: String,
+        costCeilingMicroUsd: UInt64 = 0, expiresAt: String
+    ) {
+        self.id = id; self.opId = opId; self.summary = summary; self.exactEffect = exactEffect
+        self.proposalHash = proposalHash; self.policyEpoch = policyEpoch; self.postureHash = postureHash
+        self.destinationLabel = destinationLabel; self.costCeilingMicroUsd = costCeilingMicroUsd; self.expiresAt = expiresAt
+    }
+}
+
+public struct CloakAgentHomeReceiptSummary: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let opId: String
+    public let outcome: String
+    public let verified: Bool
+    public let completedAt: String
+
+    public init(id: String, opId: String, outcome: String, verified: Bool, completedAt: String) {
+        self.id = id; self.opId = opId; self.outcome = outcome; self.verified = verified; self.completedAt = completedAt
+    }
+}
+
+public struct CloakAgentHomeSnapshot: Codable, Sendable, Equatable, Hashable {
+    public let policyEpoch: UInt64?
+    public let postureHash: String?
+    public let packs: [CloakAgentHomePackSummary]
+    public let pendingProposals: [CloakAgentHomePendingProposal]
+    public let recentReceipts: [CloakAgentHomeReceiptSummary]
+
+    public init(
+        policyEpoch: UInt64? = nil, postureHash: String? = nil,
+        packs: [CloakAgentHomePackSummary] = [],
+        pendingProposals: [CloakAgentHomePendingProposal] = [],
+        recentReceipts: [CloakAgentHomeReceiptSummary] = []
+    ) {
+        self.policyEpoch = policyEpoch; self.postureHash = postureHash?.trimmedOrNil
+        self.packs = packs; self.pendingProposals = pendingProposals; self.recentReceipts = recentReceipts
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        policyEpoch = try c.decodeIfPresent(UInt64.self, forKey: .policyEpoch)
+        postureHash = try c.decodeIfPresent(String.self, forKey: .postureHash)?.trimmedOrNil
+        packs = try c.decodeIfPresent([CloakAgentHomePackSummary].self, forKey: .packs) ?? []
+        pendingProposals = try c.decodeIfPresent([CloakAgentHomePendingProposal].self, forKey: .pendingProposals) ?? []
+        recentReceipts = try c.decodeIfPresent([CloakAgentHomeReceiptSummary].self, forKey: .recentReceipts) ?? []
+    }
+
+    public func validateRedaction() throws {
+        var fields: [String] = []
+        for p in packs { fields.append(contentsOf: [p.id, p.name]) }
+        for pr in pendingProposals { fields.append(contentsOf: [pr.id, pr.opId, pr.summary, pr.exactEffect, pr.destinationLabel]) }
+        for r in recentReceipts { fields.append(contentsOf: [r.id, r.opId, r.outcome]) }
+        for field in fields {
+            if let first = SecretTripwire.scan(field).first { throw CloakCompanionValidationError.redactionViolation(first.kind) }
+            let lower = field.lowercased()
+            if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("c:\\users\\") || lower.contains("file://") {
+                throw CloakCompanionValidationError.redactionViolation("Local filesystem path")
+            }
+        }
+    }
+}
+
+public struct CloakAgentHomeCaptureRequest: Codable, Sendable, Equatable {
+    public let title: String
+    public let content: String
+    public let source: String
+    public init(title: String, content: String, source: String = "iphone") {
+        self.title = title; self.content = content; self.source = source
+    }
+}
+
+public struct CloakAgentHomeCaptureResponse: Codable, Sendable, Equatable {
+    public let captured: Bool
+    public let packId: String?
+    public let packVersion: UInt64?
+}
+
+public struct OpenFaceDiscoverQuantOption: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let quant: String
+    public let includePattern: String?
+    public let sizeBytes: Int64
+    public let hardwareFit: CloakDesktopHardwareFit?
+    public var id: String { "\(quant):\(includePattern ?? "")" }
+
+    public init(quant: String, includePattern: String? = nil, sizeBytes: Int64 = 0, hardwareFit: CloakDesktopHardwareFit? = nil) {
+        self.quant = quant; self.includePattern = includePattern?.trimmedOrNil
+        self.sizeBytes = max(0, sizeBytes); self.hardwareFit = hardwareFit
+    }
+}
+
+public struct OpenFaceDiscoverModel: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let name: String
+    public let repoId: String
+    public let revision: String
+    public let manifestDigest: String?
+    public let installedOnDesktop: Bool
+    public let recommendedQuant: String?
+    public let availableQuants: [OpenFaceDiscoverQuantOption]
+    public let openface: CloakOpenFaceProvenance
+
+    public init(
+        id: String, name: String, repoId: String, revision: String, manifestDigest: String? = nil,
+        installedOnDesktop: Bool = false, recommendedQuant: String? = nil,
+        availableQuants: [OpenFaceDiscoverQuantOption] = [], openface: CloakOpenFaceProvenance
+    ) {
+        self.id = id; self.name = name; self.repoId = repoId; self.revision = revision
+        self.manifestDigest = manifestDigest?.trimmedOrNil; self.installedOnDesktop = installedOnDesktop
+        self.recommendedQuant = recommendedQuant?.trimmedOrNil; self.availableQuants = availableQuants; self.openface = openface
+    }
+
+    public func validateRedaction() throws {
+        try CloakMeshRedactionGuard.validateSafeText(id)
+        try CloakMeshRedactionGuard.validateSafeText(name)
+        try CloakMeshRedactionGuard.validateRelativePath(repoId, fieldName: "Invalid repository identifier")
+        try CloakMeshRedactionGuard.validateRevisionHex(revision, fieldName: "Invalid revision SHA")
+        if let manifestDigest {
+            if let first = SecretTripwire.scan(manifestDigest).first { throw CloakCompanionValidationError.redactionViolation(first.kind) }
+            guard CloakMeshRedactionGuard.isLowerHex(manifestDigest, expectedCount: 64) else {
+                throw CloakCompanionValidationError.redactionViolation("Invalid manifestDigest")
+            }
+        }
+        for q in availableQuants {
+            try CloakMeshRedactionGuard.validateSafeText(q.quant)
+            if let inc = q.includePattern { try CloakMeshRedactionGuard.validateRelativePath(inc, fieldName: "Invalid includePattern") }
+            try q.hardwareFit?.validateRedaction()
+        }
+        try openface.validateRedaction()
+    }
+}
+
+public struct OpenFaceDiscoverResponse: Codable, Sendable, Equatable {
+    public let mirrorHost: String
+    public let verifiedOnly: Bool
+    public let desktopHardwareLabel: String?
+    public let desktopTorActive: Bool
+    public let models: [OpenFaceDiscoverModel]
+
+    public init(mirrorHost: String = "openface.co", verifiedOnly: Bool = true, desktopHardwareLabel: String? = nil, desktopTorActive: Bool = false, models: [OpenFaceDiscoverModel] = []) {
+        self.mirrorHost = mirrorHost; self.verifiedOnly = verifiedOnly
+        self.desktopHardwareLabel = desktopHardwareLabel?.trimmedOrNil; self.desktopTorActive = desktopTorActive; self.models = models
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mirrorHost = try c.decodeIfPresent(String.self, forKey: .mirrorHost) ?? "openface.co"
+        verifiedOnly = try c.decodeIfPresent(Bool.self, forKey: .verifiedOnly) ?? true
+        desktopHardwareLabel = try c.decodeIfPresent(String.self, forKey: .desktopHardwareLabel)?.trimmedOrNil
+        desktopTorActive = try c.decodeIfPresent(Bool.self, forKey: .desktopTorActive) ?? false
+        models = try c.decodeIfPresent([OpenFaceDiscoverModel].self, forKey: .models) ?? []
+    }
+
+    public func validateRedaction() throws {
+        try CloakMeshRedactionGuard.validateMirrorHost(mirrorHost)
+        if let hw = desktopHardwareLabel { try CloakMeshRedactionGuard.validateSafeText(hw) }
+        for m in models { try m.validateRedaction() }
+    }
+}
+
+public struct OpenFaceStageRequest: Codable, Sendable, Equatable {
+    public let sourceHost: String
+    public let repoId: String
+    public let revision: String
+    public let manifestDigest: String?
+    public let quant: String?
+    public let includePattern: String?
+    public let preferTransport: String?
+
+    public init(sourceHost: String, repoId: String, revision: String, manifestDigest: String? = nil, quant: String? = nil, includePattern: String? = nil, preferTransport: String? = nil) {
+        self.sourceHost = sourceHost; self.repoId = repoId; self.revision = revision
+        self.manifestDigest = manifestDigest; self.quant = quant; self.includePattern = includePattern; self.preferTransport = preferTransport
+    }
+}
+
+public struct OpenFaceStageResponse: Codable, Sendable, Equatable {
+    public let status: String
+    public let message: String?
+    public init(status: String, message: String? = nil) { self.status = status; self.message = message }
+}
+
+public struct CloakDesktopAllowanceEntry: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let chainId: UInt64
+    public let token: String
+    public let tokenSymbol: String
+    public let spender: String
+    public let spenderLabel: String
+    public let allowanceFormatted: String
+    public let isUnlimited: Bool
+    public var id: String { "\(chainId):\(token.lowercased()):\(spender.lowercased())" }
+
+    public init(chainId: UInt64, token: String, tokenSymbol: String, spender: String, spenderLabel: String, allowanceFormatted: String, isUnlimited: Bool) {
+        self.chainId = chainId; self.token = token; self.tokenSymbol = tokenSymbol
+        self.spender = spender; self.spenderLabel = spenderLabel
+        self.allowanceFormatted = allowanceFormatted; self.isUnlimited = isUnlimited
+    }
+}
+
+public struct CloakDesktopAllowancesResponse: Codable, Sendable, Equatable {
+    public let routedViaTor: Bool
+    public let network: String?
+    public let chainId: UInt64?
+    public let allowances: [CloakDesktopAllowanceEntry]
+
+    public init(routedViaTor: Bool = true, network: String? = nil, chainId: UInt64? = nil, allowances: [CloakDesktopAllowanceEntry] = []) {
+        self.routedViaTor = routedViaTor; self.network = network; self.chainId = chainId; self.allowances = allowances
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        routedViaTor = try c.decodeIfPresent(Bool.self, forKey: .routedViaTor) ?? true
+        network = try c.decodeIfPresent(String.self, forKey: .network)?.trimmedOrNil
+        chainId = try c.decodeIfPresent(UInt64.self, forKey: .chainId)
+        allowances = try c.decodeIfPresent([CloakDesktopAllowanceEntry].self, forKey: .allowances) ?? []
+    }
+
+    public var unlimitedCount: Int { allowances.filter(\.isUnlimited).count }
+
+    public func validateRedaction() throws {
+        for a in allowances {
+            for field in [a.token, a.tokenSymbol, a.spender, a.spenderLabel, a.allowanceFormatted] {
+                if let first = SecretTripwire.scan(field).first { throw CloakCompanionValidationError.redactionViolation(first.kind) }
+                let lower = field.lowercased()
+                if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("c:\\users\\") || lower.contains("file://") {
+                    throw CloakCompanionValidationError.redactionViolation("Local filesystem path")
+                }
+            }
+        }
+    }
+}
+
+public struct CloakLANEmbeddingsRequest: Codable, Sendable, Equatable {
+    public let input: [String]
+    public init(input: [String]) { self.input = input }
+}
+
+public struct CloakLANEmbeddingVector: Codable, Sendable, Equatable {
+    public let index: Int
+    public let embedding: [Double]
+    public init(index: Int, embedding: [Double]) { self.index = index; self.embedding = embedding }
+}
+
+public struct CloakLANEmbeddingsResponse: Codable, Sendable, Equatable {
+    public let data: [CloakLANEmbeddingVector]
+    public let model: String?
+    public init(data: [CloakLANEmbeddingVector], model: String? = nil) { self.data = data; self.model = model }
+}
+
+public struct CloakSystemOneDecisionRequest: Codable, Sendable, Equatable {
+    public let prompt: String
+    public init(prompt: String) { self.prompt = prompt }
+}
+
+public struct CloakSystemOneDecisionResponse: Codable, Sendable, Equatable {
+    public let route: String?
+    public let confidence: Double?
+    public let reason: String?
+    public init(route: String? = nil, confidence: Double? = nil, reason: String? = nil) {
+        self.route = route; self.confidence = confidence; self.reason = reason
     }
 }
 

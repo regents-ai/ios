@@ -26,7 +26,14 @@ final class CloakCompanionStore {
     var lastLockdownDeliveryState: CloakRemoteCommandDeliveryState? { transport.lastLockdownDeliveryState }
     var lastLockdownNotice: String? { transport.lastLockdownNotice }
     var remoteModels: [CloakMeshModel] { transport.remoteModels }
+    var agentHomeSnapshot: CloakAgentHomeSnapshot? { transport.agentHomeSnapshot }
+    var desktopAllowances: CloakDesktopAllowancesResponse? { transport.desktopAllowances }
     var isLoadingRemoteModels: Bool { transport.isLoadingRemoteModels }
+    var isLoadingAgentHome: Bool { transport.isLoadingAgentHome }
+    var isLoadingAllowances: Bool { transport.isLoadingAllowances }
+    var supportsOpenFaceBrowse: Bool { transport.supportsOpenFaceBrowse }
+    var supportsAgentHome: Bool { transport.supportsAgentHome }
+    var supportsClearSign: Bool { transport.supportsClearSign }
     var isRefreshing: Bool { transport.isRefreshing }
     var isPairing: Bool { transport.isPairing }
     var isPairedAndConfirmed: Bool { transport.isPairedAndConfirmed }
@@ -66,6 +73,28 @@ final class CloakCompanionStore {
     func fetchApproval(id: UUID) async throws -> CloakRemoteApprovalRequest { try await transport.fetchApproval(id: id) }
     func fetchPendingApprovals() async throws -> [CloakRemoteApprovalRequest] { try await transport.fetchPendingApprovals() }
     func lockDesktopToLocalOnly() async throws -> CloakRemoteControlStatus { try await transport.lockDesktopToLocalOnly() }
+    func triggerStrictOfflineSession() async throws -> CloakRemoteControlStatus { try await transport.triggerStrictOfflineSession() }
+    func rotatePolicyEpoch() async throws -> CloakRemoteControlStatus { try await transport.rotatePolicyEpoch() }
+    func preemptMemoryForChat(modelID: String? = nil) async throws -> CloakRemoteControlStatus { try await transport.preemptMemoryForChat(modelID: modelID) }
+    func fetchAgentHomeStatus() async throws -> CloakAgentHomeSnapshot { try await transport.fetchAgentHomeStatus() }
+    func captureIntoContextPack(packID: String, title: String, content: String, source: String = "iphone") async throws -> CloakAgentHomeCaptureResponse {
+        try await transport.captureIntoContextPack(packID: packID, title: title, content: content, source: source)
+    }
+    func discoverOpenFaceModels(query: String = "", verifiedOnly: Bool = true, limit: Int = 20) async throws -> OpenFaceDiscoverResponse {
+        try await transport.discoverOpenFaceModels(query: query, verifiedOnly: verifiedOnly, limit: limit)
+    }
+    func stageOpenFaceModel(_ request: OpenFaceStageRequest) async throws -> OpenFaceStageResponse {
+        try await transport.stageOpenFaceModel(request)
+    }
+    func fetchDesktopAllowances() async throws -> CloakDesktopAllowancesResponse {
+        try await transport.fetchDesktopAllowances()
+    }
+    func requestLANEmbeddings(texts: [String]) async throws -> CloakLANEmbeddingsResponse {
+        try await transport.requestLANEmbeddings(texts: texts)
+    }
+    func requestSystemOneDecision(prompt: String) async throws -> CloakSystemOneDecisionResponse {
+        try await transport.requestSystemOneDecision(prompt: prompt)
+    }
     func refreshGuardianStatus() async { hasGuardianBundle = await CloakCompanionKeychain.hasStoredGuardianBundleOffMain() }
 
     func reviewPairingURL(_ url: URL) throws {
@@ -155,7 +184,13 @@ final class CloakCompanionStore {
                 incomingTransfers = []
                 lastCloakDelivery = nil
             }
-            notice = error.localizedDescription
+            if transport.lastLockdownDeliveryState == .executed,
+               transport.controlStatus?.securityProfile == .localOnly,
+               case CloakCompanionTransportError.unreachable = error {
+                notice = "Desktop locked to Local Only (companion listener paused while Local Only is active)."
+            } else {
+                notice = error.localizedDescription
+            }
         }
     }
 }

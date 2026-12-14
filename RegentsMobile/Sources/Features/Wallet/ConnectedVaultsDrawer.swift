@@ -16,6 +16,7 @@ struct ConnectedVaultsDrawer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded = false
     @State private var isTogglingApps = false
+    @State private var showingAllowances = false
 
     private var transport: CloakCompanionTransport { cloak.transport }
     private var connectedCount: Int { (transport.isPairedAndConfirmed ? 1 : 0) + agentsStore.agents.count + (chat.veniceCreditUSD != nil ? 1 : 0) }
@@ -180,6 +181,10 @@ struct ConnectedVaultsDrawer: View {
                             router.present(.vaultGuardian)
                         }
                     }.padding(.top, RegentSpacing.xxs)
+
+                    if transport.supportsClearSign || transport.desktopAllowances != nil {
+                        allowanceHygieneRow
+                    }
                 } else {
                     HStack(spacing: RegentSpacing.sm) {
                         if transport.isRefreshing { ProgressView().controlSize(.small) }
@@ -190,6 +195,93 @@ struct ConnectedVaultsDrawer: View {
                             .font(.regentSemiBold(13, relativeTo: .footnote)).foregroundStyle(.regentAccent).buttonStyle(.plain).frame(minHeight: 44)
                     }
                 }
+            }
+        }
+    }
+
+    private var allowanceHygieneRow: some View {
+        let allowances = transport.desktopAllowances
+        let unlimited = allowances?.unlimitedCount ?? 0
+        return VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+            RegentDivider(tone: .rule)
+            Button {
+                withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
+                    showingAllowances.toggle()
+                }
+                if showingAllowances && allowances == nil && router.allowsLiveActions {
+                    Task { _ = try? await cloak.fetchDesktopAllowances() }
+                }
+            } label: {
+                HStack(spacing: RegentSpacing.sm) {
+                    Image(systemName: unlimited > 0 ? "exclamationmark.shield.fill" : "checkmark.shield.fill")
+                        .font(.regentIconSmallBold)
+                        .foregroundStyle(unlimited > 0 ? Color.regentWarning : Color.regentSuccess)
+                    VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                        Text("ERC-20 Allowance Hygiene")
+                            .font(.regentSemiBold(13, relativeTo: .footnote))
+                            .foregroundStyle(Color.regentChrome)
+                        Text({
+                            if let allowances {
+                                let torTag = allowances.routedViaTor ? "Tor scan" : "Direct"
+                                if allowances.unlimitedCount > 0 {
+                                    return "\(allowances.unlimitedCount) unlimited approval\(allowances.unlimitedCount == 1 ? "" : "s") · \(torTag)"
+                                }
+                                return "\(allowances.allowances.count) active allowance\(allowances.allowances.count == 1 ? "" : "s") · \(torTag)"
+                            }
+                            return "Inspect Tor-scanned desktop token approvals"
+                        }())
+                        .font(.regentMono(11, relativeTo: .caption2))
+                        .foregroundStyle(unlimited > 0 ? Color.regentWarning : Color.regentTextMuted)
+                    }
+                    Spacer(minLength: 0)
+                    if transport.isLoadingAllowances {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "chevron.down")
+                            .font(.regentIconMicroBold)
+                            .foregroundStyle(Color.regentTextMuted)
+                            .rotationEffect(.degrees(showingAllowances ? 180 : 0))
+                    }
+                }
+                .frame(minHeight: 38)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showingAllowances {
+                if let allowances, !allowances.allowances.isEmpty {
+                    ForEach(allowances.allowances.prefix(6)) { entry in
+                        HStack(spacing: RegentSpacing.sm) {
+                            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                Text("\(entry.tokenSymbol) · \(entry.spenderLabel)")
+                                    .font(.regentMedium(12, relativeTo: .caption))
+                                    .foregroundStyle(Color.regentChrome)
+                                    .lineLimit(1)
+                                Text(EVMAddress(entry.spender)?.shortDisplay ?? entry.spender)
+                                    .font(.regentMono(10, relativeTo: .caption2))
+                                    .foregroundStyle(Color.regentTextMuted)
+                            }
+                            Spacer(minLength: 0)
+                            Text(entry.allowanceFormatted)
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(entry.isUnlimited ? Color.regentError : Color.regentChrome)
+                        }
+                        .padding(.vertical, RegentSpacing.xxxs)
+                    }
+                } else if !transport.isLoadingAllowances {
+                    Text("No active ERC-20 allowances reported by Cloak Desktop.")
+                        .font(.regentBody(12, relativeTo: .caption))
+                        .foregroundStyle(Color.regentTextMuted)
+                }
+                Button {
+                    Task { _ = try? await cloak.fetchDesktopAllowances() }
+                } label: {
+                    Label("Refresh via Tor", systemImage: "arrow.clockwise")
+                        .font(.regentSemiBold(12, relativeTo: .caption))
+                        .foregroundStyle(.regentAccent)
+                }
+                .buttonStyle(.plain)
+                .disabled(!router.allowsLiveActions || transport.isLoadingAllowances)
             }
         }
     }
