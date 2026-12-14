@@ -1775,6 +1775,107 @@ struct CloakCompanionTests {
         #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://work?action=lock-local")!) == .work(action: "lock-local"))
         #expect(RegentsDeepLinkRoute.parse(URL(string: "regentsmobile://work?action=pause-apps")!) == .work(action: "pause-apps"))
     }
+
+    @Test("Wave 2 POIDH scrubber preflight, active 11-engine cockpit redaction, secrets/tripwire metadata, offline Ed25519 receipt verifier & Cloak widget snapshot")
+    func wave2SensorCockpitReceiptVerifierAndWidgetContracts() throws {
+        // 1. Secrets Broker & Live Tripwire metadata
+        let sb = CloakApprovalSecretsBrokerMetadata(handleName: "github-release", operationType: "git-ssh-sign", requestingAgent: "Claude Code", hostOrRepo: "regents-ai/ios", ttlSeconds: 900)
+        #expect(sb.operationLabel == "Git SSH Commit Sign")
+        let tw = CloakApprovalTripwireMetadata(secretKind: "OpenAI API Key", redactedPreview: "sk-proj-****", sourceApp: "Cursor", targetEndpoint: "api.example.com")
+        #expect(tw.requiresExplicitRiskAck)
+
+        // 2. Active desktop engines decoding + redaction guard
+        let activeJSON = """
+        {
+          "version": 1,
+          "platform": "macos",
+          "deviceName": "Mac Studio",
+          "securityProfile": "privateCloud",
+          "appsPaused": false,
+          "connectedAppCount": 2,
+          "earn": { "providers": [] },
+          "activeEngines": [
+            {
+              "id": "yukon",
+              "kind": "yukon",
+              "name": "Yukon Benchmark",
+              "status": "running",
+              "primaryMetricLabel": "Frontier",
+              "primaryMetricValue": "0.842",
+              "secondaryDetail": "Trial 4/5",
+              "activeRunCount": 1,
+              "canStop": true,
+              "hardwareBadge": "MLX"
+            }
+          ],
+          "updatedAt": "2026-12-14T19:00:00Z"
+        }
+        """
+        let decodedControl = try RegentsJSON.decode(CloakRemoteControlStatus.self, from: Data(activeJSON.utf8))
+        try decodedControl.validateRedaction()
+        #expect(decodedControl.activeEngines.count == 1)
+        #expect(decodedControl.activeEngines[0].isRunning)
+
+        let leakyEngineControl = CloakRemoteControlStatus(
+            deviceName: "Mac Studio", securityProfile: .privateCloud, appsPaused: false, connectedAppCount: 1,
+            earn: .init(providers: []),
+            activeEngines: [.init(id: "e1", kind: "yukon", name: "Yukon", status: "running", secondaryDetail: "/Users/sean/.ssh/id_ed25519")],
+            updatedAt: "2026-12-14T19:00:00Z"
+        )
+        #expect(throws: CloakCompanionValidationError.self) { try leakyEngineControl.validateRedaction() }
+
+        // 3. POIDH scrubbed proof preflight + Local-Only policy
+        let validDigest = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        let cleanReport = CloakPOIDHPreflightReport(originalByteCount: 240_000, scrubbedByteCount: 120_000, strippedMetadataKeys: ["GPS", "EXIF"], ocrLineCount: 4, detectedSecretKinds: [], sha256Digest: validDigest)
+        #expect(cleanReport.isSafeToStage)
+        let cleanReq = CloakPOIDHStageProofRequest(bountyId: "bounty-42", title: "Sunset at ferry", caption: "Clean photo", sha256Digest: validDigest, imageBase64: "AAAA")
+        try cleanReq.validate(preflight: cleanReport)
+
+        let secretReport = CloakPOIDHPreflightReport(originalByteCount: 240_000, scrubbedByteCount: 120_000, strippedMetadataKeys: ["EXIF"], ocrLineCount: 2, detectedSecretKinds: ["API Key"], sha256Digest: validDigest)
+        #expect(!secretReport.isSafeToStage)
+        #expect(throws: CloakCompanionValidationError.self) { try cleanReq.validate(preflight: secretReport) }
+
+        let mismatchedReq = CloakPOIDHStageProofRequest(title: "Sunset", sha256Digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000", imageBase64: "AAAA")
+        #expect(throws: CloakCompanionValidationError.self) { try mismatchedReq.validate(preflight: cleanReport) }
+
+        let pathReq = CloakPOIDHStageProofRequest(title: "/Users/sean/Desktop/shot.jpg", sha256Digest: validDigest, imageBase64: "AAAA")
+        #expect(throws: CloakCompanionValidationError.self) { try pathReq.validate(preflight: cleanReport) }
+
+        #expect(!CloakPOIDHStagePolicy.isDesktopStagingAllowed(policy: .localOnly))
+        #expect(CloakPOIDHStagePolicy.isDesktopStagingAllowed(policy: .cloudAllowed))
+
+        // 4. Offline Ed25519 receipt verifier
+        let sampleJSON = CloakOfflineReceiptVerifier.sampleSignedReceiptJSON()
+        let verified = CloakOfflineReceiptVerifier.verify(jsonString: sampleJSON)
+        #expect(verified.isVerified)
+        #expect(verified.signatureVerified)
+        #expect(verified.digestVerified)
+        #expect(verified.redactionClean)
+        #expect(verified.policyEpoch == 7)
+
+        let tamperedJSON = sampleJSON.replacingOccurrences(of: "agent_home.handoff.commit", with: "agent_home.tampered")
+        let tamperedReport = CloakOfflineReceiptVerifier.verify(jsonString: tamperedJSON)
+        #expect(!tamperedReport.isVerified)
+        #expect(!tamperedReport.digestVerified)
+        #expect(!tamperedReport.signatureVerified)
+
+        // 5. Cloak posture widget snapshot & Share Extension destination round-trip
+        let snap = RegentsWidgetSnapshot.placeholder
+        #expect(snap.cloakPaired)
+        #expect(snap.cloakPolicyEpoch == 7)
+        let encodedSnap = try RegentsJSON.encode(snap)
+        let decodedSnap = try RegentsJSON.decode(RegentsWidgetSnapshot.self, from: encodedSnap)
+        #expect(decodedSnap == snap)
+
+        let shareItem = RegentsSharedInboxItem(
+            id: UUID(), createdAt: Date(), promptText: "Save note", sharedText: "Important context",
+            sharedURL: "https://regents.sh", attachmentFilename: nil, attachmentDisplayName: nil,
+            attachmentKind: nil, destination: .cloakContextPack
+        )
+        let encodedShare = try RegentsJSON.encode(shareItem)
+        let decodedShare = try RegentsJSON.decode(RegentsSharedInboxItem.self, from: encodedShare)
+        #expect(decodedShare.destination == .cloakContextPack)
+    }
 }
 
 private final class MockCloakSSEURLProtocol: URLProtocol, @unchecked Sendable {

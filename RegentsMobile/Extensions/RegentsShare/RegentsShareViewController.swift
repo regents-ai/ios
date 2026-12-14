@@ -92,6 +92,7 @@ private struct RegentsShareSheetView: View {
     let onComplete: (UUID) -> Void
 
     @State private var promptText = ""
+    @State private var destination: RegentsSharedInboxItem.Destination = .chat
     @State private var payload: ExtractedSharePayload?
     @State private var isLoading = true
     @State private var isSaving = false
@@ -114,15 +115,21 @@ private struct RegentsShareSheetView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 6) {
-                    Image(systemName: "lock.shield.fill")
+                    Image(systemName: destination == .cloakContextPack ? "folder.badge.person.crop" : "lock.shield.fill")
                         .font(.caption.weight(.semibold))
-                    Text("Private · On-Device AI")
+                    Text(destination == .cloakContextPack ? "Cloak Context Pack · Local Handoff" : "Private · On-Device AI")
                         .font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(teal, in: Capsule())
+
+                Picker("Destination", selection: $destination) {
+                    Text("Private Chat").tag(RegentsSharedInboxItem.Destination.chat)
+                    Text("Context Pack").tag(RegentsSharedInboxItem.Destination.cloakContextPack)
+                }
+                .pickerStyle(.segmented)
 
                 if isLoading {
                     HStack(spacing: 10) {
@@ -253,7 +260,8 @@ private struct RegentsShareSheetView: View {
                 sharedURL: payload.sharedURL,
                 attachmentFilename: storedFilename,
                 attachmentDisplayName: payload.attachmentDisplayName,
-                attachmentKind: payload.attachmentKind
+                attachmentKind: payload.attachmentKind,
+                destination: destination
             )
             try RegentsSharedInboxItem.save(item)
             onComplete(id)

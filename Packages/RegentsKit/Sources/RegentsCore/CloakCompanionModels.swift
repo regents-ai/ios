@@ -691,6 +691,55 @@ public struct CloakApprovalAgentHomeMetadata: Codable, Sendable, Equatable, Hash
     }
 }
 
+public struct CloakApprovalSecretsBrokerMetadata: Codable, Sendable, Equatable, Hashable {
+    public let handleName: String
+    public let operationType: String
+    public let requestingAgent: String?
+    public let hostOrRepo: String?
+    public let commandSummary: String?
+    public let sshKeyFingerprint: String?
+    public let ttlSeconds: Int?
+
+    public init(
+        handleName: String, operationType: String, requestingAgent: String? = nil,
+        hostOrRepo: String? = nil, commandSummary: String? = nil,
+        sshKeyFingerprint: String? = nil, ttlSeconds: Int? = nil
+    ) {
+        self.handleName = handleName; self.operationType = operationType; self.requestingAgent = requestingAgent
+        self.hostOrRepo = hostOrRepo; self.commandSummary = commandSummary
+        self.sshKeyFingerprint = sshKeyFingerprint; self.ttlSeconds = ttlSeconds
+    }
+
+    public var operationLabel: String {
+        switch operationType.lowercased() {
+        case "op-remote", "op_remote": "1Password JIT Lookup"
+        case "git-ssh-sign", "git_ssh_sign": "Git SSH Commit Sign"
+        case "ssh-lease", "ssh_lease": "Host-Bound SSH Lease"
+        default: operationType.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").capitalized
+        }
+    }
+}
+
+public struct CloakApprovalTripwireMetadata: Codable, Sendable, Equatable, Hashable {
+    public let secretKind: String
+    public let redactedPreview: String?
+    public let sourceApp: String
+    public let targetEndpoint: String?
+    public let ruleId: String?
+    public let recommendedAction: String?
+
+    public init(
+        secretKind: String, redactedPreview: String? = nil, sourceApp: String,
+        targetEndpoint: String? = nil, ruleId: String? = nil, recommendedAction: String? = "block"
+    ) {
+        self.secretKind = secretKind; self.redactedPreview = redactedPreview; self.sourceApp = sourceApp
+        self.targetEndpoint = targetEndpoint; self.ruleId = ruleId; self.recommendedAction = recommendedAction
+    }
+
+    /// Allowing a tripped secret past Privacy Shield ALWAYS requires explicit risk acknowledgement.
+    public var requiresExplicitRiskAck: Bool { true }
+}
+
 public enum CloakRemoteApprovalStatus: String, Codable, Sendable, Equatable, Hashable { case pending, approved, rejected, expired, cancelled }
 
 public struct CloakApprovalPrivacyMetadata: Codable, Sendable, Equatable, Hashable {
@@ -879,6 +928,8 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
     public let privacyMetadata: CloakApprovalPrivacyMetadata?
     public let clearSignMetadata: CloakApprovalClearSignMetadata?
     public let agentHomeMetadata: CloakApprovalAgentHomeMetadata?
+    public let secretsBrokerMetadata: CloakApprovalSecretsBrokerMetadata?
+    public let tripwireMetadata: CloakApprovalTripwireMetadata?
     public let schemaVersion: UInt32?
     public let stage: CloakApprovalStage?
     public let artifactOrArgsSha256: String?
@@ -895,6 +946,8 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
         privacyMetadata: CloakApprovalPrivacyMetadata? = nil,
         clearSignMetadata: CloakApprovalClearSignMetadata? = nil,
         agentHomeMetadata: CloakApprovalAgentHomeMetadata? = nil,
+        secretsBrokerMetadata: CloakApprovalSecretsBrokerMetadata? = nil,
+        tripwireMetadata: CloakApprovalTripwireMetadata? = nil,
         schemaVersion: UInt32? = nil, stage: CloakApprovalStage? = nil,
         artifactOrArgsSha256: String? = nil, currency: String? = nil,
         policyEpoch: UInt64? = nil, postureHash: String? = nil,
@@ -907,6 +960,8 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
         self.privacyMetadata = privacyMetadata
         self.clearSignMetadata = clearSignMetadata
         self.agentHomeMetadata = agentHomeMetadata
+        self.secretsBrokerMetadata = secretsBrokerMetadata
+        self.tripwireMetadata = tripwireMetadata
         self.schemaVersion = schemaVersion; self.stage = stage
         self.artifactOrArgsSha256 = artifactOrArgsSha256; self.currency = currency
         self.policyEpoch = policyEpoch; self.postureHash = postureHash
@@ -1932,6 +1987,82 @@ public struct CloakMemoryGovernorStatus: Codable, Sendable, Equatable, Hashable 
     }
 }
 
+public struct CloakActiveEngineSummary: Codable, Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let kind: String
+    public let name: String
+    public let status: String
+    public let primaryMetricLabel: String?
+    public let primaryMetricValue: String?
+    public let secondaryDetail: String?
+    public let activeRunCount: Int
+    public let canStop: Bool
+    public let hardwareBadge: String?
+    public let pendingApprovalId: String?
+
+    public init(
+        id: String, kind: String, name: String, status: String,
+        primaryMetricLabel: String? = nil, primaryMetricValue: String? = nil,
+        secondaryDetail: String? = nil, activeRunCount: Int = 0,
+        canStop: Bool = false, hardwareBadge: String? = nil, pendingApprovalId: String? = nil
+    ) {
+        self.id = id; self.kind = kind; self.name = name; self.status = status
+        self.primaryMetricLabel = primaryMetricLabel?.trimmedOrNil
+        self.primaryMetricValue = primaryMetricValue?.trimmedOrNil
+        self.secondaryDetail = secondaryDetail?.trimmedOrNil
+        self.activeRunCount = max(0, activeRunCount)
+        self.canStop = canStop
+        self.hardwareBadge = hardwareBadge?.trimmedOrNil
+        self.pendingApprovalId = pendingApprovalId?.trimmedOrNil
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? id
+        name = try c.decode(String.self, forKey: .name)
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "idle"
+        primaryMetricLabel = try c.decodeIfPresent(String.self, forKey: .primaryMetricLabel)?.trimmedOrNil
+        primaryMetricValue = try c.decodeIfPresent(String.self, forKey: .primaryMetricValue)?.trimmedOrNil
+        secondaryDetail = try c.decodeIfPresent(String.self, forKey: .secondaryDetail)?.trimmedOrNil
+        activeRunCount = max(0, try c.decodeIfPresent(Int.self, forKey: .activeRunCount) ?? 0)
+        canStop = try c.decodeIfPresent(Bool.self, forKey: .canStop) ?? false
+        hardwareBadge = try c.decodeIfPresent(String.self, forKey: .hardwareBadge)?.trimmedOrNil
+        pendingApprovalId = try c.decodeIfPresent(String.self, forKey: .pendingApprovalId)?.trimmedOrNil
+    }
+
+    public var isRunning: Bool {
+        let lower = status.lowercased()
+        return lower == "running" || lower == "active" || lower == "serving" || lower == "sampling"
+    }
+
+    public var statusLabel: String {
+        switch status.lowercased() {
+        case "running", "active": "Running"
+        case "sampling": "Sampling"
+        case "serving": "Serving"
+        case "paused", "paused_qos": "Paused"
+        case "idle": "Idle"
+        case "error", "attention": "Attention"
+        default: status.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    public var systemSymbol: String {
+        switch kind.lowercased() {
+        case "yukon": "chart.line.uptrend.xyaxis"
+        case "bioemu", "bio", "molecule": "atom"
+        case "marimo": "book.pages.fill"
+        case "antseed": "antenna.radiowaves.left.and.right"
+        case "arkhai": "cpu.fill"
+        case "poidh": "camera.viewfinder"
+        case "sealed_vm", "vm": "shippingbox.fill"
+        case "pearl": "sparkles"
+        default: "gearshape.2.fill"
+        }
+    }
+}
+
 public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     public let version: Int
     public let platform: CloakDesktopPlatform
@@ -1949,6 +2080,7 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     public let spendGuardrails: CloakSpendGuardrailsStatus?
     public let memoryGovernor: CloakMemoryGovernorStatus?
     public let pendingAgentHomeProposalCount: Int
+    public let activeEngines: [CloakActiveEngineSummary]
     public let updatedAt: String
 
     public init(
@@ -1963,6 +2095,7 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
         spendGuardrails: CloakSpendGuardrailsStatus? = nil,
         memoryGovernor: CloakMemoryGovernorStatus? = nil,
         pendingAgentHomeProposalCount: Int = 0,
+        activeEngines: [CloakActiveEngineSummary] = [],
         updatedAt: String
     ) {
         self.version = version; self.platform = platform; self.deviceName = deviceName
@@ -1976,6 +2109,7 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
         self.spendGuardrails = spendGuardrails
         self.memoryGovernor = memoryGovernor
         self.pendingAgentHomeProposalCount = max(0, pendingAgentHomeProposalCount)
+        self.activeEngines = activeEngines
         self.updatedAt = updatedAt
     }
 
@@ -1997,6 +2131,7 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
         spendGuardrails = try c.decodeIfPresent(CloakSpendGuardrailsStatus.self, forKey: .spendGuardrails)
         memoryGovernor = try c.decodeIfPresent(CloakMemoryGovernorStatus.self, forKey: .memoryGovernor)
         pendingAgentHomeProposalCount = max(0, try c.decodeIfPresent(Int.self, forKey: .pendingAgentHomeProposalCount) ?? 0)
+        activeEngines = try c.decodeIfPresent([CloakActiveEngineSummary].self, forKey: .activeEngines) ?? []
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
     }
 
@@ -2037,6 +2172,13 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
         }
         if let mg = memoryGovernor {
             fields.append(contentsOf: [mg.activeEngine ?? "", mg.activeModel ?? ""])
+        }
+        for engine in activeEngines {
+            fields.append(contentsOf: [
+                engine.id, engine.kind, engine.name, engine.status,
+                engine.primaryMetricLabel ?? "", engine.primaryMetricValue ?? "",
+                engine.secondaryDetail ?? "", engine.hardwareBadge ?? "", engine.pendingApprovalId ?? "",
+            ])
         }
         for p in earn.providers { fields.append(contentsOf: [p.name, p.activeModel ?? "", p.formattedEarnedUSD ?? "", p.settlement, p.detail]) }
         if let tm = taskmarket {
@@ -2296,6 +2438,332 @@ public enum CloakDesktopAllowancePolicy {
 
     public static func isAllowanceScanAllowed(policy: AllowedConnectionsPolicy) -> Bool {
         policy != .localOnly
+    }
+}
+
+// MARK: - POIDH Scrubbed Proof Staging & Offline Receipt Verification (Wave 2)
+
+public enum CloakPOIDHStagePolicy {
+    public static let localOnlyBlockedMessage = "POIDH draft staging to desktop is blocked while iPhone is in Local-Only mode. Export the scrubbed JPEG locally or switch Allowed Connections."
+    public static let maxBase64PayloadBytes = 8_000_000
+
+    public static func isDesktopStagingAllowed(policy: AllowedConnectionsPolicy) -> Bool {
+        policy != .localOnly
+    }
+}
+
+public struct CloakPOIDHPreflightReport: Codable, Sendable, Equatable {
+    public let originalByteCount: Int
+    public let scrubbedByteCount: Int
+    public let strippedMetadataKeys: [String]
+    public let ocrLineCount: Int
+    public let detectedSecretKinds: [String]
+    public let sha256Digest: String
+
+    public init(
+        originalByteCount: Int, scrubbedByteCount: Int, strippedMetadataKeys: [String],
+        ocrLineCount: Int, detectedSecretKinds: [String], sha256Digest: String
+    ) {
+        self.originalByteCount = max(0, originalByteCount)
+        self.scrubbedByteCount = max(0, scrubbedByteCount)
+        self.strippedMetadataKeys = strippedMetadataKeys
+        self.ocrLineCount = max(0, ocrLineCount)
+        self.detectedSecretKinds = detectedSecretKinds
+        self.sha256Digest = sha256Digest
+    }
+
+    public var isSafeToStage: Bool {
+        scrubbedByteCount > 0
+            && detectedSecretKinds.isEmpty
+            && CloakApprovalBindingV3.isValidSHA256PrefixedDigest(sha256Digest)
+    }
+}
+
+public struct CloakPOIDHStageProofRequest: Codable, Sendable, Equatable {
+    public let bountyId: String?
+    public let title: String
+    public let caption: String
+    public let sha256Digest: String
+    public let mimeType: String
+    public let imageBase64: String
+    public let ocrLineCount: Int
+    public let strippedMetadataCount: Int
+
+    public init(
+        bountyId: String? = nil, title: String, caption: String = "",
+        sha256Digest: String, mimeType: String = "image/jpeg", imageBase64: String,
+        ocrLineCount: Int = 0, strippedMetadataCount: Int = 0
+    ) {
+        self.bountyId = bountyId?.trimmedOrNil; self.title = title; self.caption = caption
+        self.sha256Digest = sha256Digest; self.mimeType = mimeType; self.imageBase64 = imageBase64
+        self.ocrLineCount = max(0, ocrLineCount); self.strippedMetadataCount = max(0, strippedMetadataCount)
+    }
+
+    public func validate(preflight: CloakPOIDHPreflightReport) throws {
+        guard preflight.isSafeToStage else {
+            let reason = preflight.detectedSecretKinds.isEmpty
+                ? "Scrubbed proof failed preflight integrity checks."
+                : "Blocked: OCR detected sensitive \(preflight.detectedSecretKinds.joined(separator: ", "))."
+            throw CloakCompanionValidationError.redactionViolation(reason)
+        }
+        guard sha256Digest == preflight.sha256Digest,
+              CloakApprovalBindingV3.isValidSHA256PrefixedDigest(sha256Digest)
+        else {
+            throw CloakCompanionValidationError.redactionViolation("Proof SHA-256 digest mismatch.")
+        }
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Proof title is required.")
+        }
+        guard !imageBase64.isEmpty, imageBase64.utf8.count <= CloakPOIDHStagePolicy.maxBase64PayloadBytes else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Scrubbed image exceeds staging size limit.")
+        }
+        for field in [bountyId ?? "", title, caption] {
+            if let first = SecretTripwire.scan(field).first {
+                throw CloakCompanionValidationError.redactionViolation(first.kind)
+            }
+            let lower = field.lowercased()
+            if lower.contains("/users/") || lower.contains("/var/") || lower.contains("/home/") || lower.contains("c:\\users\\") || lower.contains("file://") {
+                throw CloakCompanionValidationError.redactionViolation("Local filesystem path")
+            }
+        }
+    }
+}
+
+public struct CloakPOIDHStageProofResponse: Codable, Sendable, Equatable {
+    public let staged: Bool
+    public let draftId: String?
+    public let message: String?
+
+    public init(staged: Bool, draftId: String? = nil, message: String? = nil) {
+        self.staged = staged; self.draftId = draftId?.trimmedOrNil; self.message = message?.trimmedOrNil
+    }
+}
+
+public struct CloakReceiptVerificationReport: Sendable, Equatable {
+    public let isVerified: Bool
+    public let signatureVerified: Bool
+    public let digestVerified: Bool
+    public let redactionClean: Bool
+    public let formatLabel: String
+    public let opId: String?
+    public let signerKeyId: String?
+    public let policyEpoch: UInt64?
+    public let payloadDigest: String?
+    public let enclaveSummary: String?
+    public let recordedAt: String?
+    public let issues: [String]
+}
+
+/// 100% offline Ed25519 + SHA-256 verifier for Cloak ExecutionReceiptRecords and CloudReceiptBundles.
+public enum CloakOfflineReceiptVerifier {
+    private struct Envelope: Decodable {
+        let payload: RawJSONValue?
+        let payloadDigest: String?
+        let bundleSHA256: String?
+        let signerKeyId: String?
+        let publicKeyB64: String?
+        let signatureB64: String?
+        let enclaveProvider: String?
+        let enclaveMeasurement: String?
+        let opId: String?
+        let policyEpoch: UInt64?
+        let recordedAt: String?
+    }
+
+    private struct RawJSONValue: Codable {
+        let canonicalData: Data
+        let opId: String?
+        let policyEpoch: UInt64?
+        let recordedAt: String?
+        let stringValues: [String]
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let dict = try container.decode([String: AnyCodableScalar].self)
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            canonicalData = try enc.encode(dict)
+            opId = dict["opId"]?.stringValue
+            policyEpoch = dict["policyEpoch"]?.uint64Value
+            recordedAt = dict["recordedAt"]?.stringValue
+            stringValues = dict.values.flatMap(\.allStringValues)
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.singleValueContainer()
+            try c.encode(String(decoding: canonicalData, as: UTF8.self))
+        }
+    }
+
+    private enum AnyCodableScalar: Codable {
+        case string(String), int(Int64), uint(UInt64), double(Double), bool(Bool), array([AnyCodableScalar]), object([String: AnyCodableScalar]), null
+
+        var stringValue: String? { if case .string(let s) = self { s } else { nil } }
+        var allStringValues: [String] {
+            switch self {
+            case .string(let s): [s]
+            case .array(let arr): arr.flatMap(\.allStringValues)
+            case .object(let obj): obj.values.flatMap(\.allStringValues)
+            default: []
+            }
+        }
+        var uint64Value: UInt64? {
+            switch self {
+            case .uint(let u): u
+            case .int(let i) where i >= 0: UInt64(i)
+            default: nil
+            }
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.singleValueContainer()
+            if c.decodeNil() { self = .null }
+            else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+            else if let u = try? c.decode(UInt64.self) { self = .uint(u) }
+            else if let i = try? c.decode(Int64.self) { self = .int(i) }
+            else if let d = try? c.decode(Double.self) { self = .double(d) }
+            else if let s = try? c.decode(String.self) { self = .string(s) }
+            else if let a = try? c.decode([AnyCodableScalar].self) { self = .array(a) }
+            else if let o = try? c.decode([String: AnyCodableScalar].self) { self = .object(o) }
+            else { throw DecodingError.dataCorruptedError(in: c, debugDescription: "Unsupported JSON value") }
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.singleValueContainer()
+            switch self {
+            case .null: try c.encodeNil()
+            case .bool(let b): try c.encode(b)
+            case .uint(let u): try c.encode(u)
+            case .int(let i): try c.encode(i)
+            case .double(let d): try c.encode(d)
+            case .string(let s): try c.encode(s)
+            case .array(let a): try c.encode(a)
+            case .object(let o): try c.encode(o)
+            }
+        }
+    }
+
+    public static func verify(jsonString: String) -> CloakReceiptVerificationReport {
+        let trimmed = jsonString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.utf8.count <= 262_144 else {
+            return CloakReceiptVerificationReport(
+                isVerified: false, signatureVerified: false, digestVerified: false, redactionClean: true,
+                formatLabel: "Oversized JSON", opId: nil, signerKeyId: nil, policyEpoch: nil,
+                payloadDigest: nil, enclaveSummary: nil, recordedAt: nil,
+                issues: ["Receipt JSON exceeds the 256 KB offline verification limit."]
+            )
+        }
+        guard let data = trimmed.data(using: .utf8),
+              let env = try? JSONDecoder().decode(Envelope.self, from: data)
+        else {
+            return CloakReceiptVerificationReport(
+                isVerified: false, signatureVerified: false, digestVerified: false, redactionClean: true,
+                formatLabel: "Invalid JSON", opId: nil, signerKeyId: nil, policyEpoch: nil,
+                payloadDigest: nil, enclaveSummary: nil, recordedAt: nil,
+                issues: ["Could not parse JSON receipt or CloudReceiptBundle."]
+            )
+        }
+
+        var issues: [String] = []
+        let isCloudBundle = env.bundleSHA256 != nil || env.enclaveProvider != nil
+        let formatLabel = isCloudBundle ? "CloudReceiptBundle · TEE + Ed25519" : "Cloak ExecutionReceipt · Ed25519"
+
+        // 1. Redaction scan on visible receipt strings
+        var scanStrings: [String] = [env.opId ?? "", env.signerKeyId ?? "", env.enclaveProvider ?? "", env.enclaveMeasurement ?? ""]
+        if let p = env.payload { scanStrings.append(contentsOf: p.stringValues) }
+        var redactionClean = true
+        for field in scanStrings {
+            if let leak = SecretTripwire.scan(field).first {
+                redactionClean = false
+                issues.append("Redaction violation: detected \(leak.kind) inside receipt.")
+            }
+        }
+
+        // 2. Digest verification against canonical JCS payload
+        let claimedDigest = (env.payloadDigest ?? env.bundleSHA256)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var digestVerified = false
+        var computedDigest: String?
+        if let payload = env.payload {
+            let hex = SHA256.hash(data: payload.canonicalData).map { String(format: "%02x", $0) }.joined()
+            computedDigest = "sha256:\(hex)"
+            if let claimedDigest {
+                let normalizedClaimed = claimedDigest.hasPrefix("sha256:") ? claimedDigest : "sha256:\(claimedDigest)"
+                if normalizedClaimed == computedDigest {
+                    digestVerified = true
+                } else {
+                    issues.append("SHA-256 payload digest mismatch (payload was modified).")
+                }
+            } else {
+                issues.append("Receipt is missing payloadDigest / bundleSHA256.")
+            }
+        } else {
+            issues.append("Receipt is missing canonical payload object.")
+        }
+
+        // 3. Ed25519 signature verification over canonical payload bytes or digest bytes
+        var signatureVerified = false
+        if let pubB64 = env.publicKeyB64?.trimmedOrNil,
+           let sigB64 = env.signatureB64?.trimmedOrNil,
+           let pubBytes = Data(base64Encoded: pubB64),
+           let sigBytes = Data(base64Encoded: sigB64),
+           let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: pubBytes)
+        {
+            if let payload = env.payload, pubKey.isValidSignature(sigBytes, for: payload.canonicalData) {
+                signatureVerified = true
+            } else if let computedDigest, pubKey.isValidSignature(sigBytes, for: Data(computedDigest.utf8)) {
+                signatureVerified = true
+            } else {
+                issues.append("Ed25519 signature does not match publicKey and payload.")
+            }
+        } else {
+            issues.append("Missing or malformed Ed25519 publicKeyB64 / signatureB64.")
+        }
+
+        let enclaveSummary: String? = {
+            let parts = [env.enclaveProvider?.trimmedOrNil, env.enclaveMeasurement?.trimmedOrNil.map { String($0.prefix(16)) }].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }()
+
+        return CloakReceiptVerificationReport(
+            isVerified: signatureVerified && digestVerified && redactionClean && issues.isEmpty,
+            signatureVerified: signatureVerified,
+            digestVerified: digestVerified,
+            redactionClean: redactionClean,
+            formatLabel: formatLabel,
+            opId: env.payload?.opId ?? env.opId?.trimmedOrNil,
+            signerKeyId: env.signerKeyId?.trimmedOrNil,
+            policyEpoch: env.payload?.policyEpoch ?? env.policyEpoch,
+            payloadDigest: computedDigest ?? claimedDigest,
+            enclaveSummary: enclaveSummary,
+            recordedAt: env.payload?.recordedAt ?? env.recordedAt?.trimmedOrNil,
+            issues: issues
+        )
+    }
+
+    public static func sampleSignedReceiptJSON() -> String {
+        let key = Curve25519.Signing.PrivateKey()
+        let payloadDict: [String: String] = [
+            "opId": "agent_home.handoff.commit",
+            "postureHash": "sha256:8f4d2e91c6a07b35d2f1e0c9b8a7654321fedcba9876543210abcdef12345678",
+            "recordedAt": "2026-12-14T18:30:00Z",
+        ]
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let payloadData = (try? enc.encode(payloadDict)) ?? Data()
+        let digest = "sha256:" + SHA256.hash(data: payloadData).map { String(format: "%02x", $0) }.joined()
+        let sig = (try? key.signature(for: payloadData))?.base64EncodedString() ?? ""
+        let pub = key.publicKey.rawRepresentation.base64EncodedString()
+        let payloadStr = String(decoding: payloadData, as: UTF8.self)
+        return """
+        {
+          "payload": \(payloadStr),
+          "payloadDigest": "\(digest)",
+          "policyEpoch": 7,
+          "signerKeyId": "cloak-local-ed25519-01",
+          "publicKeyB64": "\(pub)",
+          "signatureB64": "\(sig)"
+        }
+        """
     }
 }
 

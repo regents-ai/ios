@@ -119,7 +119,7 @@ final class AppModel {
     }
 
     func syncWidgets() {
-        liveActivityCoordinator.syncWidgetSnapshot(wallet: wallet, chat: chat, agents: agentsStore, preferences: preferences, universalPrivacy: universalPrivacy, allowsLiveActions: allowsLiveActions)
+        liveActivityCoordinator.syncWidgetSnapshot(wallet: wallet, chat: chat, agents: agentsStore, cloak: cloak, preferences: preferences, universalPrivacy: universalPrivacy, allowsLiveActions: allowsLiveActions)
     }
 
     func bootstrap() async {
@@ -192,6 +192,7 @@ final class AppModel {
     private func refreshCloakIfNeeded(_ enabled: Bool, force: Bool = false) async {
         guard enabled else { return }
         await cloak.refreshCompanionState(force: force)
+        syncWidgets()
     }
 
     private func refreshCatalogsIfNeeded(_ enabled: Bool) async {

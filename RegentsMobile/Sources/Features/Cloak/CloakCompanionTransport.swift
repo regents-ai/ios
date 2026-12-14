@@ -421,6 +421,8 @@ final class CloakCompanionTransport {
     var supportsOpenFaceBrowse: Bool { hasCapability("openface-browse") }
     var supportsAgentHome: Bool { hasCapability("agent-home") }
     var supportsClearSign: Bool { hasCapability("clear-sign") }
+    var supportsWorkOps: Bool { hasCapability("work-ops") || hasCapability("poidh") }
+    var supportsSecretsBroker: Bool { hasCapability("secrets-broker") }
 
     func hydrate() async {
         guard !hasHydrated else { return }; hasHydrated = true
@@ -1110,6 +1112,62 @@ final class CloakCompanionTransport {
         return res
     }
 
+    func stagePOIDHProof(
+        _ request: CloakPOIDHStageProofRequest,
+        preflight: CloakPOIDHPreflightReport
+    ) async throws -> CloakPOIDHStageProofResponse {
+        guard CloakPOIDHStagePolicy.isDesktopStagingAllowed(policy: allowedConnectionsProvider()) else {
+            throw CloakCompanionTransportError.forbidden(CloakPOIDHStagePolicy.localOnlyBlockedMessage)
+        }
+        try request.validate(preflight: preflight)
+        return try await requestJSON(
+            method: "POST",
+            path: "work/poidh/stage-proof",
+            body: request,
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to stage POIDH drafts remotely.",
+            timeoutOverride: 25.0
+        )
+    }
+
+    func stopActiveEngine(engineID: String) async throws -> CloakRemoteControlStatus {
+        let trimmed = engineID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != "..",
+              !trimmed.contains("/"), !trimmed.contains("?"), !trimmed.contains("#")
+        else {
+            throw CloakCompanionTransportError.notFound("Invalid desktop engine identifier.")
+        }
+        let epoch = pairingEpoch
+        controlGeneration &+= 1
+        let gen = controlGeneration
+        let st: CloakRemoteControlStatus = try await requestJSON(
+            method: "POST",
+            path: "control/engines/\(trimmed)/stop",
+            body: EmptyBody(),
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to stop active work engines remotely."
+        )
+        try st.validateRedaction()
+        applyControlStatus(st, epoch: epoch, generation: gen)
+        return st
+    }
+
+    func revokeAllBrokerLeases() async throws -> CloakRemoteControlStatus {
+        let epoch = pairingEpoch
+        controlGeneration &+= 1
+        let gen = controlGeneration
+        let st: CloakRemoteControlStatus = try await requestJSON(
+            method: "POST",
+            path: "control/broker/revoke-all",
+            body: EmptyBody(),
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to revoke active Secrets & SSH leases remotely."
+        )
+        try st.validateRedaction()
+        applyControlStatus(st, epoch: epoch, generation: gen)
+        return st
+    }
+
     func requestLANEmbeddings(texts: [String]) async throws -> CloakLANEmbeddingsResponse {
         let clean = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !clean.isEmpty else {
@@ -1683,6 +1741,26 @@ final class CloakCompanionTransport {
                 canPreemptForChat: true
             ),
             pendingAgentHomeProposalCount: 1,
+            activeEngines: [
+                CloakActiveEngineSummary(
+                    id: "yukon", kind: "yukon", name: "Yukon Benchmark", status: "running",
+                    primaryMetricLabel: "Frontier", primaryMetricValue: "0.842 (+0.031)",
+                    secondaryDetail: "Trial 4/5 · Actual solver model: Qwen 3.5 27B",
+                    activeRunCount: 1, canStop: true, hardwareBadge: "MLX · Metal"
+                ),
+                CloakActiveEngineSummary(
+                    id: "bioemu", kind: "bioemu", name: "BioEmu2-MLX", status: "sampling",
+                    primaryMetricLabel: "RMSD", primaryMetricValue: "1.42 Å",
+                    secondaryDetail: "Molecule Airlock reviewed · 64/100 samples",
+                    activeRunCount: 1, canStop: true, hardwareBadge: "Apple Silicon"
+                ),
+                CloakActiveEngineSummary(
+                    id: "sealed_vm", kind: "sealed_vm", name: "Sealed Agent Box", status: "running",
+                    primaryMetricLabel: "Sandbox", primaryMetricValue: "Offline",
+                    secondaryDetail: "Pi workspace isolated · zero host egress",
+                    activeRunCount: 1, canStop: true, hardwareBadge: "MicroVM"
+                ),
+            ],
             updatedAt: summary.generatedAt
         )
         agentHomeSnapshot = agentHome ?? CloakAgentHomeSnapshot(

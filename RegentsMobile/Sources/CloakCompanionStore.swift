@@ -34,6 +34,8 @@ final class CloakCompanionStore {
     var supportsOpenFaceBrowse: Bool { transport.supportsOpenFaceBrowse }
     var supportsAgentHome: Bool { transport.supportsAgentHome }
     var supportsClearSign: Bool { transport.supportsClearSign }
+    var supportsWorkOps: Bool { transport.supportsWorkOps }
+    var supportsSecretsBroker: Bool { transport.supportsSecretsBroker }
     var isRefreshing: Bool { transport.isRefreshing }
     var isPairing: Bool { transport.isPairing }
     var isPairedAndConfirmed: Bool { transport.isPairedAndConfirmed }
@@ -88,6 +90,18 @@ final class CloakCompanionStore {
     }
     func fetchDesktopAllowances() async throws -> CloakDesktopAllowancesResponse {
         try await transport.fetchDesktopAllowances()
+    }
+    func stagePOIDHProof(
+        _ request: CloakPOIDHStageProofRequest,
+        preflight: CloakPOIDHPreflightReport
+    ) async throws -> CloakPOIDHStageProofResponse {
+        try await transport.stagePOIDHProof(request, preflight: preflight)
+    }
+    func stopActiveEngine(engineID: String) async throws -> CloakRemoteControlStatus {
+        try await transport.stopActiveEngine(engineID: engineID)
+    }
+    func revokeAllBrokerLeases() async throws -> CloakRemoteControlStatus {
+        try await transport.revokeAllBrokerLeases()
     }
     func requestLANEmbeddings(texts: [String]) async throws -> CloakLANEmbeddingsResponse {
         try await transport.requestLANEmbeddings(texts: texts)

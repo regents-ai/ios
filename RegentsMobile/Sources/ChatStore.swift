@@ -662,10 +662,36 @@ final class ChatStore {
         guard !claimed.isEmpty else { return }
         defer { for item in claimed { state.inFlightInboxIDs.remove(item.id) } }
 
+        let contextPackItems = claimed.filter { $0.destination == .cloakContextPack }
+        let chatItems = claimed.filter { $0.destination == .chat }
+
+        if !contextPackItems.isEmpty {
+            let contentParts = contextPackItems.flatMap { item in
+                [item.promptText, item.sharedURL ?? "", item.sharedText ?? ""]
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            }
+            let joined = contentParts.joined(separator: "\n\n")
+            let firstPackItem = contextPackItems[0]
+            let title = firstPackItem.attachmentDisplayName
+                ?? firstPackItem.sharedURL.flatMap { URL(string: $0)?.host }
+                ?? "Shared capture"
+            router?.selectedTab = .agents
+            router?.selectedAgentsSection = .agents
+            router?.pendingContextPackDraft = ContextPackShareDraft(
+                title: String(title.prefix(120)),
+                content: String(joined.prefix(4_000))
+            )
+            for p in contextPackItems { Task.detached(priority: .utility) { RegentsSharedInboxItem.remove(item: p) } }
+            router?.showToast("Ready to capture shared item into a Cloak Context Pack.")
+        }
+
+        guard !chatItems.isEmpty else { return }
+
         let target = (activeThread?.messages.isEmpty == true && activeThread?.route.privacyBoundary.leavesDevice == false) ? activeThread! : createNewThread(route: preferredOnDeviceRoute(effort: .medium))
         router?.selectedTab = .chat; selectedThreadID = target.id
         let d = draft(for: target.id)
-        for item in claimed {
+        for item in chatItems {
             let textParts = [item.promptText, item.sharedURL ?? "", item.sharedText ?? ""].filter { !$0.isEmpty }
             if !textParts.isEmpty {
                 let joined = textParts.joined(separator: "\n\n")
@@ -684,8 +710,8 @@ final class ChatStore {
                 d.endImport()
             }
         }
-        for p in claimed { Task.detached(priority: .utility) { RegentsSharedInboxItem.remove(item: p) } }
-        let countLabel = claimed.count == 1 ? "shared item" : "\(claimed.count) shared items"
+        for p in chatItems { Task.detached(priority: .utility) { RegentsSharedInboxItem.remove(item: p) } }
+        let countLabel = chatItems.count == 1 ? "shared item" : "\(chatItems.count) shared items"
         router?.showToast("Loaded \(countLabel) into private on-device chat.")
     }
     @concurrent private static func readFileOffMain(at url: URL) async throws -> Data { let h = try FileHandle(forReadingFrom: url); defer { try? h.close() }; return try h.readToEnd() ?? Data() }

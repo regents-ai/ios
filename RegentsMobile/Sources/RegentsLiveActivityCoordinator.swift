@@ -49,11 +49,11 @@ final class RegentsLiveActivityCoordinator {
     private var activeRampID: UUID?
 
     func syncWidgetSnapshot(from model: AppModel) {
-        syncWidgetSnapshot(wallet: model.wallet, chat: model.chat, agents: model.agentsStore, preferences: model.preferences,
+        syncWidgetSnapshot(wallet: model.wallet, chat: model.chat, agents: model.agentsStore, cloak: model.cloak, preferences: model.preferences,
                            universalPrivacy: model.universalPrivacy, allowsLiveActions: model.allowsLiveActions)
     }
 
-    func syncWidgetSnapshot(wallet: WalletStore, chat: ChatStore, agents: AgentsStore, preferences: RegentPreferences,
+    func syncWidgetSnapshot(wallet: WalletStore, chat: ChatStore, agents: AgentsStore, cloak: CloakCompanionStore? = nil, preferences: RegentPreferences,
                             universalPrivacy: RegentUniversalPrivacyController, allowsLiveActions: Bool) {
         guard allowsLiveActions else { return }
         let hide = preferences.hideBalances || universalPrivacy.maskWidgets
@@ -72,10 +72,22 @@ final class RegentsLiveActivityCoordinator {
         case .waitingForWiFi: "Waiting for Wi-Fi"
         case .checkingManifest: "Checking Weights"; case .failed: "Model needs attention"; case .notInstalled: "Weights Required"
         }
+        let cloakPaired = cloak?.isPairedAndConfirmed == true
+        let cloakSpendSummary: String? = {
+            guard cloakPaired, let sg = cloak?.controlStatus?.spendGuardrails, sg.enabled || sg.quarantined else { return nil }
+            if sg.quarantined { return "Spend Quarantined" }
+            return hide ? "•••• / ••••" : "\(sg.formattedDailySpent) / \(sg.formattedDailyLimit)"
+        }()
         let snapshot = RegentsWidgetSnapshot(
             updatedAt: Date(), isSignedIn: wallet.isSignedIn, hideBalances: hide,
             smartAccountUSDC: smartUSDC, totalEcosystemUSDC: totalUSDC, waitingPaymentRequestCount: wallet.waitingPaymentRequestCount,
-            latestRequestSummary: latestSummary, inklingInstalled: chat.hasAnyOnDeviceModelInstalled, inklingStatusLabel: inklingLabel
+            latestRequestSummary: latestSummary, inklingInstalled: chat.hasAnyOnDeviceModelInstalled, inklingStatusLabel: inklingLabel,
+            cloakPaired: cloakPaired,
+            cloakDeviceName: cloakPaired ? cloak?.pairedDeviceName : nil,
+            cloakPostureLabel: cloakPaired ? cloak?.controlStatus?.humanFirstPostureLabel : nil,
+            cloakPolicyEpoch: cloakPaired ? cloak?.controlStatus?.policyEpoch : nil,
+            cloakPendingApprovalCount: cloakPaired ? (cloak?.pendingApprovals.count ?? 0) : 0,
+            cloakSpendSummary: cloakSpendSummary
         )
         var comparable = snapshot
         if let prev = lastSnapshot { comparable.updatedAt = prev.updatedAt; if comparable == prev { return } }

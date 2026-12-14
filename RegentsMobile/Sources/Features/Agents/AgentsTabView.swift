@@ -5,12 +5,14 @@ import UIKit
 
 struct AgentsTabView: View {
     private enum ActiveSheet: Identifiable {
-        case pair, addAddress, capturePack(CloakAgentHomePackSummary)
+        case pair, addAddress, verifyReceipt
+        case capturePack(CloakAgentHomePackSummary, initialTitle: String = "", initialContent: String = "")
         var id: String {
             switch self {
             case .pair: "pair"
             case .addAddress: "addAddress"
-            case .capturePack(let p): "capture-\(p.id)"
+            case .verifyReceipt: "verifyReceipt"
+            case .capturePack(let p, _, _): "capture-\(p.id)"
             }
         }
     }
@@ -75,21 +77,33 @@ struct AgentsTabView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     RegentHelpButton(topic: router.selectedAgentsSection == .requests ? .requests : .agents)
                 }
-                if wallet.isSignedIn {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        if wallet.isSignedIn {
                             Button("Pair Agent", systemImage: "qrcode.viewfinder") { activeSheet = .pair }
                             Button("Add Address Only", systemImage: "plus.circle") { activeSheet = .addAddress }
-                        } label: { Image(systemName: "plus") }.accessibilityLabel("Add or pair agent")
-                    }
+                        }
+                        Button("Verify Offline Receipt", systemImage: "checkmark.seal") { activeSheet = .verifyReceipt }
+                    } label: { Image(systemName: wallet.isSignedIn ? "plus" : "checkmark.seal") }.accessibilityLabel("Agent actions and offline receipt verifier")
                 }
             }
             .regentFastSheet(item: $activeSheet) { sheet in
                 switch sheet {
                 case .pair: PairAgentSheet()
                 case .addAddress: AddAgentAddressSheet()
-                case .capturePack(let pack): AgentHomePocketCaptureSheet(pack: pack)
+                case .verifyReceipt: CloakReceiptVerifierSheet()
+                case .capturePack(let pack, let title, let content):
+                    AgentHomePocketCaptureSheet(pack: pack, initialTitle: title, initialContent: content)
                 }
+            }
+            .onChange(of: router.pendingContextPackDraft, initial: true) { _, draft in
+                guard let draft else { return }
+                router.pendingContextPackDraft = nil
+                guard cloak.isPairedAndConfirmed, let firstPack = cloak.agentHomeSnapshot?.packs.first else {
+                    router.showToast("Pair Cloak Desktop with a Project Context Pack to save shared captures.")
+                    return
+                }
+                activeSheet = .capturePack(firstPack, initialTitle: draft.title, initialContent: draft.content)
             }
             .navigationDestination(isPresented: $showingScreenshotSearch) { ScreenshotSearchView().regentFastNavigation() }
             .onChange(of: router.shouldOpenScreenshotSearch, initial: true) { _, open in guard open else { return }; router.shouldOpenScreenshotSearch = false; showingScreenshotSearch = true }
@@ -374,6 +388,25 @@ struct AgentsTabView: View {
                             }
                         }
                     }
+
+                    RegentDivider(tone: .rule)
+                    Button {
+                        activeSheet = .verifyReceipt
+                    } label: {
+                        HStack(spacing: RegentSpacing.xs) {
+                            Image(systemName: "checkmark.seal")
+                                .font(.regentIconSmallBold)
+                                .foregroundStyle(chapter.key)
+                            Text("Verify Ed25519 / TEE Receipt Offline")
+                                .font(.regentSemiBold(12, relativeTo: .caption))
+                                .foregroundStyle(chapter.key)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.regentIconMicroBold)
+                                .foregroundStyle(Color.regentTextMuted)
+                        }
+                    }
+                    .buttonStyle(.plain)
                 } else {
                     Text("Syncing Personal Agent Home packs, proposals & receipts from \(cloak.pairedDeviceName)…")
                         .font(.regentBody(12, relativeTo: .caption))
@@ -923,14 +956,24 @@ private struct AddAgentAddressSheet: View {
 
 private struct AgentHomePocketCaptureSheet: View {
     let pack: CloakAgentHomePackSummary
+    var initialTitle: String = ""
+    var initialContent: String = ""
     @Environment(CloakCompanionStore.self) private var cloak
     @Environment(NavigationRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
 
-    @State private var title = ""
-    @State private var content = ""
+    @State private var title: String
+    @State private var content: String
     @State private var isSubmitting = false
     @State private var localError: String?
+
+    init(pack: CloakAgentHomePackSummary, initialTitle: String = "", initialContent: String = "") {
+        self.pack = pack
+        self.initialTitle = initialTitle
+        self.initialContent = initialContent
+        _title = State(initialValue: String(initialTitle.prefix(120)))
+        _content = State(initialValue: String(initialContent.prefix(4_000)))
+    }
 
     private var detectedSecretKind: String? {
         SecretTripwire.scan(title).first?.kind ?? SecretTripwire.scan(content).first?.kind

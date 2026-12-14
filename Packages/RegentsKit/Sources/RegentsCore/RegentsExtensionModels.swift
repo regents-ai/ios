@@ -30,22 +30,54 @@ public struct RegentsWidgetSnapshot: Codable, Sendable, Equatable {
     public var latestRequestSummary: String?
     public var inklingInstalled: Bool
     public var inklingStatusLabel: String
+    public var cloakPaired: Bool
+    public var cloakDeviceName: String?
+    public var cloakPostureLabel: String?
+    public var cloakPolicyEpoch: UInt64?
+    public var cloakPendingApprovalCount: Int
+    public var cloakSpendSummary: String?
 
     public init(
         updatedAt: Date, isSignedIn: Bool, hideBalances: Bool, smartAccountUSDC: String?,
         totalEcosystemUSDC: String?, waitingPaymentRequestCount: Int, latestRequestSummary: String?,
-        inklingInstalled: Bool, inklingStatusLabel: String
+        inklingInstalled: Bool, inklingStatusLabel: String,
+        cloakPaired: Bool = false, cloakDeviceName: String? = nil, cloakPostureLabel: String? = nil,
+        cloakPolicyEpoch: UInt64? = nil, cloakPendingApprovalCount: Int = 0, cloakSpendSummary: String? = nil
     ) {
         self.updatedAt = updatedAt; self.isSignedIn = isSignedIn; self.hideBalances = hideBalances
         self.smartAccountUSDC = smartAccountUSDC; self.totalEcosystemUSDC = totalEcosystemUSDC
         self.waitingPaymentRequestCount = waitingPaymentRequestCount; self.latestRequestSummary = latestRequestSummary
         self.inklingInstalled = inklingInstalled; self.inklingStatusLabel = inklingStatusLabel
+        self.cloakPaired = cloakPaired; self.cloakDeviceName = cloakDeviceName; self.cloakPostureLabel = cloakPostureLabel
+        self.cloakPolicyEpoch = cloakPolicyEpoch; self.cloakPendingApprovalCount = max(0, cloakPendingApprovalCount)
+        self.cloakSpendSummary = cloakSpendSummary
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        isSignedIn = try c.decode(Bool.self, forKey: .isSignedIn)
+        hideBalances = try c.decode(Bool.self, forKey: .hideBalances)
+        smartAccountUSDC = try c.decodeIfPresent(String.self, forKey: .smartAccountUSDC)
+        totalEcosystemUSDC = try c.decodeIfPresent(String.self, forKey: .totalEcosystemUSDC)
+        waitingPaymentRequestCount = try c.decodeIfPresent(Int.self, forKey: .waitingPaymentRequestCount) ?? 0
+        latestRequestSummary = try c.decodeIfPresent(String.self, forKey: .latestRequestSummary)
+        inklingInstalled = try c.decodeIfPresent(Bool.self, forKey: .inklingInstalled) ?? false
+        inklingStatusLabel = try c.decodeIfPresent(String.self, forKey: .inklingStatusLabel) ?? "On-Device AI"
+        cloakPaired = try c.decodeIfPresent(Bool.self, forKey: .cloakPaired) ?? false
+        cloakDeviceName = try c.decodeIfPresent(String.self, forKey: .cloakDeviceName)
+        cloakPostureLabel = try c.decodeIfPresent(String.self, forKey: .cloakPostureLabel)
+        cloakPolicyEpoch = try c.decodeIfPresent(UInt64.self, forKey: .cloakPolicyEpoch)
+        cloakPendingApprovalCount = max(0, try c.decodeIfPresent(Int.self, forKey: .cloakPendingApprovalCount) ?? 0)
+        cloakSpendSummary = try c.decodeIfPresent(String.self, forKey: .cloakSpendSummary)
     }
 
     public static let placeholder = RegentsWidgetSnapshot(
         updatedAt: Date(), isSignedIn: true, hideBalances: false, smartAccountUSDC: "1,248.50",
         totalEcosystemUSDC: "$1,904.00", waitingPaymentRequestCount: 1,
-        latestRequestSummary: "Treasury Sentinel · $45.00", inklingInstalled: true, inklingStatusLabel: "On-Device Ready"
+        latestRequestSummary: "Treasury Sentinel · $45.00", inklingInstalled: true, inklingStatusLabel: "On-Device Ready",
+        cloakPaired: true, cloakDeviceName: "Mac Studio", cloakPostureLabel: "All modes",
+        cloakPolicyEpoch: 7, cloakPendingApprovalCount: 1, cloakSpendSummary: "$4.25 / $25.00"
     )
 
     public static let signedOut = RegentsWidgetSnapshot(
@@ -53,6 +85,10 @@ public struct RegentsWidgetSnapshot: Codable, Sendable, Equatable {
         totalEcosystemUSDC: nil, waitingPaymentRequestCount: 0,
         latestRequestSummary: nil, inklingInstalled: false, inklingStatusLabel: "On-Device AI"
     )
+
+    public var cloakDeepLinkURL: URL {
+        URL(string: "regentsmobile://work")!
+    }
 
     public var displayBalanceText: String {
         guard isSignedIn else { return "Sign in" }
@@ -89,6 +125,7 @@ public struct RegentsWidgetSnapshot: Codable, Sendable, Equatable {
 
 public struct RegentsSharedInboxItem: Codable, Sendable, Identifiable, Equatable {
     public enum AttachmentKind: String, Codable, Sendable { case image, pdf, file }
+    public enum Destination: String, Codable, Sendable { case chat, cloakContextPack }
 
     public let id: UUID
     public let createdAt: Date
@@ -98,14 +135,30 @@ public struct RegentsSharedInboxItem: Codable, Sendable, Identifiable, Equatable
     public let attachmentFilename: String?
     public let attachmentDisplayName: String?
     public let attachmentKind: AttachmentKind?
+    public let destination: Destination
 
     public init(
         id: UUID, createdAt: Date, promptText: String, sharedText: String?, sharedURL: String?,
-        attachmentFilename: String?, attachmentDisplayName: String?, attachmentKind: AttachmentKind?
+        attachmentFilename: String?, attachmentDisplayName: String?, attachmentKind: AttachmentKind?,
+        destination: Destination = .chat
     ) {
         self.id = id; self.createdAt = createdAt; self.promptText = promptText; self.sharedText = sharedText
         self.sharedURL = sharedURL; self.attachmentFilename = attachmentFilename
         self.attachmentDisplayName = attachmentDisplayName; self.attachmentKind = attachmentKind
+        self.destination = destination
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        promptText = try c.decode(String.self, forKey: .promptText)
+        sharedText = try c.decodeIfPresent(String.self, forKey: .sharedText)
+        sharedURL = try c.decodeIfPresent(String.self, forKey: .sharedURL)
+        attachmentFilename = try c.decodeIfPresent(String.self, forKey: .attachmentFilename)
+        attachmentDisplayName = try c.decodeIfPresent(String.self, forKey: .attachmentDisplayName)
+        attachmentKind = try c.decodeIfPresent(AttachmentKind.self, forKey: .attachmentKind)
+        destination = try c.decodeIfPresent(Destination.self, forKey: .destination) ?? .chat
     }
 
     public static func metadataURL(for id: UUID, in base: URL? = nil) -> URL? {

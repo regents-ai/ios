@@ -43,6 +43,11 @@ enum RootModal: Identifiable, Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
+struct ContextPackShareDraft: Equatable {
+    let title: String
+    let content: String
+}
+
 @MainActor
 @Observable
 final class NavigationRouter {
@@ -69,6 +74,7 @@ final class NavigationRouter {
     var pendingScannedPaymentQR: BasePaymentQR?
     var pendingAgentPairingCodeFromQR: String?
     var pendingDesktopQuickAction: String?
+    var pendingContextPackDraft: ContextPackShareDraft?
     var errorMessage: String?
     var statusMessage: String?
     var statusToastID = UUID()

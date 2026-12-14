@@ -7,6 +7,8 @@ struct WorkTabView: View {
         case lockLocalOnly
         case strictOfflineSession
         case rotatePolicyEpoch
+        case revokeBrokerLeases
+        case stopEngine(CloakActiveEngineSummary)
         case cancelTask(CloakTaskmarketTask)
 
         var id: String {
@@ -15,6 +17,8 @@ struct WorkTabView: View {
             case .lockLocalOnly: "lock-local-only"
             case .strictOfflineSession: "strict-offline-session"
             case .rotatePolicyEpoch: "rotate-policy-epoch"
+            case .revokeBrokerLeases: "revoke-broker-leases"
+            case .stopEngine(let e): "stop-engine-\(e.id)"
             case .cancelTask(let task): "cancel-\(task.id)"
             }
         }
@@ -25,6 +29,8 @@ struct WorkTabView: View {
             case .lockLocalOnly: "Lock Desktop to Local Only?"
             case .strictOfflineSession: "Trigger Strict Offline Session?"
             case .rotatePolicyEpoch: "Rotate PolicyEpoch?"
+            case .revokeBrokerLeases: "Revoke All Secrets & SSH Leases?"
+            case .stopEngine(let e): "Stop \(e.name)?"
             case .cancelTask: "Cancel Taskmarket Job?"
             }
         }
@@ -35,6 +41,8 @@ struct WorkTabView: View {
             case .lockLocalOnly: "Lock to Local Only"
             case .strictOfflineSession: "Enforce Strict Offline"
             case .rotatePolicyEpoch: "Rotate Epoch Now"
+            case .revokeBrokerLeases: "Revoke All Leases"
+            case .stopEngine: "Stop Engine"
             case .cancelTask: "Cancel Job"
             }
         }
@@ -43,8 +51,10 @@ struct WorkTabView: View {
             switch self {
             case .pauseApps: "Connected coding agents and apps on your paired laptop will be paused immediately."
             case .lockLocalOnly: "Switches Cloak Desktop to Local Only and blocks Darkbloom, Antseed, Taskmarket, and cloud AI until re-enabled physically on the laptop."
-            case .strictOfflineSession: "One-way lockdown: blocks all cloud & remote traffic, stops serving, and pauses apps. Re-enabling requires physical interaction on your Mac."
+            case .strictOfflineSession: "One-way lockdown: blocks all cloud & remote traffic, stops serving, and pauses apps. Re-enabling requires physical interaction on your desktop."
             case .rotatePolicyEpoch: "Increments Cloak Desktop’s PolicyEpoch so all previously staged agent proposals and stale grants immediately fail closed."
+            case .revokeBrokerLeases: "Immediately revokes all active 1Password JIT handles and timed SSH leases issued by Cloak Desktop’s Secrets Broker."
+            case .stopEngine(let e): "Requests Cloak Desktop to stop active runs in \(e.name) immediately."
             case .cancelTask(let task): "Stops “\(task.title)” on your paired laptop. Any unsubmitted work on this job will be discarded."
             }
         }
@@ -71,6 +81,7 @@ struct WorkTabView: View {
     @State private var pendingConfirm: ConfirmAction?
     @State private var commandCount = 0
     @State private var isLiveActivityPinned = false
+    @State private var showingPOIDHCapture = false
     #if DEBUG
     @State private var openPreviewDarkbloomMonitor = false
     #endif
@@ -89,6 +100,7 @@ struct WorkTabView: View {
 
                     if !cloak.isPairedAndConfirmed {
                         unpairedState
+                        poidhSensorCard
                     } else {
                         pairedHeroCard
                         if let notice = cloak.lastLockdownNotice {
@@ -102,14 +114,19 @@ struct WorkTabView: View {
                             }
                         }
                         if let control {
+                            if !control.activeEngines.isEmpty {
+                                activeEnginesSection(control)
+                            }
                             if control.memoryGovernor != nil || control.spendGuardrails != nil {
                                 desktopComputeAndSpendSection(control)
                             }
                             inferenceServingSection(control)
                             taskmarketSection(control)
+                            poidhSensorCard
                             desktopGuardrailsSection(control)
                         } else {
                             connectingDesktopCard
+                            poidhSensorCard
                         }
                         controlDeckLinkCard
                     }
@@ -210,6 +227,9 @@ struct WorkTabView: View {
             }
             .onAppear {
                 isLiveActivityPinned = model.liveActivityCoordinator.isDesktopWorkActivityActive
+            }
+            .regentFastSheet(isPresented: $showingPOIDHCapture) {
+                POIDHProofCaptureSheet()
             }
             .onChange(of: cloak.controlStatus?.taskmarket?.activeTasks) { _, tasks in
                 if case .cancelTask(let target) = pendingConfirm {
@@ -504,6 +524,116 @@ struct WorkTabView: View {
             Spacer(minLength: 0)
         }
         .regentCard(padding: RegentSpacing.content)
+    }
+
+    private var poidhSensorCard: some View {
+        Button {
+            showingPOIDHCapture = true
+        } label: {
+            HStack(spacing: RegentSpacing.sm) {
+                Image(systemName: "camera.viewfinder")
+                    .font(.regentIconMedium)
+                    .foregroundStyle(YukonTileTone.cerulean.topColor)
+                    .frame(width: 34, height: 34)
+                    .background(Color.regentTintFill(YukonTileTone.cerulean.topColor), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                    Text("POIDH Proof Scrubber")
+                        .font(.regentSemiBold(15, relativeTo: .callout))
+                        .foregroundStyle(Color.regentChrome)
+                    Text("Strip GPS/EXIF + scan OCR for secrets on-device before staging to desktop")
+                        .font(.regentBody(12, relativeTo: .caption))
+                        .foregroundStyle(Color.regentTextMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: RegentSpacing.xs)
+                Image(systemName: "chevron.right")
+                    .font(.regentIconSmallBold)
+                    .foregroundStyle(Color.regentTextMuted)
+                    .flipsForRightToLeftLayoutDirection(true)
+            }
+            .frame(minHeight: 44)
+            .regentCard(padding: RegentSpacing.content)
+        }
+        .buttonStyle(RegentPressScaleButtonStyle())
+    }
+
+    private func activeEnginesSection(_ control: CloakRemoteControlStatus) -> some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+            Text("Active desktop engines").regentEyebrowStyle(12).padding(.horizontal, RegentSpacing.xxs)
+
+            ForEach(control.activeEngines) { engine in
+                let tone: Color = engine.isRunning ? .regentSuccess : (engine.status.lowercased() == "error" ? .regentError : .regentTextMuted)
+                VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                    RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.sm, verticalSpacing: RegentSpacing.xs) {
+                        HStack(spacing: RegentSpacing.sm) {
+                            Image(systemName: engine.systemSymbol)
+                                .font(.regentIconMedium)
+                                .foregroundStyle(tone)
+                            VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                                Text(engine.name)
+                                    .font(.regentSemiBold(15, relativeTo: .callout))
+                                    .foregroundStyle(Color.regentChrome)
+                                if let badge = engine.hardwareBadge {
+                                    Text(badge)
+                                        .font(.regentMono(10, relativeTo: .caption2))
+                                        .foregroundStyle(Color.regentTextMuted)
+                                }
+                            }
+                        }
+                    } trailing: {
+                        HStack(spacing: RegentSpacing.xxs) {
+                            Circle().fill(tone).frame(width: 6, height: 6)
+                            Text(engine.statusLabel)
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(tone)
+                        }
+                        .padding(.horizontal, RegentSpacing.compact)
+                        .padding(.vertical, RegentSpacing.xxs)
+                        .background(Color.regentTintFill(tone), in: Capsule())
+                    }
+
+                    if let label = engine.primaryMetricLabel, let val = engine.primaryMetricValue {
+                        HStack(spacing: RegentSpacing.xs) {
+                            Text(label)
+                                .font(.regentMono(11, relativeTo: .caption2))
+                                .foregroundStyle(Color.regentTextMuted)
+                            Text(val)
+                                .font(.regentMono(12, relativeTo: .caption))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.regentChrome)
+                        }
+                        .textSelection(.enabled)
+                    }
+
+                    if let detail = engine.secondaryDetail {
+                        Text(detail)
+                            .font(.regentBody(12, relativeTo: .caption))
+                            .foregroundStyle(Color.regentTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+
+                    if engine.canStop && engine.isRunning {
+                        HStack {
+                            Spacer(minLength: 0)
+                            Button {
+                                pendingConfirm = .stopEngine(engine)
+                            } label: {
+                                Label("Stop", systemImage: "stop.fill")
+                                    .font(.regentSemiBold(12, relativeTo: .caption))
+                                    .foregroundStyle(Color.regentError)
+                                    .padding(.horizontal, RegentSpacing.sm)
+                                    .frame(minHeight: 32)
+                                    .background(Color.regentTintFill(.regentError), in: Capsule())
+                            }
+                            .buttonStyle(RegentPressScaleButtonStyle())
+                            .disabled(isBusy || !router.allowsLiveActions)
+                        }
+                    }
+                }
+                .regentCard(padding: RegentSpacing.content)
+            }
+        }
     }
 
     private func desktopComputeAndSpendSection(_ control: CloakRemoteControlStatus) -> some View {
@@ -1232,6 +1362,25 @@ struct WorkTabView: View {
                     .padding(.vertical, RegentSpacing.xxs)
                 }
 
+                if cloak.supportsSecretsBroker {
+                    RegentDivider(tone: .rule).padding(.vertical, RegentSpacing.xs)
+                    Button {
+                        pendingConfirm = .revokeBrokerLeases
+                    } label: {
+                        HStack(spacing: RegentSpacing.xs) {
+                            Image(systemName: "key.slash.fill").foregroundStyle(Color.regentWarning)
+                            Text("Revoke Active Secrets & SSH Leases")
+                                .font(.regentSemiBold(14, relativeTo: .callout))
+                                .foregroundStyle(Color.regentWarning)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(RegentPressScaleButtonStyle())
+                    .disabled(isBusy || !router.allowsLiveActions)
+                }
+
                 RegentDivider(tone: .rule).padding(.vertical, RegentSpacing.xs)
 
                 Toggle(isOn: Binding(
@@ -1326,6 +1475,16 @@ struct WorkTabView: View {
                 if let ep = updated.policyEpoch {
                     router.showToast("Rotated desktop PolicyEpoch to #\(ep).")
                 }
+            }
+        case .revokeBrokerLeases:
+            runRemote {
+                _ = try await cloak.revokeAllBrokerLeases()
+                router.showToast("Revoked active Secrets & SSH Broker leases on desktop.")
+            }
+        case .stopEngine(let engine):
+            runRemote {
+                _ = try await cloak.stopActiveEngine(engineID: engine.id)
+                router.showToast("Stopped \(engine.name) on \(cloak.pairedDeviceName).")
             }
         case .cancelTask(let task):
             runRemote { _ = try await cloak.performTaskmarketTaskAction(taskID: task.id, action: "cancel") }

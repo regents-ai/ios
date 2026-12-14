@@ -61,6 +61,8 @@ struct RegentApprovalSheet: View {
     private var requiresClearSignAck: Bool {
         if case .cloakRemote(let r) = target {
             return r.clearSignMetadata?.requiresExplicitRiskAck == true
+                || r.tripwireMetadata?.requiresExplicitRiskAck == true
+                || r.kind == .secretTripwire
         }
         return false
     }
@@ -85,6 +87,14 @@ struct RegentApprovalSheet: View {
                     }
                     if case .cloakRemote(let r) = target, let ah = r.agentHomeMetadata {
                         agentHomeProposalCard(r, meta: ah)
+                    }
+                    if case .cloakRemote(let r) = target, let sb = r.secretsBrokerMetadata {
+                        secretsBrokerCard(r, meta: sb)
+                    }
+                    if case .cloakRemote(let r) = target, let tw = r.tripwireMetadata {
+                        tripwireCard(r, meta: tw)
+                    } else if case .cloakRemote(let r) = target, r.kind == .secretTripwire {
+                        tripwireFallbackAckCard
                     }
                     detailsCard(expired: isExpired)
                     if let block = cloakSafetyBlock {
@@ -351,7 +361,75 @@ struct RegentApprovalSheet: View {
                     .background(Color.regentSurfaceMuted, in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }.regentCard(padding: RegentSpacing.md)
+        }
+        .textSelection(.enabled)
+        .regentCard(padding: RegentSpacing.md)
+    }
+
+    private func secretsBrokerCard(_ r: CloakRemoteApprovalRequest, meta: CloakApprovalSecretsBrokerMetadata) -> some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+            HStack(spacing: RegentSpacing.xs) {
+                Text("Secrets & SSH Broker JIT").regentEyebrowStyle(13)
+                Spacer(minLength: 0)
+                pillBadge(label: meta.operationLabel, tone: chapter.key)
+            }
+            RegentHairlines {
+                RegentFactRow("Handle", value: meta.handleName, mono: true)
+                if let agent = nonEmpty(meta.requestingAgent) { RegentFactRow("Agent", value: agent) }
+                if let host = nonEmpty(meta.hostOrRepo) { RegentFactRow("Host / Repo", value: host, mono: true) }
+                if let cmd = nonEmpty(meta.commandSummary) { RegentFactRow("Command", value: cmd, mono: true) }
+                if let fp = nonEmpty(meta.sshKeyFingerprint) { RegentFactRow("SSH key", value: shortHash(fp), mono: true) }
+                if let ttl = meta.ttlSeconds, ttl > 0 {
+                    let mins = max(1, (ttl + 59) / 60)
+                    RegentFactRow("Lease TTL", value: mins == 1 ? "1 min" : "\(mins) mins", mono: true)
+                }
+            }
+        }
+        .textSelection(.enabled)
+        .regentCard(padding: RegentSpacing.md)
+    }
+
+    private func tripwireCard(_ r: CloakRemoteApprovalRequest, meta: CloakApprovalTripwireMetadata) -> some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+            HStack(spacing: RegentSpacing.xs) {
+                Text("Privacy Shield Tripwire").regentEyebrowStyle(13)
+                Spacer(minLength: 0)
+                pillBadge(label: meta.secretKind, tone: .regentError)
+            }
+            calloutRow("exclamationmark.octagon.fill", color: .regentError, text: "Cloak intercepted a suspected secret before it left your desktop. Reject to keep it blocked, or explicitly confirm to allow once.", card: false)
+            RegentHairlines {
+                RegentFactRow("Source app", value: meta.sourceApp)
+                if let endpoint = nonEmpty(meta.targetEndpoint) { RegentFactRow("Target", value: endpoint, mono: true) }
+                if let preview = nonEmpty(meta.redactedPreview) { RegentFactRow("Redacted match", value: preview, mono: true) }
+                if let rule = nonEmpty(meta.ruleId) { RegentFactRow("Rule", value: rule, mono: true) }
+            }
+            RegentDivider(tone: .rule)
+            Toggle(isOn: $clearSignRiskAcknowledged) {
+                Text("I understand this overrides Privacy Shield for this single request")
+                    .font(.regentMedium(13, relativeTo: .footnote))
+                    .foregroundStyle(Color.regentChrome)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .regentAccentTint()
+            .disabled(isActionLocked || approvalState != .ready)
+        }
+        .textSelection(.enabled)
+        .regentCard(padding: RegentSpacing.md)
+    }
+
+    private var tripwireFallbackAckCard: some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+            calloutRow("exclamationmark.octagon.fill", color: .regentError, text: "Privacy Shield flagged this request as containing sensitive material. Reject to block, or explicitly confirm below to allow once.", card: false)
+            Toggle(isOn: $clearSignRiskAcknowledged) {
+                Text("I understand this overrides Privacy Shield for this single request")
+                    .font(.regentMedium(13, relativeTo: .footnote))
+                    .foregroundStyle(Color.regentChrome)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .regentAccentTint()
+            .disabled(isActionLocked || approvalState != .ready)
+        }
+        .regentCard(padding: RegentSpacing.md)
     }
 
     private func shortHash(_ raw: String) -> String {
@@ -399,7 +477,9 @@ struct RegentApprovalSheet: View {
                     if let expiry = r.expiresAtDate { RegentFactRow("Expires", value: expired ? "Expired" : expiry.formatted(date: .omitted, time: .shortened), mono: true) }
                 }
             }
-        }.regentCard(padding: RegentSpacing.md)
+        }
+        .textSelection(.enabled)
+        .regentCard(padding: RegentSpacing.md)
     }
 
     @ViewBuilder

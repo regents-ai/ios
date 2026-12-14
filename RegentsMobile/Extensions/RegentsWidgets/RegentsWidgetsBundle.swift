@@ -26,6 +26,7 @@ private enum RegentsExtPalette {
 struct RegentsWidgetsBundle: WidgetBundle {
     var body: some Widget {
         RegentsWalletWidget()
+        RegentsCloakPostureWidget()
         RegentsLiveActivityWidget()
         AskRegentsControl()
         ReviewRequestsControl()
@@ -319,6 +320,119 @@ private struct RegentsWalletWidgetView: View {
             systemImage: "shield.lefthalf.filled"
         )
         .widgetURL(URL(string: "regentsmobile://wallet"))
+    }
+}
+
+// MARK: - Home Screen & Lock Screen Cloak Posture Widget
+
+struct RegentsCloakPostureWidget: Widget {
+    static let kind = "RegentsCloakPostureWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: Self.kind, provider: RegentsWalletProvider()) { entry in
+            RegentsCloakPostureWidgetView(entry: entry)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .containerBackground(RegentsExtPalette.carbon, for: .widget)
+        }
+        .configurationDisplayName("Cloak Desktop Posture")
+        .description("Track paired desktop security posture, PolicyEpoch, daily spend guardrail, and pending co-sign approvals.")
+        .supportedFamilies([
+            .systemSmall,
+            .accessoryRectangular,
+            .accessoryInline,
+        ])
+    }
+}
+
+private struct RegentsCloakPostureWidgetView: View {
+    let entry: RegentsWalletEntry
+    @Environment(\.widgetFamily) private var family
+
+    private var snap: RegentsWidgetSnapshot { entry.snapshot }
+
+    var body: some View {
+        switch family {
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Image(systemName: snap.cloakPendingApprovalCount > 0 ? "hand.raised.fill" : "shield.lefthalf.filled")
+                        .font(.caption2)
+                    Text(snap.cloakDeviceName ?? "Cloak Desktop")
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                }
+                Text(snap.cloakPaired ? (snap.cloakPostureLabel ?? "Connected") : "Not paired")
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(snap.cloakPendingApprovalCount > 0
+                     ? "\(snap.cloakPendingApprovalCount) approval\(snap.cloakPendingApprovalCount == 1 ? "" : "s") waiting"
+                     : (snap.cloakSpendSummary ?? (snap.cloakPolicyEpoch.map { "PolicyEpoch #\($0)" } ?? "Open Work")))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .widgetURL(snap.cloakDeepLinkURL)
+        case .accessoryInline:
+            Label(
+                snap.cloakPaired
+                    ? "Cloak · \(snap.cloakPostureLabel ?? "Online")\(snap.cloakPendingApprovalCount > 0 ? " (\(snap.cloakPendingApprovalCount))" : "")"
+                    : "Cloak · Pair Desktop",
+                systemImage: "desktopcomputer"
+            )
+            .widgetURL(snap.cloakDeepLinkURL)
+        default:
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(snap.cloakPaired ? (snap.cloakPendingApprovalCount > 0 ? RegentsExtPalette.spark : RegentsExtPalette.pineLight) : RegentsExtPalette.muted)
+                        .frame(width: 6, height: 6)
+                    Text(snap.cloakDeviceName ?? "Cloak Desktop")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(RegentsExtPalette.muted)
+                        .lineLimit(1)
+                    Spacer()
+                    if let ep = snap.cloakPolicyEpoch, snap.cloakPaired {
+                        Text("Ep #\(ep)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(RegentsExtPalette.cerulean)
+                    }
+                }
+
+                Spacer(minLength: 2)
+
+                Text(snap.cloakPaired ? (snap.cloakPostureLabel ?? "Connected") : "Unpaired")
+                    .font(.system(size: 20, weight: .semibold, design: .default))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+
+                if let spend = snap.cloakSpendSummary, snap.cloakPaired {
+                    Text(spend)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(RegentsExtPalette.muted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 2)
+
+                if snap.cloakPendingApprovalCount > 0 {
+                    HStack(spacing: 4) {
+                        Circle().fill(RegentsExtPalette.spark).frame(width: 5, height: 5)
+                        Text("\(snap.cloakPendingApprovalCount) to sign")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(RegentsExtPalette.surfaceTranslucent, in: Capsule())
+                } else {
+                    Text(snap.cloakPaired ? "Ready · Work" : "Scan pairing QR")
+                        .font(.caption2)
+                        .foregroundStyle(RegentsExtPalette.muted)
+                }
+            }
+            .widgetURL(snap.cloakDeepLinkURL)
+        }
     }
 }
 
