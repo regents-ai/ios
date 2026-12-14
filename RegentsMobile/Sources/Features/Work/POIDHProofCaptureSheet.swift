@@ -8,8 +8,8 @@ import UniformTypeIdentifiers
 import Vision
 
 /// On-device clean-room image scrubber + Apple Vision OCR + SecretTripwire scanner for POIDH proofs.
-/// Zero bytes leave iPhone during scrubbing or OCR; EXIF/GPS/TIFF/IPTC/XMP/MakerNote metadata are stripped
-/// by pixel-only re-encoding before SHA-256 hashing.
+/// Zero bytes leave iPhone during scrubbing or OCR; EXIF orientation is baked into upright pixels and
+/// GPS/EXIF/ExifAux/TIFF/IPTC/MakerNote metadata are stripped by pixel-only re-encoding before SHA-256 hashing.
 private enum POIDHOnDeviceScrubber {
     struct ScrubbedArtifact: Sendable {
         let jpegData: Data
@@ -18,86 +18,11 @@ private enum POIDHOnDeviceScrubber {
     }
 
     static func scrubAndInspect(imageData: Data) async throws -> ScrubbedArtifact {
-        guard imageData.count <= 30_000_000 else {
-            throw CloakCompanionValidationError.invalidPairingPayload("Selected image exceeds the 30 MB clean-room preflight limit.")
-        }
-        return try await Task.detached(priority: .userInitiated) {
-            guard let source = CGImageSourceCreateWithData(imageData as CFData, nil),
-                  let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
-            else {
-                throw CloakCompanionValidationError.invalidPairingPayload("Could not decode the selected image.")
-            }
+        try await Task.detached(priority: .userInitiated) {
+            let clean = try CloakImageMetadataScrubber.scrubJPEG(imageData: imageData, maxPixelSize: 2048, compressionQuality: 0.84)
 
-            // Record which sensitive metadata dictionaries were present before stripping.
-            var stripped: [String] = []
-            if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
-                let sensitiveKeys: [(CFString, String)] = [
-                    (kCGImagePropertyGPSDictionary, "GPS"),
-                    (kCGImagePropertyExifDictionary, "EXIF"),
-                    (kCGImagePropertyTIFFDictionary, "TIFF"),
-                    (kCGImagePropertyIPTCDictionary, "IPTC"),
-                    (kCGImagePropertyMakerAppleDictionary, "Apple MakerNote"),
-                    (kCGImagePropertyExifAuxDictionary, "EXIF Aux"),
-                ]
-                for (key, label) in sensitiveKeys where props[key] != nil {
-                    stripped.append(label)
-                }
-            }
-
-            // Downscale very large photos to keep proof payloads bounded (<= 2048px long edge) while
-            // re-rendering pixels into a fresh CGContext with zero inherited image metadata.
-            let maxEdge: CGFloat = 2048
-            let origW = CGFloat(cgImage.width)
-            let origH = CGFloat(cgImage.height)
-            let scale = min(1.0, maxEdge / max(origW, origH, 1))
-            let targetW = max(1, Int((origW * scale).rounded()))
-            let targetH = max(1, Int((origH * scale).rounded()))
-
-            let colorSpace = CGColorSpaceCreateDeviceRGB()
-            guard let ctx = CGContext(
-                data: nil,
-                width: targetW,
-                height: targetH,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-            ) else {
-                throw CloakCompanionValidationError.invalidPairingPayload("Could not allocate clean-room image buffer.")
-            }
-            ctx.interpolationQuality = .high
-            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
-            guard let cleanCGImage = ctx.makeImage() else {
-                throw CloakCompanionValidationError.invalidPairingPayload("Could not render scrubbed image.")
-            }
-
-            let outData = NSMutableData()
-            guard let dest = CGImageDestinationCreateWithData(outData, UTType.jpeg.identifier as CFString, 1, nil) else {
-                throw CloakCompanionValidationError.invalidPairingPayload("Could not initialize JPEG encoder.")
-            }
-            let encodeOptions: [CFString: Any] = [
-                kCGImageDestinationLossyCompressionQuality: 0.84,
-                kCGImageDestinationOptimizeColorForSharing: true,
-            ]
-            CGImageDestinationAddImage(dest, cleanCGImage, encodeOptions as CFDictionary)
-            guard CGImageDestinationFinalize(dest) else {
-                throw CloakCompanionValidationError.invalidPairingPayload("Could not encode clean JPEG proof.")
-            }
-            let scrubbedData = outData as Data
-
-            // Verify clean output contains zero GPS, EXIF, IPTC, or Apple MakerNote dictionaries.
-            if let verifySrc = CGImageSourceCreateWithData(scrubbedData as CFData, nil),
-               let verifyProps = CGImageSourceCopyPropertiesAtIndex(verifySrc, 0, nil) as? [CFString: Any],
-               verifyProps[kCGImagePropertyGPSDictionary] != nil
-                   || verifyProps[kCGImagePropertyExifDictionary] != nil
-                   || verifyProps[kCGImagePropertyIPTCDictionary] != nil
-                   || verifyProps[kCGImagePropertyMakerAppleDictionary] != nil
-            {
-                throw CloakCompanionValidationError.redactionViolation("EXIF/GPS metadata remained after scrub")
-            }
-
-            // Run 100% on-device Apple Vision OCR and scan every recognized line with SecretTripwire.
-            let ocrLines = try recognizeTextOnDevice(cgImage: cleanCGImage)
+            // Run 100% on-device Apple Vision OCR on upright clean pixels and scan every line with SecretTripwire.
+            let ocrLines = try recognizeTextOnDevice(cgImage: clean.cleanImage)
             var secretKinds: [String] = []
             var seen = Set<String>()
             for line in ocrLines {
@@ -106,17 +31,16 @@ private enum POIDHOnDeviceScrubber {
                 }
             }
 
-            let digestHex = SHA256.hash(data: scrubbedData).map { String(format: "%02x", $0) }.joined()
             let report = CloakPOIDHPreflightReport(
                 originalByteCount: imageData.count,
-                scrubbedByteCount: scrubbedData.count,
-                strippedMetadataKeys: stripped,
+                scrubbedByteCount: clean.jpegData.count,
+                strippedMetadataKeys: clean.strippedMetadataKeys,
                 ocrLineCount: ocrLines.count,
                 detectedSecretKinds: secretKinds,
-                sha256Digest: "sha256:\(digestHex)"
+                sha256Digest: clean.sha256Digest
             )
-            let preview = UIImage(cgImage: cleanCGImage)
-            return ScrubbedArtifact(jpegData: scrubbedData, report: report, previewImage: preview)
+            let preview = UIImage(cgImage: clean.cleanImage)
+            return ScrubbedArtifact(jpegData: clean.jpegData, report: report, previewImage: preview)
         }.value
     }
 

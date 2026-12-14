@@ -1,5 +1,10 @@
 import CryptoKit
 import Foundation
+#if canImport(CoreGraphics) && canImport(ImageIO) && canImport(UniformTypeIdentifiers)
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+#endif
 
 // MARK: - Protocol Constants & Route
 
@@ -2451,6 +2456,132 @@ public enum CloakPOIDHStagePolicy {
         policy != .localOnly
     }
 }
+
+#if canImport(CoreGraphics) && canImport(ImageIO) && canImport(UniformTypeIdentifiers)
+/// On-device clean-room image scrubber shared by iOS POIDH capture and RegentsKit tests.
+/// Bakes EXIF orientation into upright pixels via `CGImageSourceCreateThumbnailAtIndex`
+/// (with `kCGImageSourceCreateThumbnailWithTransform = true`), re-renders into a fresh pixel-only
+/// `CGContext`, encodes clean JPEG, and verifies GPS/EXIF/ExifAux/IPTC/MakerNote removal.
+public enum CloakImageMetadataScrubber {
+    public struct ScrubbedJPEGResult: @unchecked Sendable {
+        public let jpegData: Data
+        public let cleanImage: CGImage
+        public let strippedMetadataKeys: [String]
+        public let pixelWidth: Int
+        public let pixelHeight: Int
+        public let sha256Digest: String
+    }
+
+    public static func scrubJPEG(
+        imageData: Data,
+        maxPixelSize: Int = 2048,
+        compressionQuality: Double = 0.84
+    ) throws -> ScrubbedJPEGResult {
+        guard imageData.count <= 30_000_000 else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Selected image exceeds the 30 MB clean-room preflight limit.")
+        }
+        guard let source = CGImageSourceCreateWithData(imageData as CFData, nil) else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Could not decode the selected image.")
+        }
+
+        var stripped: [String] = []
+        if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] {
+            let sensitiveKeys: [(CFString, String)] = [
+                (kCGImagePropertyGPSDictionary, "GPS"),
+                (kCGImagePropertyExifDictionary, "EXIF"),
+                (kCGImagePropertyTIFFDictionary, "TIFF"),
+                (kCGImagePropertyIPTCDictionary, "IPTC"),
+                (kCGImagePropertyMakerAppleDictionary, "Apple MakerNote"),
+                (kCGImagePropertyExifAuxDictionary, "EXIF Aux"),
+            ]
+            for (key, label) in sensitiveKeys where props[key as String] != nil {
+                stripped.append(label)
+            }
+        }
+
+        // Decode with EXIF orientation baked into upright pixel orientation and bounded to <= maxPixelSize.
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let orientedImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Could not decode oriented image pixels.")
+        }
+
+        let targetW = max(1, orientedImage.width)
+        let targetH = max(1, orientedImage.height)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: targetW,
+            height: targetH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Could not allocate clean-room image buffer.")
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(orientedImage, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+        guard let cleanCGImage = ctx.makeImage() else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Could not render scrubbed image.")
+        }
+
+        let outData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(outData, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Could not initialize JPEG encoder.")
+        }
+        let encodeOptions: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: compressionQuality,
+        ]
+        CGImageDestinationAddImage(dest, cleanCGImage, encodeOptions as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Could not encode clean JPEG proof.")
+        }
+        let scrubbedData = outData as Data
+
+        // Post-encode verification: output is a valid readable JPEG, zero GPS/ExifAux/IPTC/MakerNote remain,
+        // and any ImageIO-synthesized EXIF dictionary contains at most benign pixel dimension/colorspace keys.
+        guard let verifySrc = CGImageSourceCreateWithData(scrubbedData as CFData, nil),
+              CGImageSourceCreateImageAtIndex(verifySrc, 0, nil) != nil
+        else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Encoded scrubbed JPEG failed readability verification.")
+        }
+        if let verifyProps = CGImageSourceCopyPropertiesAtIndex(verifySrc, 0, nil) as? [String: Any] {
+            if verifyProps[kCGImagePropertyGPSDictionary as String] != nil
+                || verifyProps[kCGImagePropertyExifAuxDictionary as String] != nil
+                || verifyProps[kCGImagePropertyIPTCDictionary as String] != nil
+                || verifyProps[kCGImagePropertyMakerAppleDictionary as String] != nil
+            {
+                throw CloakCompanionValidationError.redactionViolation("GPS/ExifAux/IPTC/MakerNote metadata remained after scrub")
+            }
+            if let exif = verifyProps[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+                let benignExifKeys: Set<String> = [
+                    kCGImagePropertyExifColorSpace as String,
+                    kCGImagePropertyExifPixelXDimension as String,
+                    kCGImagePropertyExifPixelYDimension as String,
+                ]
+                if !Set(exif.keys).isSubset(of: benignExifKeys) {
+                    throw CloakCompanionValidationError.redactionViolation("Sensitive EXIF tags remained after scrub")
+                }
+            }
+        }
+
+        let digestHex = SHA256.hash(data: scrubbedData).map { String(format: "%02x", $0) }.joined()
+        return ScrubbedJPEGResult(
+            jpegData: scrubbedData,
+            cleanImage: cleanCGImage,
+            strippedMetadataKeys: stripped,
+            pixelWidth: targetW,
+            pixelHeight: targetH,
+            sha256Digest: "sha256:\(digestHex)"
+        )
+    }
+}
+#endif
 
 public struct CloakPOIDHPreflightReport: Codable, Sendable, Equatable {
     public let originalByteCount: Int

@@ -3,6 +3,11 @@ import Foundation
 import os
 import RegentsCore
 import Testing
+#if canImport(CoreGraphics) && canImport(ImageIO) && canImport(UniformTypeIdentifiers)
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+#endif
 
 @Suite("CloakCompanion")
 struct CloakCompanionTests {
@@ -1876,6 +1881,76 @@ struct CloakCompanionTests {
         let decodedShare = try RegentsJSON.decode(RegentsSharedInboxItem.self, from: encodedShare)
         #expect(decodedShare.destination == .cloakContextPack)
     }
+
+    #if canImport(CoreGraphics) && canImport(ImageIO) && canImport(UniformTypeIdentifiers)
+    @Test("CloakImageMetadataScrubber bakes EXIF Orientation=6 into upright portrait pixels and strips GPS, EXIF, and ExifAux")
+    func poidhScrubberBakesExifOrientationAndStripsMetadata() throws {
+        // Synthesize a 40x20 landscape raw sensor image tagged with EXIF Orientation=6 (90 deg CW -> upright 20x40 portrait)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = try #require(CGContext(
+            data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 0.1, green: 0.4, blue: 0.7, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+        let rawCGImage = try #require(ctx.makeImage())
+
+        let dirtyData = NSMutableData()
+        let dest = try #require(CGImageDestinationCreateWithData(dirtyData, UTType.jpeg.identifier as CFString, 1, nil))
+        let dirtyProps: [CFString: Any] = [
+            kCGImagePropertyOrientation: 6,
+            kCGImagePropertyGPSDictionary: [
+                kCGImagePropertyGPSLatitude: 37.7749,
+                kCGImagePropertyGPSLongitude: 122.4194,
+            ],
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifUserComment: "private camera comment",
+            ],
+            kCGImagePropertyExifAuxDictionary: [
+                kCGImagePropertyExifAuxLensModel: "Secret Lens 24mm",
+            ],
+        ]
+        CGImageDestinationAddImage(dest, rawCGImage, dirtyProps as CFDictionary)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let scrubbed = try CloakImageMetadataScrubber.scrubJPEG(imageData: dirtyData as Data, maxPixelSize: 2048)
+
+        // Orientation=6 MUST be baked into upright 20x40 portrait dimensions
+        #expect(scrubbed.pixelWidth == 20)
+        #expect(scrubbed.pixelHeight == 40)
+        #expect(scrubbed.cleanImage.width == 20)
+        #expect(scrubbed.cleanImage.height == 40)
+        #expect(scrubbed.strippedMetadataKeys.contains("GPS"))
+        #expect(scrubbed.strippedMetadataKeys.contains("EXIF"))
+        #expect(scrubbed.strippedMetadataKeys.contains("EXIF Aux"))
+
+        // Post-scrub JPEG must be a valid JPEG decoding directly to upright 20x40 portrait pixels
+        // with zero GPS, ExifAux, IPTC, or MakerApple dictionaries and zero sensitive EXIF tags.
+        #expect(scrubbed.jpegData.prefix(2) == Data([0xFF, 0xD8]))
+        let outSource = try #require(CGImageSourceCreateWithData(scrubbed.jpegData as CFData, nil))
+        let decodedOut = try #require(CGImageSourceCreateImageAtIndex(outSource, 0, nil))
+        #expect(decodedOut.width == 20)
+        #expect(decodedOut.height == 40)
+        if let outProps = CGImageSourceCopyPropertiesAtIndex(outSource, 0, nil) as? [String: Any] {
+            #expect(outProps[kCGImagePropertyGPSDictionary as String] == nil)
+            #expect(outProps[kCGImagePropertyExifAuxDictionary as String] == nil)
+            #expect(outProps[kCGImagePropertyIPTCDictionary as String] == nil)
+            #expect(outProps[kCGImagePropertyMakerAppleDictionary as String] == nil)
+            if let outExif = outProps[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+                let benign: Set<String> = [
+                    kCGImagePropertyExifColorSpace as String,
+                    kCGImagePropertyExifPixelXDimension as String,
+                    kCGImagePropertyExifPixelYDimension as String,
+                ]
+                #expect(Set(outExif.keys).isSubset(of: benign))
+            }
+            if let w = (outProps[kCGImagePropertyPixelWidth as String] as? NSNumber)?.intValue { #expect(w == 20) }
+            if let h = (outProps[kCGImagePropertyPixelHeight as String] as? NSNumber)?.intValue { #expect(h == 40) }
+        }
+        let expectedHash = "sha256:" + SHA256.hash(data: scrubbed.jpegData).map { String(format: "%02x", $0) }.joined()
+        #expect(scrubbed.sha256Digest == expectedHash)
+    }
+    #endif
 }
 
 private final class MockCloakSSEURLProtocol: URLProtocol, @unchecked Sendable {
