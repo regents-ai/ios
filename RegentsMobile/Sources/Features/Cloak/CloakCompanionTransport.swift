@@ -1091,6 +1091,9 @@ final class CloakCompanionTransport {
     }
 
     func fetchDesktopAllowances() async throws -> CloakDesktopAllowancesResponse {
+        guard CloakDesktopAllowancePolicy.isAllowanceScanAllowed(policy: allowedConnectionsProvider()) else {
+            throw CloakCompanionTransportError.forbidden(CloakDesktopAllowancePolicy.localOnlyBlockedMessage)
+        }
         let epoch = pairingEpoch
         isLoadingAllowances = true; defer { isLoadingAllowances = false }
         let res: CloakDesktopAllowancesResponse = try await requestJSON(

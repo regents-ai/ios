@@ -818,7 +818,45 @@ public struct CloakApprovalBindingV3: Codable, Sendable, Equatable {
         self.approvingDeviceId = approvingDeviceId
     }
 
+    public static func isValidSHA256PrefixedDigest(_ value: String) -> Bool {
+        guard value.hasPrefix("sha256:"), value.utf8.count == 71 else { return false }
+        return value.utf8.dropFirst(7).allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+    }
+
+    public func validate() throws {
+        guard schemaVersion == 3 else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 requires schemaVersion 3.")
+        }
+        guard !approvalId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 missing approvalId.")
+        }
+        let opKind = operationKind.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !opKind.isEmpty, opKind != CloakRemoteApprovalKind.unknown.rawValue else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 requires a recognized operationKind.")
+        }
+        guard Self.isValidSHA256PrefixedDigest(artifactOrArgsSha256) else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 requires a valid sha256:<64-lowercase-hex> artifactOrArgsSha256 digest.")
+        }
+        guard Self.isValidSHA256PrefixedDigest(postureHash) else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 requires a valid sha256:<64-lowercase-hex> postureHash digest.")
+        }
+        guard !currency.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 missing currency.")
+        }
+        let exp = expiresAtRfc3339.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !exp.isEmpty, RegentsTimestamp.parse(exp) != nil else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 requires a valid RFC 3339 expiresAt timestamp.")
+        }
+        guard !challengeNonce.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 missing challengeNonce.")
+        }
+        guard !approvingDeviceId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 missing approvingDeviceId.")
+        }
+    }
+
     public func canonicalJCSData() throws -> Data {
+        try validate()
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return try enc.encode(self)
@@ -913,11 +951,33 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
         return "Reported display label (\(formattedAmount)) did not match the numeric amount (\(verifiedDisplayAmount))."
     }
 
-    /// Fail-closed mobile guardrails: blocks approving mismatched display amounts, a Privacy Pools v2
-    /// request with a pending ASP root, or a Post-Quantum Frame request flagged as non-Tor clearnet.
+    /// Fail-closed mobile guardrails: blocks approving unrecognized kinds, mismatched display amounts,
+    /// incomplete/malformed v3 bindings, a Privacy Pools v2 request with a pending ASP root, or a
+    /// Post-Quantum Frame request flagged as non-Tor clearnet.
     public var safetyBlockReason: String? {
+        if kind == .unknown {
+            return "Blocked: Unrecognized desktop approval type. Update Regents Mobile before approving."
+        }
         if let mismatch = amountMismatchWarning {
             return "Blocked: \(mismatch)"
+        }
+        if schemaVersion == 3 {
+            if stage == nil {
+                return "Blocked: ApprovalBindingV3 is missing a required execution stage."
+            }
+            if policyEpoch == nil {
+                return "Blocked: ApprovalBindingV3 is missing a required PolicyEpoch."
+            }
+            if let digest = artifactOrArgsSha256, !CloakApprovalBindingV3.isValidSHA256PrefixedDigest(digest) {
+                return "Blocked: ApprovalBindingV3 has a malformed artifactOrArgsSha256 digest."
+            } else if artifactOrArgsSha256 == nil {
+                return "Blocked: ApprovalBindingV3 is missing artifactOrArgsSha256."
+            }
+            if let posture = postureHash, !CloakApprovalBindingV3.isValidSHA256PrefixedDigest(posture) {
+                return "Blocked: ApprovalBindingV3 has a malformed postureHash digest."
+            } else if postureHash == nil {
+                return "Blocked: ApprovalBindingV3 is missing postureHash."
+            }
         }
         if kind == .privacyPoolsV2, privacyMetadata?.isASPPending == true {
             return "Blocked: Privacy Pools v2 Association Set (ASP) root is still pending verification."
@@ -926,6 +986,74 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
             return "Blocked: Post-quantum Frame transactions cannot bypass Cloak's Tor circuit."
         }
         return nil
+    }
+
+    /// Validates and constructs an exact-effect `CloakApprovalBindingV3` fail-closed without silent defaults.
+    /// Must be called BEFORE prompting biometrics or signing with the hardware P-256 key.
+    public func validatedApprovalBindingV3(
+        approvingDeviceId: String,
+        requireSafetyClear: Bool = true
+    ) throws -> CloakApprovalBindingV3 {
+        if requireSafetyClear, let block = safetyBlockReason {
+            throw CloakCompanionValidationError.invalidPairingPayload(block)
+        }
+        guard schemaVersion == 3 else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Approval request is not schemaVersion 3.")
+        }
+        guard kind != .unknown else {
+            throw CloakCompanionValidationError.invalidPairingPayload("Unrecognized approval kind cannot be signed under ApprovalBindingV3.")
+        }
+        guard let stage else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 is missing a required stage.")
+        }
+        guard let policyEpoch else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 is missing a required PolicyEpoch.")
+        }
+        guard let artifactDigest = artifactOrArgsSha256?.trimmingCharacters(in: .whitespacesAndNewlines),
+              CloakApprovalBindingV3.isValidSHA256PrefixedDigest(artifactDigest)
+        else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 requires a valid sha256 artifactOrArgsSha256 digest.")
+        }
+        guard let posture = postureHash?.trimmingCharacters(in: .whitespacesAndNewlines),
+              CloakApprovalBindingV3.isValidSHA256PrefixedDigest(posture)
+        else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 requires a valid sha256 postureHash digest.")
+        }
+        let cleanExpiresAt = expiresAt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanExpiresAt.isEmpty, RegentsTimestamp.parse(cleanExpiresAt) != nil else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 requires a valid RFC 3339 expiresAt timestamp.")
+        }
+        let cleanNonce = challengeNonce.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanNonce.isEmpty else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 is missing challengeNonce.")
+        }
+        let cleanDeviceId = approvingDeviceId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanDeviceId.isEmpty else {
+            throw CloakCompanionValidationError.invalidPairingPayload("ApprovalBindingV3 is missing approvingDeviceId.")
+        }
+        var dest = destinationRail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let addr = destinationAddress?.trimmingCharacters(in: .whitespacesAndNewlines), !addr.isEmpty {
+            dest = dest + ":" + addr
+        }
+        let cleanCurrency = currency?.trimmedOrNil ?? "USD"
+        let binding = CloakApprovalBindingV3(
+            schemaVersion: 3,
+            approvalId: id.uuidString.lowercased(),
+            operationKind: kind.rawValue,
+            stage: stage,
+            destination: dest,
+            artifactOrArgsSha256: artifactDigest,
+            maxCostMicroUsd: amountMicroUSD,
+            currency: cleanCurrency,
+            expiresAtRfc3339: cleanExpiresAt,
+            policyEpoch: policyEpoch,
+            postureHash: posture,
+            challengeNonce: cleanNonce,
+            approvingPrincipalId: approvingPrincipalId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            approvingDeviceId: cleanDeviceId
+        )
+        try binding.validate()
+        return binding
     }
 }
 
@@ -2160,6 +2288,14 @@ public struct CloakDesktopAllowanceEntry: Codable, Identifiable, Sendable, Equat
         self.chainId = chainId; self.token = token; self.tokenSymbol = tokenSymbol
         self.spender = spender; self.spenderLabel = spenderLabel
         self.allowanceFormatted = allowanceFormatted; self.isUnlimited = isUnlimited
+    }
+}
+
+public enum CloakDesktopAllowancePolicy {
+    public static let localOnlyBlockedMessage = "ERC-20 allowance scans are blocked while iPhone is in Local-Only mode. Switch Allowed Connections in Settings or Control Deck to scan via Tor."
+
+    public static func isAllowanceScanAllowed(policy: AllowedConnectionsPolicy) -> Bool {
+        policy != .localOnly
     }
 }
 

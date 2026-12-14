@@ -471,6 +471,17 @@ struct RegentApprovalSheet: View {
                     RegentHapticEngine.shared.playCancelSnapBack()
                     return
                 }
+                if let block = r.safetyBlockReason {
+                    errorMessage = block
+                    RegentHapticEngine.shared.playCancelSnapBack()
+                    return
+                }
+                let deviceName = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let prevalidatedV3Binding: CloakApprovalBindingV3? = if r.schemaVersion == 3 {
+                    try r.validatedApprovalBindingV3(approvingDeviceId: deviceName, requireSafetyClear: true)
+                } else {
+                    nil
+                }
                 let verified = try await RegentBiometricGate.authorize(reason: "Approve \(r.verifiedDisplayAmount) (\(r.kind.label)) on \(r.deviceName)", required: true)
                 if target.isExpired(at: .now) {
                     isExpired = true
@@ -478,7 +489,14 @@ struct RegentApprovalSheet: View {
                     RegentHapticEngine.shared.playCancelSnapBack()
                     return
                 }
-                let decisionReq = try buildCloakDecisionRequest(for: r, decision: .approved, biometricVerified: verified, note: nil)
+                let decisionReq = try buildCloakDecisionRequest(
+                    for: r,
+                    decision: .approved,
+                    biometricVerified: verified,
+                    note: nil,
+                    deviceName: deviceName,
+                    validatedV3Binding: prevalidatedV3Binding
+                )
                 _ = try await cloak.transport.submitApprovalDecision(id: r.id, decision: decisionReq)
                 isDismissingAfterConfirm = true
                 approvalState = .approved
@@ -488,7 +506,20 @@ struct RegentApprovalSheet: View {
                 isDismissingAfterConfirm = false
                 dismiss()
             case (.cloakRemote(let r), false):
-                let decisionReq = try buildCloakDecisionRequest(for: r, decision: .rejected, biometricVerified: false, note: "Rejected from iPhone")
+                let deviceName = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let prevalidatedV3Binding: CloakApprovalBindingV3? = if r.schemaVersion == 3 {
+                    try r.validatedApprovalBindingV3(approvingDeviceId: deviceName, requireSafetyClear: false)
+                } else {
+                    nil
+                }
+                let decisionReq = try buildCloakDecisionRequest(
+                    for: r,
+                    decision: .rejected,
+                    biometricVerified: false,
+                    note: "Rejected from iPhone",
+                    deviceName: deviceName,
+                    validatedV3Binding: prevalidatedV3Binding
+                )
                 _ = try await cloak.transport.submitApprovalDecision(id: r.id, decision: decisionReq)
                 approvalState = .denied
                 RegentHapticEngine.shared.playPrivacyToggle()
@@ -518,42 +549,26 @@ struct RegentApprovalSheet: View {
         for r: CloakRemoteApprovalRequest,
         decision: CloakRemoteApprovalDecision,
         biometricVerified: Bool,
-        note: String?
+        note: String?,
+        deviceName: String,
+        validatedV3Binding: CloakApprovalBindingV3?
     ) throws -> CloakRemoteApprovalDecisionRequest {
-        let deviceName = UIDevice.current.name
         if r.schemaVersion == 3 {
-            var dest = r.destinationRail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if let addr = r.destinationAddress?.trimmingCharacters(in: .whitespacesAndNewlines), !addr.isEmpty {
-                dest = dest + ":" + addr
-            }
-            let currency = nonEmpty(r.currency) ?? "USD"
-            let binding = CloakApprovalBindingV3(
-                schemaVersion: 3,
-                approvalId: r.id.uuidString.lowercased(),
-                operationKind: r.kind.rawValue,
-                stage: r.stage ?? .execute,
-                destination: dest,
-                artifactOrArgsSha256: r.artifactOrArgsSha256 ?? "",
-                maxCostMicroUsd: r.amountMicroUSD,
-                currency: currency,
-                expiresAtRfc3339: r.expiresAt,
-                policyEpoch: r.policyEpoch ?? 0,
-                postureHash: r.postureHash ?? "",
-                challengeNonce: r.challengeNonce,
-                approvingPrincipalId: r.approvingPrincipalId ?? "",
-                approvingDeviceId: deviceName
+            let binding = try validatedV3Binding ?? r.validatedApprovalBindingV3(
+                approvingDeviceId: deviceName,
+                requireSafetyClear: decision == .approved
             )
             let sig = try CloakCompanionKeychain.signApprovalDecisionV3(binding: binding, decision: decision)
             return try CloakRemoteApprovalDecisionRequest(
                 decision: decision,
-                challengeNonce: r.challengeNonce,
+                challengeNonce: binding.challengeNonce,
                 biometricVerified: biometricVerified,
-                decidedByDevice: deviceName,
+                decidedByDevice: binding.approvingDeviceId,
                 signature: sig,
                 note: note,
                 signaturePayloadVersion: 3,
-                approvingDeviceId: deviceName,
-                expectedPolicyEpoch: r.policyEpoch
+                approvingDeviceId: binding.approvingDeviceId,
+                expectedPolicyEpoch: binding.policyEpoch
             )
         }
         let sig = try CloakCompanionKeychain.signApprovalDecision(

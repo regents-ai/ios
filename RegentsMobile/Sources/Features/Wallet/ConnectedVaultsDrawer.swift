@@ -202,13 +202,14 @@ struct ConnectedVaultsDrawer: View {
     private var allowanceHygieneRow: some View {
         let allowances = transport.desktopAllowances
         let unlimited = allowances?.unlimitedCount ?? 0
+        let isLocalOnlyBlocked = !CloakDesktopAllowancePolicy.isAllowanceScanAllowed(policy: preferences.allowedConnections)
         return VStack(alignment: .leading, spacing: RegentSpacing.xs) {
             RegentDivider(tone: .rule)
             Button {
                 withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
                     showingAllowances.toggle()
                 }
-                if showingAllowances && allowances == nil && router.allowsLiveActions {
+                if showingAllowances && allowances == nil && router.allowsLiveActions && !isLocalOnlyBlocked {
                     Task { _ = try? await cloak.fetchDesktopAllowances() }
                 }
             } label: {
@@ -249,6 +250,12 @@ struct ConnectedVaultsDrawer: View {
             .buttonStyle(.plain)
 
             if showingAllowances {
+                if isLocalOnlyBlocked {
+                    Label(CloakDesktopAllowancePolicy.localOnlyBlockedMessage, systemImage: "lock.iphone")
+                        .font(.regentBody(12, relativeTo: .caption))
+                        .foregroundStyle(Color.regentWarning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let allowances, !allowances.allowances.isEmpty {
                     ForEach(allowances.allowances.prefix(6)) { entry in
                         HStack(spacing: RegentSpacing.sm) {
@@ -268,7 +275,7 @@ struct ConnectedVaultsDrawer: View {
                         }
                         .padding(.vertical, RegentSpacing.xxxs)
                     }
-                } else if !transport.isLoadingAllowances {
+                } else if !transport.isLoadingAllowances && !isLocalOnlyBlocked {
                     Text("No active ERC-20 allowances reported by Cloak Desktop.")
                         .font(.regentBody(12, relativeTo: .caption))
                         .foregroundStyle(Color.regentTextMuted)
@@ -278,10 +285,10 @@ struct ConnectedVaultsDrawer: View {
                 } label: {
                     Label("Refresh via Tor", systemImage: "arrow.clockwise")
                         .font(.regentSemiBold(12, relativeTo: .caption))
-                        .foregroundStyle(.regentAccent)
+                        .foregroundStyle(isLocalOnlyBlocked ? Color.regentTextMuted : chapter.key)
                 }
                 .buttonStyle(.plain)
-                .disabled(!router.allowsLiveActions || transport.isLoadingAllowances)
+                .disabled(!router.allowsLiveActions || transport.isLoadingAllowances || isLocalOnlyBlocked)
             }
         }
     }
