@@ -17,6 +17,8 @@ final class CloakCompanionStore {
     var notice: String?
 
     var pairedEndpoint: CloakPairedMacEndpoint? { transport.pairedMac }
+    var pairedMacs: [CloakPairedMacEndpoint] { transport.pairedMacs }
+    var activeMacID: UUID? { transport.activeMacID }
     var discoveredMacs: [CloakDiscoveredMac] { transport.discoveredMacs }
     var walletsSummary: CloakLocalWalletsSummary? { transport.walletsSummary }
     var controlStatus: CloakRemoteControlStatus? { transport.controlStatus }
@@ -98,19 +100,37 @@ final class CloakCompanionStore {
     func refreshGuardianStatus() async { hasGuardianBundle = await CloakCompanionKeychain.hasStoredGuardianBundleOffMain() }
 
     func reviewPairingURL(_ url: URL) throws {
-        guard pairedEndpoint == nil else {
-            throw CloakCompanionTransportError.conflict("Disconnect your current desktop before pairing another one.")
+        let invite = try CloakPairingInvite.parseURL(url)
+        guard transport.canPair(fingerprint: invite.fingerprint) else {
+            throw CloakCompanionTransportError.conflict(
+                "You can pair up to \(CloakPairedDesktopRoster.maxPairedDesktops) Cloak Desktops. Disconnect one to add another."
+            )
         }
-        pendingInvite = try CloakPairingInvite.parseURL(url)
+        pendingInvite = invite
         notice = nil
     }
 
     func reviewPairingInput(_ raw: String) throws {
-        guard pairedEndpoint == nil else {
-            throw CloakCompanionTransportError.conflict("Disconnect your current desktop before pairing another one.")
+        let invite = try CloakPairingInvite.parse(raw)
+        guard transport.canPair(fingerprint: invite.fingerprint) else {
+            throw CloakCompanionTransportError.conflict(
+                "You can pair up to \(CloakPairedDesktopRoster.maxPairedDesktops) Cloak Desktops. Disconnect one to add another."
+            )
         }
-        pendingInvite = try CloakPairingInvite.parse(raw)
+        pendingInvite = invite
         notice = nil
+    }
+
+    func selectDesktop(_ id: UUID) async {
+        transport.selectDesktop(id)
+        incomingTransfers = []
+        lastCloakDelivery = nil
+        notice = nil
+        screenshotFolders = []
+        screenshotResults = []
+        if transport.isPairedAndConfirmed {
+            await transport.refreshCompanionState(force: true)
+        }
     }
 
     func pair(invite: CloakPairingInvite, router: NavigationRouter) async {
@@ -133,16 +153,20 @@ final class CloakCompanionStore {
         }
     }
 
-    func disconnect() async throws {
-        try await transport.disconnect()
+    func disconnect(id: UUID? = nil) async throws {
+        let targetID = id ?? pairedEndpoint?.id
+        try await transport.disconnect(id: targetID)
+        if transport.isPairedAndConfirmed {
+            await transport.refreshCompanionState(force: true)
+        }
     }
 
-    func forceDisconnectLocally() {
-        transport.forceDisconnectLocally()
+    func forceDisconnectLocally(id: UUID? = nil) {
+        transport.forceDisconnectLocally(id: id ?? pairedEndpoint?.id)
     }
 
     func discardPendingPairing() {
-        transport.disconnectLocally()
+        transport.disconnectLocally(id: pairedEndpoint?.id)
     }
 
     func pullIncomingTransfers() async throws -> [CloakTranscript] {

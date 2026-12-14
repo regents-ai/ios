@@ -25,11 +25,15 @@ import { fileMobileAgentsKv, listAgentsForUser, redisMobileAgentsKv } from './mo
 import { createMobileAgentRoutes } from './routes/mobileAgents.js';
 import { createMobileAccountRoutes } from './routes/mobileAccount.js';
 import { createMobileActivityRoutes } from './routes/mobileActivity.js';
+import { createMobileDirectoryRoutes } from './routes/mobileDirectory.js';
+import { createMobileInboxRoutes } from './routes/mobileInbox.js';
 import { createPaymentRequestRoutes } from './routes/paymentRequests.js';
 import { createQrAuthRoutes } from './routes/qrAuth.js';
 import { createSpendPolicyRoutes } from './routes/spendPolicies.js';
+import { listRegisteredWalletsForUser } from './mobileAccount.js';
 import { createRefillStore } from './mobileActivity.js';
 import { createQrAuthStore } from './qrAuth.js';
+import { createKeyboardPresenceCache, createSpriteStatusCache, resolveBridgeBaseUrl } from './regentsBridge.js';
 import { createSpendPolicyStore } from './spendPolicies.js';
 import {
   createApnsProviderFromEnv,
@@ -257,29 +261,49 @@ const mobileAgentsKv = useDatabase ? redisMobileAgentsKv(database) : fileMobileA
 const spendPolicyStore = createSpendPolicyStore({ redis: useDatabase ? database : null });
 const qrAuthStore = createQrAuthStore({ redis: useDatabase ? database : null });
 const refillStore = createRefillStore({ redis: useDatabase ? database : null });
+const keyboardPresenceCache = createKeyboardPresenceCache();
+const spriteStatusCache = createSpriteStatusCache();
+const regentsBridgeUrl = resolveBridgeBaseUrl();
 
-const regentsBridgeUrl =
-  process.env.REGENTS_BRIDGE_URL ?? process.env.REGENTS_WEB_BASE_URL ?? 'https://regents.sh';
+async function notifyUserDevices(
+  userId: string,
+  notification: Parameters<typeof sendPushToUserDevices>[1],
+  contextLabel: string,
+) {
+  const tokens = await readPushTokensForUser(userId);
+  if (tokens.length === 0) {
+    console.log(`⚠️ [${contextLabel}] No push token registered for this user.`);
+    return;
+  }
+  const { delivered, failed } = await sendPushToUserDevices(tokens, notification, { apnProvider, fcmProvider });
+  if (delivered === 0 && failed > 0) {
+    throw new Error('Failed to deliver push notification to any registered device.');
+  }
+}
 
 app.use(createMobileAgentRoutes({ kv: mobileAgentsKv }));
 app.use(createSpendPolicyRoutes({ store: spendPolicyStore }));
 app.use(createQrAuthRoutes({ store: qrAuthStore, bridgeBaseUrl: regentsBridgeUrl }));
 app.use(createMobileAccountRoutes({ kv: mobileAgentsKv, qrAuthStore, bridgeBaseUrl: regentsBridgeUrl }));
 app.use(createMobileActivityRoutes({ rampStore, kv: mobileAgentsKv, refillStore }));
+app.use(createMobileDirectoryRoutes({
+  kv: mobileAgentsKv,
+  qrAuthStore,
+  bridgeBaseUrl: regentsBridgeUrl,
+  presenceCache: keyboardPresenceCache,
+  spriteStatusCache,
+}));
+app.use(createMobileInboxRoutes({
+  kv: mobileAgentsKv,
+  bridgeBaseUrl: regentsBridgeUrl,
+  presenceCache: keyboardPresenceCache,
+  notifyUser: (userId, notification) => notifyUserDevices(userId, notification, 'INBOX'),
+}));
 app.use(createPaymentRequestRoutes({
   kv: mobileAgentsKv,
   spendPolicies: spendPolicyStore,
-  async notifyUser(userId, notification) {
-    const tokens = await readPushTokensForUser(userId);
-    if (tokens.length === 0) {
-      console.log('⚠️ [PAYMENT REQUESTS] No push token registered for this user.');
-      return;
-    }
-    const { delivered, failed } = await sendPushToUserDevices(tokens, notification, { apnProvider, fcmProvider });
-    if (delivered === 0 && failed > 0) {
-      throw new Error('Failed to deliver push notification to any registered device.');
-    }
-  },
+  isDesktopActiveAtKeyboard: (userId) => keyboardPresenceCache.isActive(userId) === true,
+  notifyUser: (userId, notification) => notifyUserDevices(userId, notification, 'PAYMENT REQUESTS'),
 }));
 
 /**
@@ -371,14 +395,19 @@ export async function isWalletOwnedByUser(
   deps: {
     listPhoneWallets: (userId: string) => Promise<string[]>;
     listAgents: (userId: string) => Promise<Array<{ walletAddress: string }>>;
+    listRegisteredWallets?: (userId: string) => Promise<Array<{ address: string }>>;
   },
 ): Promise<boolean> {
   const target = address.toLowerCase();
-  const [phoneWallets, agents] = await Promise.all([
+  const [phoneWallets, agents, registeredWallets] = await Promise.all([
     deps.listPhoneWallets(userId),
     deps.listAgents(userId),
+    deps.listRegisteredWallets ? deps.listRegisteredWallets(userId) : Promise.resolve([]),
   ]);
   if (phoneWallets.some((w) => w.toLowerCase() === target)) {
+    return true;
+  }
+  if (registeredWallets.some((w) => w.address.toLowerCase() === target)) {
     return true;
   }
   return agents.some((agent) => agent.walletAddress.toLowerCase() === target);
@@ -399,6 +428,7 @@ app.get('/balances/evm', async (req, res) => {
     const ownsWallet = await isWalletOwnedByUser(req.userId, address, {
       listPhoneWallets: listUserPhoneWallets,
       listAgents: (uid) => listAgentsForUser(uid, { kv: mobileAgentsKv }),
+      listRegisteredWallets: (uid) => listRegisteredWalletsForUser(uid, mobileAgentsKv),
     });
     if (!ownsWallet) {
       return sendError(res, 403, 'WalletNotYours', 'You can only view balances for wallets linked to your account.');

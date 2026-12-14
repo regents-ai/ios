@@ -1364,6 +1364,627 @@ paths:
                 $ref: '#/components/schemas/ErrorEnvelope'
         '429':
           $ref: '#/components/responses/RateLimitError'
+  /mobile/spend-policies:
+    get:
+      operationId: listMobileSpendPolicies
+      summary: List spend guardrail policies for the signed-in user
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Spend policies for agents and Cloak desktops
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policies]
+                properties:
+                  policies:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SpendPolicy'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+    put:
+      operationId: upsertMobileSpendPolicy
+      summary: Create or update a spend guardrail policy for an agent or Cloak desktop
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertSpendPolicyRequest'
+      responses:
+        '200':
+          description: Saved spend policy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policy]
+                properties:
+                  policy:
+                    $ref: '#/components/schemas/SpendPolicy'
+        '400':
+          description: Invalid spend policy payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Spend policy limit reached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/qr-auth/challenges:
+    post:
+      operationId: createMobileQrAuthChallenge
+      summary: Create a local dev QR sign-in challenge (returns 410 Gone when regents.sh bridge is enabled)
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target, origin]
+              properties:
+                target: { type: string, enum: [regents_web, cloak_mac] }
+                origin: { type: string, format: uri }
+                deviceName: { type: string, nullable: true }
+                locationHint: { type: string, nullable: true }
+                ownerUserId: { type: string, nullable: true }
+                ttlSeconds: { type: integer, minimum: 30, maximum: 600 }
+      responses:
+        '201':
+          description: Challenge created in local dev fallback mode
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge]
+                properties:
+                  challenge:
+                    $ref: '#/components/schemas/QrAuthChallenge'
+        '410':
+          description: Challenges are owned by regents.sh /api/v1/cloak/device-link/start
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/qr-auth/{challengeId}:
+    get:
+      operationId: getMobileQrAuthChallenge
+      summary: Inspect a QR sign-in or Cloak Desktop device-link challenge via regents.sh
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: challengeId
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Privy-Id-Token
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Challenge details
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge]
+                properties:
+                  challenge:
+                    $ref: '#/components/schemas/QrAuthChallenge'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Challenge belongs to another account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Challenge not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/qr-auth/approve:
+    post:
+      operationId: approveMobileQrAuthChallenge
+      summary: Approve (with mandatory biometric verification) or deny a QR sign-in / device-link challenge
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: header
+        name: Privy-Id-Token
+        required: false
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challengeId, decision, biometricVerified]
+              properties:
+                challengeId: { type: string }
+                decision: { type: string, enum: [approve, deny] }
+                deviceName: { type: string }
+                biometricVerified: { type: boolean }
+      responses:
+        '200':
+          description: Challenge decided
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge, linkedDevice]
+                properties:
+                  challenge:
+                    $ref: '#/components/schemas/QrAuthChallenge'
+                  linkedDevice:
+                    $ref: '#/components/schemas/PairedDeviceSummary'
+                    nullable: true
+        '403':
+          description: Biometric verification required or challenge belongs to another account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Challenge not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Challenge was already used
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '410':
+          description: Challenge expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/account:
+    get:
+      operationId: getMobileAccountSummary
+      summary: Read unified Regents Account identity, cross-surface linked wallets, and paired devices
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: query
+        name: walletAddress
+        required: false
+        schema:
+          type: string
+          pattern: ^0x[a-fA-F0-9]{40}$
+      - in: query
+        name: walletKind
+        required: false
+        schema:
+          type: string
+          enum: [smart_account, embedded, external]
+      - in: header
+        name: X-Smart-Account-Address
+        required: false
+        schema:
+          type: string
+      - in: header
+        name: Privy-Id-Token
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Unified account summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account]
+                properties:
+                  account:
+                    $ref: '#/components/schemas/RegentsAccountSummary'
+        '400':
+          description: Invalid walletAddress or walletKind
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/account/wallet:
+    post:
+      operationId: registerMobileAccountWallet
+      summary: Persist a surface wallet (iOS CDP Smart Account, Android Privy Embedded EOA, or Web Wallet) under the signed-in Privy user
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterMobileWalletRequest'
+      responses:
+        '200':
+          description: Wallet persisted for the signed-in Privy user
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [wallet, linkedWallets]
+                properties:
+                  wallet:
+                    $ref: '#/components/schemas/LinkedWalletSummary'
+                  linkedWallets:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LinkedWalletSummary'
+        '400':
+          description: Invalid wallet registration payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/activity:
+    get:
+      operationId: listMobileUnifiedActivity
+      summary: List unified Base USDC ramps, payment requests, and refills in JSON or CSV
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - in: query
+        name: format
+        required: false
+        schema:
+          type: string
+          enum: [json, csv]
+          default: json
+      responses:
+        '200':
+          description: Activity page (JSON) or RFC 4180 CSV export
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  nextCursor:
+                    type: string
+                    nullable: true
+            text/csv:
+              schema:
+                type: string
+        '400':
+          description: Invalid activity query or cursor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/directory:
+    get:
+      operationId: getMobileMachineDirectory
+      summary: Read unified Cloak Desktops, Fly Cloud Sprites (never-wake), and SIWA agents for the signed-in Privy user
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: header
+        name: Privy-Id-Token
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Read-only machine and agent directory
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MobileMachineDirectory'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/directory/machines/{machineId}/pass:
+    post:
+      operationId: mintMobileMachinePass
+      summary: Mint a short-lived signed machine pass, refusing background polls against sleeping Fly Sprites (409 machine_asleep)
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: machineId
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Privy-Id-Token
+        required: false
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [targetKind]
+              properties:
+                targetKind: { type: string, enum: [cloak_desktop, cloud_sprite] }
+                backgroundPoll: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Short-lived signed machine pass
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MobileMachinePass'
+        '400':
+          description: Invalid machine pass request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Machine not found for this account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Sleeping cloud sprite refused background poll wake (machine_asleep)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/inbox:
+    get:
+      operationId: listMobileInbox
+      summary: List unified SIWA payment requests, Cloak biometric approvals, and Keyfleet/Techtree routine updates
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum: [pending, approved, rejected, acknowledged, expired]
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - in: header
+        name: Privy-Id-Token
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Unified mobile inbox with live desktop keyboard presence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MobileInboxResponse'
+        '400':
+          description: Invalid inbox query parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/inbox/{id}/ack:
+    post:
+      operationId: ackMobileInboxItem
+      summary: Acknowledge, approve, or reject an inbox item
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Privy-Id-Token
+        required: false
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status: { type: string, enum: [approved, rejected, acknowledged] }
+      responses:
+        '200':
+          description: Updated inbox item
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item]
+                properties:
+                  item:
+                    $ref: '#/components/schemas/MobileInboxItem'
+        '400':
+          description: Invalid ack status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Inbox item not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Inbox item already decided
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '410':
+          description: Inbox item expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/inbox/cloak-approval:
+    post:
+      operationId: enqueueMobileCloakApproval
+      summary: Queue a Cloak biometric approval in the unified inbox and send APNs/FCM push unless desktop keyboard is active
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: header
+        name: Privy-Id-Token
+        required: false
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnqueueCloakApprovalRequest'
+      responses:
+        '201':
+          description: Approval queued; push delivered or suppressed when desktop keyboard is active
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnqueueCloakApprovalResponse'
+        '400':
+          description: Invalid approval notification payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
 components:
   securitySchemes:
     bearerAuth:
@@ -1956,6 +2577,212 @@ components:
       properties:
         wallet_action:
           $ref: '#/components/schemas/PaymentRequestWalletAction'
+    SpendPolicy:
+      type: object
+      required: [subjectId, subjectName, subjectKind, dailyAutoApproveLimitMicroUSDC, faceIdThresholdMicroUSDC, spentTodayMicroUSDC, isPaused, updatedAt]
+      properties:
+        subjectId: { type: string }
+        subjectName: { type: string }
+        subjectKind: { type: string, enum: [agent, cloak_mac] }
+        dailyAutoApproveLimitMicroUSDC: { type: integer, minimum: 0 }
+        faceIdThresholdMicroUSDC: { type: integer, minimum: 0 }
+        spentTodayMicroUSDC: { type: integer, minimum: 0 }
+        isPaused: { type: boolean }
+        updatedAt: { type: string, format: date-time }
+        resetAt: { type: string, format: date-time, nullable: true }
+    UpsertSpendPolicyRequest:
+      type: object
+      additionalProperties: false
+      required: [subjectId, subjectName, subjectKind, dailyAutoApproveLimitMicroUSDC, faceIdThresholdMicroUSDC, isPaused]
+      properties:
+        subjectId: { type: string }
+        subjectName: { type: string }
+        subjectKind: { type: string, enum: [agent, cloak_mac] }
+        dailyAutoApproveLimitMicroUSDC: { type: integer, minimum: 0 }
+        faceIdThresholdMicroUSDC: { type: integer, minimum: 0 }
+        isPaused: { type: boolean }
+    QrAuthChallenge:
+      type: object
+      required: [challengeId, target, origin, expiresAt, status]
+      properties:
+        challengeId: { type: string }
+        linkId: { type: string }
+        shortCode: { type: string }
+        target: { type: string, enum: [regents_web, cloak_mac] }
+        origin: { type: string }
+        deviceName: { type: string, nullable: true }
+        locationHint: { type: string, nullable: true }
+        platform: { type: string, nullable: true }
+        tailscaleOrigin: { type: string, nullable: true }
+        expiresAt: { type: string, format: date-time }
+        status: { type: string, enum: [pending, approved, denied, expired] }
+        approvedAt: { type: string, format: date-time, nullable: true }
+    LinkedWalletSummary:
+      type: object
+      required: [address, label, kind, chainId, isPrimary]
+      properties:
+        address: { type: string, pattern: '^0x[a-fA-F0-9]{40}$' }
+        label: { type: string }
+        kind: { type: string, enum: [smart_account, embedded, external, agent, hardware] }
+        chainId: { type: integer, nullable: true }
+        isPrimary: { type: boolean }
+    PairedDeviceSummary:
+      type: object
+      required: [id, name, kind, lastSeenAt, pairedAt]
+      properties:
+        id: { type: string }
+        deviceId: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [iphone, cloak_mac, agent, web] }
+        platform: { type: string, nullable: true }
+        tailscaleOrigin: { type: string, nullable: true }
+        fingerprint: { type: string, nullable: true }
+        boxPubKeyB64Url: { type: string, nullable: true }
+        activeAtKeyboard: { type: boolean }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        pairedAt: { type: string, format: date-time }
+    RegentsAccountSummary:
+      type: object
+      required: [handle, privyUserId, primarySmartAccount, linkedWallets, pairedDevices, source]
+      properties:
+        handle: { type: string }
+        displayName: { type: string, nullable: true }
+        privyUserId: { type: string }
+        keyfleetKey:
+          type: object
+          nullable: true
+          required: [id, label, verified]
+          properties:
+            id: { type: string }
+            label: { type: string }
+            verified: { type: boolean }
+            fingerprint: { type: string, nullable: true }
+        primarySmartAccount: { type: string, nullable: true }
+        activeSignerAddress: { type: string, nullable: true }
+        linkedWallets:
+          type: array
+          items: { $ref: '#/components/schemas/LinkedWalletSummary' }
+        pairedDevices:
+          type: array
+          items: { $ref: '#/components/schemas/PairedDeviceSummary' }
+        source: { type: string, enum: [regents_bridge, local_fallback] }
+    RegisterMobileWalletRequest:
+      type: object
+      additionalProperties: false
+      required: [address, kind]
+      properties:
+        address: { type: string, pattern: '^0x[a-fA-F0-9]{40}$' }
+        kind: { type: string, enum: [smart_account, embedded, external] }
+        label: { type: string, minLength: 1, maxLength: 80 }
+        platform: { type: string, enum: [ios, android, web, desktop] }
+        chainId: { type: integer, minimum: 1 }
+    CloakDirectoryDesktop:
+      type: object
+      required: [deviceId, platform, label, lastSeenAtUnix, activeAtKeyboard]
+      properties:
+        deviceId: { type: string }
+        platform: { type: string }
+        label: { type: string }
+        boxPubKeyB64Url: { type: string, nullable: true }
+        tailscaleOrigin: { type: string, nullable: true }
+        fingerprint: { type: string, nullable: true }
+        lastSeenAtUnix: { type: integer }
+        activeAtKeyboard: { type: boolean }
+    CloudSpriteMachine:
+      type: object
+      required: [id, spriteName, status, wakeOnOpenOnly]
+      properties:
+        id: { type: string }
+        spriteName: { type: string }
+        url: { type: string, nullable: true }
+        status: { type: string }
+        observedAt: { type: string, format: date-time, nullable: true }
+        wakeOnOpenOnly: { type: boolean }
+    DirectorySiwaAgent:
+      type: object
+      required: [id, name, harness, wallet]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        harness: { type: string }
+        wallet: { type: string }
+        lastContactAt: { type: string, format: date-time, nullable: true }
+    MobileMachineDirectory:
+      type: object
+      required: [privyUserId, desktopActiveAtKeyboard, cloakDesktops, cloudSprites, siwaAgents]
+      properties:
+        privyUserId: { type: string }
+        desktopActiveAtKeyboard: { type: boolean }
+        cloakDesktops:
+          type: array
+          items: { $ref: '#/components/schemas/CloakDirectoryDesktop' }
+        cloudSprites:
+          type: array
+          items: { $ref: '#/components/schemas/CloudSpriteMachine' }
+        siwaAgents:
+          type: array
+          items: { $ref: '#/components/schemas/DirectorySiwaAgent' }
+    MobileMachinePass:
+      type: object
+      required: [passToken, machineId, targetKind, status, expiresAtUnix, ttlSeconds]
+      properties:
+        passToken: { type: string }
+        machineId: { type: string }
+        targetKind: { type: string, enum: [cloak_desktop, cloud_sprite] }
+        endpointUrl: { type: string, nullable: true }
+        status: { type: string }
+        expiresAtUnix: { type: integer }
+        ttlSeconds: { type: integer }
+    MobileInboxItem:
+      type: object
+      required: [id, kind, title, summary, status, createdAt]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [cloak_approval, siwa_payment_request, keyfleet_routine, techtree_routine] }
+        approvalKind: { type: string, nullable: true }
+        externalId: { type: string, nullable: true }
+        machineId: { type: string, nullable: true }
+        machineName: { type: string, nullable: true }
+        title: { type: string }
+        summary: { type: string }
+        status: { type: string, enum: [pending, approved, rejected, acknowledged, expired] }
+        pushSuppressedReason: { type: string, nullable: true }
+        metadata: { type: object, additionalProperties: true }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time, nullable: true }
+    MobileInboxResponse:
+      type: object
+      required: [items, unreadCount, desktopActiveAtKeyboard]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MobileInboxItem' }
+        unreadCount: { type: integer, minimum: 0 }
+        desktopActiveAtKeyboard: { type: boolean }
+    EnqueueCloakApprovalRequest:
+      type: object
+      additionalProperties: false
+      required: [approvalId, machineId, machineName, approvalKind, title, summary]
+      properties:
+        approvalId: { type: string }
+        machineId: { type: string }
+        machineName: { type: string }
+        approvalKind:
+          type: string
+          enum: [arc_bridge, shielded_withdrawal, spend_cap_override, wallet_transfer, railgun_shielded, privacy_pools_v2, zkapi_credential, pq_frame_tx, secret_tripwire, permission_center]
+        title: { type: string, minLength: 1, maxLength: 200 }
+        summary: { type: string, minLength: 1, maxLength: 1000 }
+        desktopActiveAtKeyboard: { type: boolean }
+        expiresAt: { type: string, format: date-time }
+    EnqueueCloakApprovalResponse:
+      type: object
+      required: [queued, pushSuppressed, pushSuppressedReason]
+      properties:
+        queued: { type: boolean }
+        item: { $ref: '#/components/schemas/MobileInboxItem' }
+        pushSuppressed: { type: boolean }
+        pushSuppressedReason: { type: string, nullable: true }
     ErrorEnvelope:
       type: object
       required:

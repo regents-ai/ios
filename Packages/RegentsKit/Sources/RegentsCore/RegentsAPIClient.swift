@@ -247,13 +247,93 @@ public struct RegentsAPIClient: Sendable {
         return res.request
     }
 
-    // MARK: - Account, Spend Policies, Activity & QR Auth
+    // MARK: - Account, Spend Policies, Activity, Directory, Inbox & QR Auth
 
-    public func fetchAccountSummary(walletAddress: EVMAddress? = nil, privyIDToken: String? = nil) async throws(RegentsAPIError) -> RegentsAccountSummary {
-        let query = walletAddress.map { [URLQueryItem(name: "walletAddress", value: $0.rawValue)] } ?? []
-        let headers = (privyIDToken?.isEmpty == false) ? ["Privy-Id-Token": privyIDToken!] : [:]
+    public func fetchAccountSummary(
+        walletAddress: EVMAddress? = nil,
+        walletKind: RegentsLinkedWallet.Kind? = nil,
+        privyIDToken: String? = nil
+    ) async throws(RegentsAPIError) -> RegentsAccountSummary {
+        var query: [URLQueryItem] = []
+        var headers: [String: String] = [:]
+        if let walletAddress {
+            query.append(.init(name: "walletAddress", value: walletAddress.rawValue))
+            headers["X-Smart-Account-Address"] = walletAddress.rawValue
+        }
+        if let walletKind {
+            query.append(.init(name: "walletKind", value: walletKind.rawValue))
+        }
+        if let privyIDToken, !privyIDToken.isEmpty {
+            headers["Privy-Id-Token"] = privyIDToken
+        }
         let res: RegentsAccountResponse = try await send("GET", "/mobile/account", query: query, extraHeaders: headers)
         return res.account
+    }
+
+    @discardableResult
+    public func registerMobileWallet(
+        address: EVMAddress,
+        kind: RegentsLinkedWallet.Kind = .smartAccount,
+        label: String = "iOS Smart Account (CDP)",
+        platform: String = "ios",
+        chainId: Int = Int(BaseChain.chainID),
+        privyIDToken: String? = nil
+    ) async throws(RegentsAPIError) -> RegisterMobileWalletResponse {
+        let headers = (privyIDToken?.isEmpty == false) ? ["Privy-Id-Token": privyIDToken!] : [:]
+        return try await send(
+            "POST",
+            "/mobile/account/wallet",
+            extraHeaders: headers,
+            body: RegisterMobileWalletRequest(address: address.rawValue, kind: kind, label: label, platform: platform, chainId: chainId)
+        )
+    }
+
+    public func fetchDirectory(privyIDToken: String? = nil) async throws(RegentsAPIError) -> RegentsMachineDirectory {
+        let headers = (privyIDToken?.isEmpty == false) ? ["Privy-Id-Token": privyIDToken!] : [:]
+        return try await send("GET", "/mobile/directory", extraHeaders: headers)
+    }
+
+    public func mintMachinePass(
+        machineId: String,
+        targetKind: MachinePassTargetKind,
+        backgroundPoll: Bool = false,
+        privyIDToken: String? = nil
+    ) async throws(RegentsAPIError) -> MachinePassResponse {
+        let headers = (privyIDToken?.isEmpty == false) ? ["Privy-Id-Token": privyIDToken!] : [:]
+        return try await send(
+            "POST",
+            "/mobile/directory/machines/\(RegentsHTTP.encodedPathComponent(machineId))/pass",
+            extraHeaders: headers,
+            body: MachinePassRequest(targetKind: targetKind, backgroundPoll: backgroundPoll)
+        )
+    }
+
+    public func fetchInbox(
+        status: UnifiedInboxItem.Status? = nil,
+        limit: Int = 50,
+        privyIDToken: String? = nil
+    ) async throws(RegentsAPIError) -> UnifiedInboxResponse {
+        var query = [URLQueryItem(name: "limit", value: String(min(max(limit, 1), 100)))]
+        if let status {
+            query.append(.init(name: "status", value: status.rawValue))
+        }
+        let headers = (privyIDToken?.isEmpty == false) ? ["Privy-Id-Token": privyIDToken!] : [:]
+        return try await send("GET", "/mobile/inbox", query: query, extraHeaders: headers)
+    }
+
+    public func ackInboxItem(
+        id: String,
+        status: UnifiedInboxAckStatus,
+        privyIDToken: String? = nil
+    ) async throws(RegentsAPIError) -> UnifiedInboxItem {
+        let headers = (privyIDToken?.isEmpty == false) ? ["Privy-Id-Token": privyIDToken!] : [:]
+        let res: UnifiedInboxAckResponse = try await send(
+            "POST",
+            "/mobile/inbox/\(RegentsHTTP.encodedPathComponent(id))/ack",
+            extraHeaders: headers,
+            body: UnifiedInboxAckRequest(status: status)
+        )
+        return res.item
     }
 
     public func listSpendPolicies() async throws(RegentsAPIError) -> [RegentSpendPolicy] {
@@ -282,15 +362,17 @@ public struct RegentsAPIClient: Sendable {
         return query
     }
 
-    public func fetchQRAuthChallenge(challengeID: String) async throws(RegentsAPIError) -> RegentQRSignInChallenge {
-        let res: QRAuthChallengeResponse = try await send("GET", "/mobile/qr-auth/\(RegentsHTTP.encodedPathComponent(challengeID))")
+    public func fetchQRAuthChallenge(challengeID: String, privyIDToken: String? = nil) async throws(RegentsAPIError) -> RegentQRSignInChallenge {
+        let headers = (privyIDToken?.isEmpty == false) ? ["Privy-Id-Token": privyIDToken!] : [:]
+        let res: QRAuthChallengeResponse = try await send("GET", "/mobile/qr-auth/\(RegentsHTTP.encodedPathComponent(challengeID))", extraHeaders: headers)
         return res.challenge
     }
 
     public func submitQRAuthDecision(
-        challengeID: String, decision: RegentQRSignInChallenge.Decision, deviceName: String? = nil, biometricVerified: Bool
+        challengeID: String, decision: RegentQRSignInChallenge.Decision, deviceName: String? = nil, biometricVerified: Bool, privyIDToken: String? = nil
     ) async throws(RegentsAPIError) -> QRAuthApproveResponse {
-        try await send("POST", "/mobile/qr-auth/approve", body: QRAuthApproveRequest(challengeId: challengeID, decision: decision, deviceName: deviceName, biometricVerified: biometricVerified))
+        let headers = (privyIDToken?.isEmpty == false) ? ["Privy-Id-Token": privyIDToken!] : [:]
+        return try await send("POST", "/mobile/qr-auth/approve", extraHeaders: headers, body: QRAuthApproveRequest(challengeId: challengeID, decision: decision, deviceName: deviceName, biometricVerified: biometricVerified))
     }
 
     // MARK: - Internal Request Pipeline

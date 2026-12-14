@@ -7,6 +7,7 @@ public enum CloakCompanionProtocol {
     public static let bonjourServiceType = "_cloak-handoff._tcp"
     public static let defaultLANPort: UInt16 = 17654
     public static let signatureHeaderName = "X-Cloak-Signature"
+    public static let keyIDHeaderName = "X-Cloak-Key-Id"
     public static let signaturePrefix = "hmac-sha256="
     public static let signatureKeyDomain = "cloak-companion-sig-v1:"
     public static let expectedVaultFormat = "regents-cloak-wallet-vault"
@@ -301,9 +302,96 @@ public struct CloakResolvedEndpoint: Sendable, Equatable, Hashable {
     public init(origin: URL, route: CloakTransportRoute, source: Source) { self.origin = origin; self.route = route; self.source = source }
 }
 
+/// Persisted multi-desktop roster supporting up to 8 simultaneously paired Cloak Desktops
+/// with deterministic active-desktop selection and transparent migration from single-endpoint storage.
+public struct CloakPairedDesktopRoster: Codable, Sendable, Equatable {
+    public static let maxPairedDesktops = 8
+
+    public private(set) var desktops: [CloakPairedMacEndpoint]
+    public private(set) var activeDesktopID: UUID?
+
+    public init(desktops: [CloakPairedMacEndpoint] = [], activeDesktopID: UUID? = nil) {
+        let capped = Array(desktops.prefix(Self.maxPairedDesktops))
+        self.desktops = capped
+        if let activeDesktopID, capped.contains(where: { $0.id == activeDesktopID }) {
+            self.activeDesktopID = activeDesktopID
+        } else {
+            self.activeDesktopID = capped.first?.id
+        }
+    }
+
+    public static func migrating(legacySingle endpoint: CloakPairedMacEndpoint) -> Self {
+        Self(desktops: [endpoint], activeDesktopID: endpoint.id)
+    }
+
+    public var activeDesktop: CloakPairedMacEndpoint? {
+        if let activeDesktopID, let match = desktops.first(where: { $0.id == activeDesktopID }) {
+            return match
+        }
+        return desktops.first
+    }
+
+    public var isFull: Bool { desktops.count >= Self.maxPairedDesktops }
+
+    public func canPair(fingerprint: String?) -> Bool {
+        if !isFull { return true }
+        guard let norm = fingerprint?.trimmedOrNil?.lowercased() else { return false }
+        return desktops.contains { $0.fingerprint?.trimmedOrNil?.lowercased() == norm }
+    }
+
+    @discardableResult
+    public mutating func upsert(_ endpoint: CloakPairedMacEndpoint, activate: Bool = true) throws -> CloakPairedMacEndpoint {
+        let incomingFP = endpoint.fingerprint?.trimmedOrNil?.lowercased()
+        if let existingIndex = desktops.firstIndex(where: { candidate in
+            candidate.id == endpoint.id ||
+                (incomingFP != nil && candidate.fingerprint?.trimmedOrNil?.lowercased() == incomingFP)
+        }) {
+            desktops[existingIndex] = endpoint
+            if activate || activeDesktopID == nil {
+                activeDesktopID = endpoint.id
+            }
+            return endpoint
+        }
+
+        guard desktops.count < Self.maxPairedDesktops else {
+            throw CloakCompanionValidationError.invalidPairingPayload(
+                "You can pair up to \(Self.maxPairedDesktops) Cloak Desktops. Disconnect one to add another."
+            )
+        }
+        desktops.append(endpoint)
+        if activate || activeDesktopID == nil {
+            activeDesktopID = endpoint.id
+        }
+        return endpoint
+    }
+
+    @discardableResult
+    public mutating func select(id: UUID) -> CloakPairedMacEndpoint? {
+        guard let found = desktops.first(where: { $0.id == id }) else { return nil }
+        activeDesktopID = found.id
+        return found
+    }
+
+    @discardableResult
+    public mutating func remove(id: UUID) -> CloakPairedMacEndpoint? {
+        guard let idx = desktops.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = desktops.remove(at: idx)
+        if activeDesktopID == id {
+            activeDesktopID = desktops.first?.id
+        }
+        return removed
+    }
+}
+
 // MARK: - Response HMAC-SHA256 Verification
 
 public enum CloakCompanionSignatureVerifier {
+    /// Returns the first 16 lowercase hex characters of SHA-256(bearerToken), matching
+    /// Cloak Desktop `handoff/companion.go` `serveProbe` (`X-Cloak-Key-Id` / `d.Hash` prefix).
+    public static func keyID(for bearerToken: String) -> String {
+        String(SHA256.hexDigest(of: bearerToken).prefix(16))
+    }
+
     public static func deriveSigningKey(bearerToken: String) -> SymmetricKey {
         SymmetricKey(data: Data(SHA256.hash(data: Data((CloakCompanionProtocol.signatureKeyDomain + SHA256.hexDigest(of: bearerToken)).utf8))))
     }
@@ -548,7 +636,7 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
     case railgunShielded = "railgun_shielded", privacyPoolsV2 = "privacy_pools_v2", zkapiCredential = "zkapi_credential", pqFrameTx = "pq_frame_tx"
     case taskmarketAction = "taskmarket_action"
     case agentHomeProposal = "agent_home_proposal", erc7730ClearSign = "erc7730_clear_sign", safeExecTx = "safe_exec_tx"
-    case allowanceRevoke = "allowance_revoke", arkhaiDeal = "arkhai_deal", secretsBrokerLease = "secrets_broker_lease", secretTripwire = "secret_tripwire"
+    case allowanceRevoke = "allowance_revoke", arkhaiDeal = "arkhai_deal", secretsBrokerLease = "secrets_broker_lease", secretTripwire = "secret_tripwire", permissionCenter = "permission_center"
     case unknown = "unknown"
 
     public init(from decoder: any Decoder) throws {
@@ -575,6 +663,7 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
         case .arkhaiDeal: "Arkhai GPU Deal"
         case .secretsBrokerLease: "Secrets & SSH Lease"
         case .secretTripwire: "Privacy Shield Tripwire"
+        case .permissionCenter: "Permission Center"
         case .unknown: "Desktop Approval"
         }
     }
@@ -597,6 +686,7 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
         case .arkhaiDeal: "server.rack"
         case .secretsBrokerLease: "key.horizontal.fill"
         case .secretTripwire: "exclamationmark.shield.fill"
+        case .permissionCenter: "hand.raised.square.on.square.fill"
         case .unknown: "checkmark.seal"
         }
     }
@@ -606,7 +696,7 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
         case .shieldedWithdrawal, .railgunShielded, .privacyPoolsV2, .zkapiCredential, .pqFrameTx: true
         case .arcBridge, .spendCapOverride, .walletTransfer, .taskmarketAction,
              .agentHomeProposal, .erc7730ClearSign, .safeExecTx, .allowanceRevoke,
-             .arkhaiDeal, .secretsBrokerLease, .secretTripwire, .unknown: false
+             .arkhaiDeal, .secretsBrokerLease, .secretTripwire, .permissionCenter, .unknown: false
         }
     }
 
@@ -1939,6 +2029,8 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     public let securityProfile: CloakSecurityProfile
     public let appsPaused: Bool
     public let connectedAppCount: Int
+    public let activeAtKeyboard: Bool
+    public let idleSeconds: Int?
     public let earn: CloakEarnStatus
     public let taskmarket: CloakTaskmarketStatus?
     public let darkbloom: CloakDarkbloomMonitor?
@@ -1954,6 +2046,7 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     public init(
         version: Int = 1, platform: CloakDesktopPlatform = .macos, deviceName: String,
         securityProfile: CloakSecurityProfile, appsPaused: Bool, connectedAppCount: Int,
+        activeAtKeyboard: Bool = false, idleSeconds: Int? = nil,
         earn: CloakEarnStatus, taskmarket: CloakTaskmarketStatus? = nil,
         darkbloom: CloakDarkbloomMonitor? = nil,
         capabilities: [String] = [],
@@ -1967,7 +2060,10 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
     ) {
         self.version = version; self.platform = platform; self.deviceName = deviceName
         self.securityProfile = securityProfile; self.appsPaused = appsPaused
-        self.connectedAppCount = connectedAppCount; self.earn = earn
+        self.connectedAppCount = connectedAppCount
+        self.activeAtKeyboard = activeAtKeyboard
+        self.idleSeconds = idleSeconds
+        self.earn = earn
         self.taskmarket = taskmarket; self.darkbloom = darkbloom
         self.capabilities = capabilities
         self.policyEpoch = policyEpoch
@@ -1987,6 +2083,8 @@ public struct CloakRemoteControlStatus: Codable, Sendable, Equatable {
         securityProfile = try c.decode(CloakSecurityProfile.self, forKey: .securityProfile)
         appsPaused = try c.decodeIfPresent(Bool.self, forKey: .appsPaused) ?? false
         connectedAppCount = try c.decodeIfPresent(Int.self, forKey: .connectedAppCount) ?? 0
+        activeAtKeyboard = try c.decodeIfPresent(Bool.self, forKey: .activeAtKeyboard) ?? false
+        idleSeconds = try c.decodeIfPresent(Int.self, forKey: .idleSeconds)
         earn = try c.decode(CloakEarnStatus.self, forKey: .earn)
         taskmarket = try c.decodeIfPresent(CloakTaskmarketStatus.self, forKey: .taskmarket)
         darkbloom = try c.decodeIfPresent(CloakDarkbloomMonitor.self, forKey: .darkbloom)

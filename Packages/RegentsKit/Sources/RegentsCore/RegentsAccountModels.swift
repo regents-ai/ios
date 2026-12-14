@@ -63,9 +63,20 @@ public struct RegentsPairedDevice: Codable, Sendable, Equatable, Identifiable {
     public let id, name, pairedAt: String
     public let kind: Kind
     public let lastSeenAt: String?
+    public let platform: String?
+    public let tailscaleOrigin: String?
+    public let fingerprint: String?
+    public let boxPubKeyB64Url: String?
+    public let activeAtKeyboard: Bool?
 
-    public init(id: String, name: String, kind: Kind, lastSeenAt: String? = nil, pairedAt: String) {
+    public init(
+        id: String, name: String, kind: Kind, lastSeenAt: String? = nil, pairedAt: String,
+        platform: String? = nil, tailscaleOrigin: String? = nil, fingerprint: String? = nil,
+        boxPubKeyB64Url: String? = nil, activeAtKeyboard: Bool? = nil
+    ) {
         self.id = id; self.name = name; self.kind = kind; self.lastSeenAt = lastSeenAt; self.pairedAt = pairedAt
+        self.platform = platform; self.tailscaleOrigin = tailscaleOrigin; self.fingerprint = fingerprint
+        self.boxPubKeyB64Url = boxPubKeyB64Url; self.activeAtKeyboard = activeAtKeyboard
     }
 
     public var lastSeenDate: Date? { RegentsTimestamp.parse(lastSeenAt) }
@@ -79,7 +90,7 @@ public struct RegentsAccountSummary: Codable, Sendable, Equatable {
     }
 
     public let handle, privyUserId: String
-    public let displayName, primarySmartAccount: String?
+    public let displayName, primarySmartAccount, activeSignerAddress: String?
     public let keyfleetKey: KeyfleetKeyBadge?
     public let linkedWallets: [RegentsLinkedWallet]
     public let pairedDevices: [RegentsPairedDevice]
@@ -87,12 +98,86 @@ public struct RegentsAccountSummary: Codable, Sendable, Equatable {
 
     public init(
         handle: String, displayName: String? = nil, privyUserId: String, keyfleetKey: KeyfleetKeyBadge? = nil,
-        primarySmartAccount: String? = nil, linkedWallets: [RegentsLinkedWallet] = [], pairedDevices: [RegentsPairedDevice] = [],
+        primarySmartAccount: String? = nil, activeSignerAddress: String? = nil,
+        linkedWallets: [RegentsLinkedWallet] = [], pairedDevices: [RegentsPairedDevice] = [],
         source: Source = .regentsBridge
     ) {
         self.handle = handle; self.displayName = displayName; self.privyUserId = privyUserId; self.keyfleetKey = keyfleetKey
-        self.primarySmartAccount = primarySmartAccount; self.linkedWallets = linkedWallets
-        self.pairedDevices = pairedDevices; self.source = source
+        self.primarySmartAccount = primarySmartAccount; self.activeSignerAddress = activeSignerAddress
+        self.linkedWallets = linkedWallets; self.pairedDevices = pairedDevices; self.source = source
+    }
+
+    /// Reconciles the server summary with the local iOS Coinbase CDP Smart Account signer so
+    /// cross-surface wallets (Android Embedded EOA, Web Wallet) display side-by-side without
+    /// clobbering the active iOS CDP signer.
+    public func reconcilingLocalSigner(smartAccount: EVMAddress?, ownerEOA: EVMAddress? = nil) -> Self {
+        var seen = Set<String>()
+        var merged: [RegentsLinkedWallet] = []
+        let canonicalPrimary = primarySmartAccount ?? smartAccount?.rawValue
+
+        func appendUnique(_ wallet: RegentsLinkedWallet) {
+            let key = wallet.address.lowercased()
+            guard seen.insert(key).inserted else { return }
+            merged.append(wallet)
+        }
+
+        if let smartAccount {
+            let existing = linkedWallets.first { $0.address.lowercased() == smartAccount.lowercased }
+            let label = existing?.label.trimmedOrNil ?? "iOS Smart Account (CDP)"
+            appendUnique(RegentsLinkedWallet(
+                address: smartAccount.rawValue,
+                label: label,
+                kind: .smartAccount,
+                chainId: existing?.chainId ?? Int(BaseChain.chainID),
+                isPrimary: canonicalPrimary?.lowercased() == smartAccount.lowercased
+            ))
+        }
+
+        for wallet in linkedWallets {
+            let normalizedLabel: String = {
+                let trimmed = wallet.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let lower = trimmed.lowercased()
+                if wallet.kind == .smartAccount && (lower.isEmpty || lower == "primary smart account" || lower == "smart account") {
+                    return "iOS Smart Account (CDP)"
+                }
+                if wallet.kind == .embedded && (lower.isEmpty || lower == "embedded wallet") {
+                    return "Android Embedded Wallet"
+                }
+                if wallet.kind == .external && (lower.isEmpty || lower == "external wallet" || lower == "primary wallet") {
+                    return "Web Wallet"
+                }
+                return trimmed
+            }()
+            appendUnique(RegentsLinkedWallet(
+                address: wallet.address,
+                label: normalizedLabel,
+                kind: wallet.kind,
+                chainId: wallet.chainId,
+                isPrimary: canonicalPrimary.map { $0.lowercased() == wallet.address.lowercased() } ?? wallet.isPrimary
+            ))
+        }
+
+        if let ownerEOA {
+            appendUnique(RegentsLinkedWallet(
+                address: ownerEOA.rawValue,
+                label: "iOS Signer Owner (CDP)",
+                kind: .embedded,
+                chainId: Int(BaseChain.chainID),
+                isPrimary: false
+            ))
+        }
+
+        return Self(
+            handle: handle,
+            displayName: displayName,
+            privyUserId: privyUserId,
+            keyfleetKey: keyfleetKey,
+            primarySmartAccount: canonicalPrimary,
+            activeSignerAddress: smartAccount?.rawValue ?? activeSignerAddress,
+            linkedWallets: merged,
+            pairedDevices: pairedDevices,
+            source: source
+        )
     }
 
     public var formattedHandle: String {

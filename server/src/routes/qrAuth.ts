@@ -1,57 +1,27 @@
 import { Router, type Request, type Response } from 'express';
-import { z } from 'zod';
 
 import { sendError } from '../httpResponses.js';
 import {
   approveQrChallengeSchema,
   challengeIdSchema,
   createQrChallengeSchema,
-  QR_AUTH_STATUSES,
-  QR_AUTH_TARGETS,
   QrChallengeConflictError,
   type ApproveQrChallengeInput,
   type LinkedDeviceRecord,
   type PublicQrChallenge,
+  type QrAuthStatus,
   type QrAuthStore,
+  type QrAuthTarget,
 } from '../qrAuth.js';
-import { isReleaseRuntime } from '../runtime.js';
-
-const BRIDGE_TIMEOUT_MS = 5_000;
-
-const bridgedChallengeSchema = z.object({
-  challengeId: challengeIdSchema,
-  target: z.enum(QR_AUTH_TARGETS),
-  origin: z.string().min(1).max(256),
-  deviceName: z.string().nullable().optional(),
-  locationHint: z.string().nullable().optional(),
-  expiresAt: z.string().min(1),
-  status: z.enum(QR_AUTH_STATUSES),
-  approvedAt: z.string().nullable().optional(),
-});
-
-const bridgedLinkedDeviceSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  kind: z.enum(['cloak_mac', 'web']),
-  lastSeenAt: z.string().nullable().optional(),
-  pairedAt: z.string().min(1),
-});
-
-const bridgedGetPayloadSchema = z.object({
-  challenge: bridgedChallengeSchema,
-});
-
-const bridgedApprovePayloadSchema = z.object({
-  challenge: bridgedChallengeSchema,
-  linkedDevice: bridgedLinkedDeviceSchema.nullable().optional(),
-});
-
-const bridgedErrorPayloadSchema = z.object({
-  error: z.object({
-    code: z.string().optional(),
-    message: z.string().optional(),
-  }),
-});
+import {
+  buildValidatedBridgeUrl,
+  DEFAULT_BRIDGE_TIMEOUT_MS,
+  extractBridgeErrorCode,
+  extractPrivyForwardHeaders,
+  fetchBridgeJson,
+  resolveBridgeBaseUrl,
+  type BridgeJsonResult,
+} from '../regentsBridge.js';
 
 export type QrBridgeFetch = (
   url: string,
@@ -66,220 +36,199 @@ function currentUserId(req: Request, res: Response) {
   return null;
 }
 
-function headerValue(req: Request, name: string): string | undefined {
-  const value = req.headers[name.toLowerCase()];
-  if (typeof value === 'string' && value.trim()) {
-    return value.trim();
+function mapBridgeTarget(raw: unknown): QrAuthTarget {
+  const norm = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (norm === 'cloak_mac' || norm === 'cloak_desktop') {
+    return 'cloak_mac';
   }
-  if (Array.isArray(value) && typeof value[0] === 'string' && value[0].trim()) {
-    return value[0].trim();
-  }
-  return undefined;
+  return 'regents_web';
 }
 
-function resolveBridgeUrl(baseUrl: string | null | undefined, path: string): URL | null {
-  const trimmed = baseUrl?.trim();
-  if (!trimmed) {
+function mapBridgeStatus(raw: unknown): QrAuthStatus {
+  const norm = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (norm === 'pending' || norm === 'approved' || norm === 'denied' || norm === 'expired') {
+    return norm;
+  }
+  if (norm === 'consumed') {
+    return 'approved';
+  }
+  return 'expired';
+}
+
+function mapBridgeChallenge(raw: any, fallbackId: string): PublicQrChallenge & Record<string, unknown> {
+  const challengeId =
+    (typeof raw?.challengeId === 'string' && raw.challengeId.trim()) ||
+    (typeof raw?.linkId === 'string' && raw.linkId.trim()) ||
+    fallbackId;
+  const expiresAt =
+    (typeof raw?.expiresAt === 'string' && raw.expiresAt.trim()) ||
+    (typeof raw?.expiresAtUnix === 'number' ? new Date(raw.expiresAtUnix * 1000).toISOString() : new Date().toISOString());
+
+  return {
+    challengeId,
+    target: mapBridgeTarget(raw?.target),
+    origin: typeof raw?.origin === 'string' && raw.origin.trim() ? raw.origin.trim() : 'https://regents.sh',
+    deviceName:
+      (typeof raw?.deviceName === 'string' && raw.deviceName.trim()) ||
+      (typeof raw?.deviceLabel === 'string' && raw.deviceLabel.trim()) ||
+      null,
+    locationHint: typeof raw?.locationHint === 'string' && raw.locationHint.trim() ? raw.locationHint.trim() : null,
+    expiresAt,
+    status: mapBridgeStatus(raw?.status),
+    approvedAt: typeof raw?.approvedAt === 'string' ? raw.approvedAt : null,
+    ...(typeof raw?.linkId === 'string' ? { linkId: raw.linkId } : {}),
+    ...(typeof raw?.shortCode === 'string' ? { shortCode: raw.shortCode } : {}),
+    ...(typeof raw?.platform === 'string' ? { platform: raw.platform } : {}),
+    ...(raw?.tailscaleOrigin !== undefined ? { tailscaleOrigin: raw.tailscaleOrigin } : {}),
+  };
+}
+
+function mapBridgeLinkedDevice(raw: any, fallbackName?: string) {
+  if (!raw || typeof raw !== 'object') {
     return null;
   }
-  try {
-    const target = new URL(path, trimmed);
-    if (target.protocol !== 'https:') {
-      if (isReleaseRuntime() || target.protocol !== 'http:') {
-        console.warn('⚠️ [QR AUTH] Refusing non-HTTPS bridge base URL.');
-        return null;
-      }
+  const id =
+    (typeof raw.id === 'string' && raw.id.trim()) ||
+    (typeof raw.deviceId === 'string' && raw.deviceId.trim()) ||
+    null;
+  if (!id) {
+    return null;
+  }
+  const nowIso = new Date().toISOString();
+  const platform = typeof raw.platform === 'string' ? raw.platform.trim() : null;
+  const platformLower = platform?.toLowerCase() ?? '';
+  const kind =
+    raw.kind === 'iphone' || raw.kind === 'cloak_mac' || raw.kind === 'agent' || raw.kind === 'web'
+      ? raw.kind
+      : platformLower === 'macos' || platformLower === 'windows' || platformLower === 'linux' || platformLower === 'cloak_desktop'
+        ? 'cloak_mac'
+        : platformLower === 'ios' || platformLower === 'android'
+          ? 'iphone'
+          : 'web';
+
+  const lastSeenAt =
+    typeof raw.lastSeenAt === 'string'
+      ? raw.lastSeenAt
+      : typeof raw.lastSeenAtUnix === 'number' && Number.isFinite(raw.lastSeenAtUnix)
+        ? new Date(raw.lastSeenAtUnix * 1000).toISOString()
+        : nowIso;
+
+  return {
+    id,
+    deviceId: typeof raw.deviceId === 'string' ? raw.deviceId : id,
+    name:
+      (typeof raw.name === 'string' && raw.name.trim()) ||
+      (typeof raw.label === 'string' && raw.label.trim()) ||
+      fallbackName ||
+      'Cloak Desktop',
+    kind,
+    lastSeenAt,
+    pairedAt: typeof raw.pairedAt === 'string' ? raw.pairedAt : nowIso,
+    ...(platform !== null ? { platform } : {}),
+    ...(raw.tailscaleOrigin !== undefined ? { tailscaleOrigin: raw.tailscaleOrigin } : {}),
+    ...(raw.fingerprint !== undefined ? { fingerprint: raw.fingerprint } : {}),
+    ...(raw.boxPubKeyB64Url !== undefined ? { boxPubKeyB64Url: raw.boxPubKeyB64Url } : {}),
+    ...(typeof raw.activeAtKeyboard === 'boolean' ? { activeAtKeyboard: raw.activeAtKeyboard } : {}),
+  };
+}
+
+function toLocalLinkedDeviceRecord(
+  device: ReturnType<typeof mapBridgeLinkedDevice>,
+): LinkedDeviceRecord | null {
+  if (!device || (device.kind !== 'cloak_mac' && device.kind !== 'web')) {
+    return null;
+  }
+  return {
+    id: device.id,
+    name: device.name,
+    kind: device.kind,
+    lastSeenAt: device.lastSeenAt ?? null,
+    pairedAt: device.pairedAt,
+  };
+}
+
+async function callBridge(input: {
+  bridgeBaseUrl: string;
+  path: string;
+  method: 'GET' | 'POST';
+  headers: Record<string, string>;
+  body?: unknown;
+  fetchImpl?: typeof fetch;
+  bridgeFetch?: QrBridgeFetch;
+}): Promise<BridgeJsonResult | null> {
+  if (input.bridgeFetch) {
+    const targetUrl = buildValidatedBridgeUrl(input.bridgeBaseUrl, input.path);
+    if (!targetUrl) {
+      return null;
     }
-    return target;
-  } catch {
-    return null;
+    const headers: Record<string, string> = { ...input.headers };
+    let encodedBody: string | undefined;
+    if (input.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      encodedBody = JSON.stringify(input.body);
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), DEFAULT_BRIDGE_TIMEOUT_MS);
+    try {
+      const response = await input.bridgeFetch(targetUrl.toString(), {
+        method: input.method,
+        headers,
+        ...(encodedBody !== undefined ? { body: encodedBody } : {}),
+        signal: controller.signal,
+      });
+      const parsed = await response.json().catch(() => null);
+      return {
+        status: response.status,
+        ok: response.ok,
+        body: parsed,
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
+
+  return fetchBridgeJson({
+    bridgeBaseUrl: input.bridgeBaseUrl,
+    path: input.path,
+    method: input.method,
+    headers: input.headers,
+    ...(input.body !== undefined ? { body: input.body } : {}),
+    ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+  });
 }
 
-function buildBridgeHeaders(req: Request, userId: string, includeJsonBody: boolean): Record<string, string> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-Privy-User-Id': userId,
-  };
-  if (includeJsonBody) {
-    headers['Content-Type'] = 'application/json';
-  }
-  const authorization = headerValue(req, 'authorization');
-  if (authorization) {
-    headers.Authorization = authorization;
-  }
-  const privyIdToken = headerValue(req, 'privy-id-token') ?? headerValue(req, 'x-privy-id-token');
-  if (privyIdToken) {
-    headers['Privy-Id-Token'] = privyIdToken;
-  }
-  return headers;
-}
-
-function normalizeChallenge(raw: z.infer<typeof bridgedChallengeSchema>): PublicQrChallenge {
-  return {
-    challengeId: raw.challengeId,
-    target: raw.target,
-    origin: raw.origin,
-    deviceName: raw.deviceName ?? null,
-    locationHint: raw.locationHint ?? null,
-    expiresAt: raw.expiresAt,
-    status: raw.status,
-    approvedAt: raw.approvedAt ?? null,
-  };
-}
-
-function normalizeLinkedDevice(raw: z.infer<typeof bridgedLinkedDeviceSchema> | null | undefined): LinkedDeviceRecord | null {
-  if (!raw) {
-    return null;
-  }
-  return {
-    id: raw.id,
-    name: raw.name,
-    kind: raw.kind,
-    lastSeenAt: raw.lastSeenAt ?? null,
-    pairedAt: raw.pairedAt,
-  };
-}
-
-function sendMappedBridgeError(res: Response, status: number, rawBody: unknown) {
-  const parsed = bridgedErrorPayloadSchema.safeParse(rawBody);
-  const code = parsed.success ? parsed.data.error.code : undefined;
-
-  switch (code) {
-    case 'biometric_verification_required':
-      return sendError(
-        res,
-        403,
-        'BiometricVerificationRequired',
-        'Confirm with Face ID or Touch ID before approving this sign-in.',
-      );
-    case 'challenge_already_used':
-      return sendError(res, 409, 'QrChallengeAlreadyUsed', 'This QR sign-in challenge has already been used.');
-    case 'challenge_expired':
-      return sendError(res, 410, 'QrChallengeExpired', 'This QR sign-in challenge expired. Scan a new QR code.');
-    case 'forbidden':
-      return sendError(res, 403, 'Forbidden', 'This QR sign-in challenge belongs to another account.');
-    case 'account_not_found':
-      return sendError(
-        res,
-        404,
-        'AccountNotFound',
-        'No Regents account exists for this sign-in yet. Sign in on regents.sh first.',
-      );
-    case 'challenge_not_found':
-      return sendError(res, 404, 'QrChallengeNotFound', 'This QR sign-in challenge could not be found.');
-    default:
-      if (status === 403) {
-        return sendError(res, 403, 'Forbidden', 'This QR sign-in challenge belongs to another account.');
-      }
-      if (status === 409) {
-        return sendError(res, 409, 'QrChallengeAlreadyUsed', 'This QR sign-in challenge has already been used.');
-      }
-      if (status === 410) {
-        return sendError(res, 410, 'QrChallengeExpired', 'This QR sign-in challenge expired. Scan a new QR code.');
-      }
-      return sendError(res, 404, 'QrChallengeNotFound', 'This QR sign-in challenge could not be found.');
-  }
+function useLegacyMobileQrBridge(challengeId: string, bridgeFetch?: QrBridgeFetch): boolean {
+  // regents.sh MobileAccountController issues web QR challenges with the `qr_` prefix
+  // at `/api/v1/mobile/qr-auth/*`, while Trio Cloak Desktop challenges (`lnk_*` or short
+  // codes `XXXX-XXXX`) live at `/api/v1/cloak/device-link/*`.
+  return Boolean(bridgeFetch) || challengeId.startsWith('qr_');
 }
 
 export function createQrAuthRoutes(input: {
   store: QrAuthStore;
   bridgeBaseUrl?: string | null;
+  fetchImpl?: typeof fetch;
   bridgeFetch?: QrBridgeFetch;
 }) {
   const router = Router();
-  const fetcher: QrBridgeFetch = input.bridgeFetch ?? ((url, init) => fetch(url, init));
-
-  async function forwardGetToRegents(req: Request, res: Response, challengeId: string, userId: string) {
-    const targetUrl = resolveBridgeUrl(
-      input.bridgeBaseUrl,
-      `/api/v1/mobile/qr-auth/${encodeURIComponent(challengeId)}`,
-    );
-    if (!targetUrl) {
-      return sendError(res, 404, 'QrChallengeNotFound', 'This QR sign-in challenge could not be found.');
-    }
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), BRIDGE_TIMEOUT_MS);
-    try {
-      const upstream = await fetcher(targetUrl.toString(), {
-        method: 'GET',
-        headers: buildBridgeHeaders(req, userId, false),
-        signal: controller.signal,
-      });
-      const rawBody = await upstream.json().catch(() => null);
-      if (!upstream.ok) {
-        return sendMappedBridgeError(res, upstream.status, rawBody);
-      }
-      const parsed = bridgedGetPayloadSchema.safeParse(rawBody);
-      if (!parsed.success) {
-        return sendError(res, 404, 'QrChallengeNotFound', 'This QR sign-in challenge could not be found.');
-      }
-      return res.json({ challenge: normalizeChallenge(parsed.data.challenge) });
-    } catch {
-      return sendError(res, 404, 'QrChallengeNotFound', 'This QR sign-in challenge could not be found.');
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
-
-  async function forwardApproveToRegents(
-    req: Request,
-    res: Response,
-    payload: ApproveQrChallengeInput,
-    userId: string,
-  ) {
-    if (payload.decision === 'approve' && payload.biometricVerified !== true) {
-      return sendError(
-        res,
-        403,
-        'BiometricVerificationRequired',
-        'Confirm with Face ID or Touch ID before approving this sign-in.',
-      );
-    }
-
-    const targetUrl = resolveBridgeUrl(input.bridgeBaseUrl, '/api/v1/mobile/qr-auth/approve');
-    if (!targetUrl) {
-      return sendError(res, 404, 'QrChallengeNotFound', 'This QR sign-in challenge could not be found.');
-    }
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), BRIDGE_TIMEOUT_MS);
-    try {
-      const upstream = await fetcher(targetUrl.toString(), {
-        method: 'POST',
-        headers: buildBridgeHeaders(req, userId, true),
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      const rawBody = await upstream.json().catch(() => null);
-      if (!upstream.ok) {
-        return sendMappedBridgeError(res, upstream.status, rawBody);
-      }
-      const parsed = bridgedApprovePayloadSchema.safeParse(rawBody);
-      if (!parsed.success) {
-        return sendError(res, 502, 'BadGateway', 'Could not read QR sign-in confirmation from regents.sh.');
-      }
-      const linkedDevice = normalizeLinkedDevice(parsed.data.linkedDevice);
-      if (linkedDevice) {
-        await input.store.recordLinkedDevice(userId, linkedDevice).catch(() => undefined);
-      }
-      return res.json({
-        challenge: normalizeChallenge(parsed.data.challenge),
-        linkedDevice,
-      });
-    } catch {
-      return sendError(res, 503, 'ServiceUnavailable', 'Could not reach regents.sh to confirm this QR code.');
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
 
   router.post('/mobile/qr-auth/challenges', async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     const userId = currentUserId(req, res);
     if (!userId) {
       return;
+    }
+
+    const bridgeBaseUrl = resolveBridgeBaseUrl(input.bridgeBaseUrl);
+    if (bridgeBaseUrl) {
+      return sendError(
+        res,
+        410,
+        'QrAuthBridgeOwned',
+        'QR sign-in and device-link challenges are initiated by regents.sh (/api/v1/cloak/device-link/start).',
+      );
     }
 
     const parsed = createQrChallengeSchema.safeParse(req.body);
@@ -318,9 +267,55 @@ export function createQrAuthRoutes(input: {
       return sendError(res, 400, 'BadRequest', 'That QR challenge identifier is not valid.');
     }
 
+    const bridgeBaseUrl = resolveBridgeBaseUrl(input.bridgeBaseUrl);
+    if (bridgeBaseUrl) {
+      const isLegacyQr = useLegacyMobileQrBridge(parsedId.data, input.bridgeFetch);
+      const path = isLegacyQr
+        ? `/api/v1/mobile/qr-auth/${encodeURIComponent(parsedId.data)}`
+        : `/api/v1/cloak/device-link/${encodeURIComponent(parsedId.data)}`;
+
+      const upstream = await callBridge({
+        bridgeBaseUrl,
+        path,
+        method: 'GET',
+        headers: extractPrivyForwardHeaders(req, userId),
+        ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+        ...(input.bridgeFetch ? { bridgeFetch: input.bridgeFetch } : {}),
+      });
+
+      if (!upstream) {
+        return sendError(res, 502, 'QrAuthBridgeUnavailable', 'Unable to reach regents.sh to inspect this QR challenge.');
+      }
+      if (upstream.ok && upstream.body?.challenge) {
+        return res.json({ challenge: mapBridgeChallenge(upstream.body.challenge, parsedId.data) });
+      }
+      const upstreamCode = extractBridgeErrorCode(upstream.body);
+      if (upstream.status === 404 && upstreamCode === 'account_not_found') {
+        return sendError(
+          res,
+          404,
+          'AccountNotFound',
+          'No Regents account exists for this sign-in yet. Sign in on regents.sh first.',
+        );
+      }
+      if (upstream.status === 404) {
+        return sendError(res, 404, 'QrChallengeNotFound', 'This QR sign-in challenge could not be found.');
+      }
+      if (upstream.status === 401) {
+        return sendError(res, 401, 'Unauthorized', 'Sign in to inspect QR authentication challenges.');
+      }
+      if (upstream.status === 403) {
+        return sendError(res, 403, 'Forbidden', 'This QR sign-in challenge belongs to another account.');
+      }
+      if (upstream.status === 410 || upstreamCode === 'challenge_expired') {
+        return sendError(res, 410, 'QrChallengeExpired', 'This QR sign-in challenge expired. Scan a new QR code.');
+      }
+      return sendError(res, 502, 'QrAuthBridgeUnavailable', 'Unable to reach regents.sh to inspect this QR challenge.');
+    }
+
     const result = await input.store.getChallengeForUser(parsedId.data, userId);
     if (result.kind === 'not_found') {
-      return forwardGetToRegents(req, res, parsedId.data, userId);
+      return sendError(res, 404, 'QrChallengeNotFound', 'This QR sign-in challenge could not be found.');
     }
     if (result.kind === 'forbidden') {
       return sendError(res, 403, 'Forbidden', 'This QR sign-in challenge belongs to another account.');
@@ -346,6 +341,91 @@ export function createQrAuthRoutes(input: {
       );
     }
 
+    // Fail-closed biometric gate enforced locally before bridging OR touching local storage.
+    if (parsed.data.decision === 'approve' && parsed.data.biometricVerified !== true) {
+      return sendError(
+        res,
+        403,
+        'BiometricVerificationRequired',
+        'Confirm with Face ID or Touch ID before approving this sign-in.',
+      );
+    }
+
+    const bridgeBaseUrl = resolveBridgeBaseUrl(input.bridgeBaseUrl);
+    if (bridgeBaseUrl) {
+      const payload: ApproveQrChallengeInput = parsed.data;
+      const isLegacyQr = useLegacyMobileQrBridge(payload.challengeId, input.bridgeFetch);
+      const path = isLegacyQr
+        ? '/api/v1/mobile/qr-auth/approve'
+        : `/api/v1/cloak/device-link/${encodeURIComponent(payload.challengeId)}/decision`;
+      const body = isLegacyQr
+        ? payload
+        : {
+            decision: payload.decision,
+            biometricVerified: payload.biometricVerified,
+            ...(payload.deviceName ? { deviceName: payload.deviceName } : {}),
+          };
+
+      const upstream = await callBridge({
+        bridgeBaseUrl,
+        path,
+        method: 'POST',
+        headers: extractPrivyForwardHeaders(req, userId),
+        body,
+        ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+        ...(input.bridgeFetch ? { bridgeFetch: input.bridgeFetch } : {}),
+      });
+
+      if (!upstream) {
+        return sendError(res, 502, 'QrAuthBridgeUnavailable', 'Unable to reach regents.sh to record this QR decision.');
+      }
+      if (upstream.ok && upstream.body?.challenge) {
+        const linkedDevice = mapBridgeLinkedDevice(upstream.body.linkedDevice, payload.deviceName);
+        const localRecord = toLocalLinkedDeviceRecord(linkedDevice);
+        if (localRecord) {
+          await input.store.recordLinkedDevice(userId, localRecord).catch(() => undefined);
+        }
+        return res.json({
+          challenge: mapBridgeChallenge(upstream.body.challenge, payload.challengeId),
+          linkedDevice,
+        });
+      }
+
+      const upstreamCode = extractBridgeErrorCode(upstream.body);
+      if (upstream.status === 403 && upstreamCode === 'biometric_verification_required') {
+        return sendError(
+          res,
+          403,
+          'BiometricVerificationRequired',
+          'Confirm with Face ID or Touch ID before approving this sign-in.',
+        );
+      }
+      if (upstream.status === 403) {
+        return sendError(res, 403, 'Forbidden', 'This QR sign-in challenge belongs to another account.');
+      }
+      if (upstream.status === 404 && upstreamCode === 'account_not_found') {
+        return sendError(
+          res,
+          404,
+          'AccountNotFound',
+          'No Regents account exists for this sign-in yet. Sign in on regents.sh first.',
+        );
+      }
+      if (upstream.status === 404) {
+        return sendError(res, 404, 'QrChallengeNotFound', 'This QR sign-in challenge could not be found.');
+      }
+      if (upstream.status === 409 || upstreamCode === 'challenge_already_used') {
+        return sendError(res, 409, 'QrChallengeAlreadyUsed', 'This QR sign-in challenge has already been used.');
+      }
+      if (upstream.status === 410 || upstreamCode === 'challenge_expired') {
+        return sendError(res, 410, 'QrChallengeExpired', 'This QR sign-in challenge expired. Scan a new QR code.');
+      }
+      if (upstream.status === 401) {
+        return sendError(res, 401, 'Unauthorized', 'Sign in to approve QR authentication challenges.');
+      }
+      return sendError(res, 502, 'QrAuthBridgeUnavailable', 'Unable to reach regents.sh to record this QR decision.');
+    }
+
     const result = await input.store.decideChallenge(userId, parsed.data);
     switch (result.kind) {
       case 'biometric_required':
@@ -356,7 +436,7 @@ export function createQrAuthRoutes(input: {
           'Confirm with Face ID or Touch ID before approving this sign-in.',
         );
       case 'not_found':
-        return forwardApproveToRegents(req, res, parsed.data, userId);
+        return sendError(res, 404, 'QrChallengeNotFound', 'This QR sign-in challenge could not be found.');
       case 'forbidden':
         return sendError(res, 403, 'Forbidden', 'This QR sign-in challenge belongs to another account.');
       case 'already_used':

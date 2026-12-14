@@ -90,6 +90,14 @@ final class WalletStore {
     private(set) var isLoadingUnifiedActivity = false
     private(set) var paymentRequests: [MobilePaymentRequest] = []
     private(set) var requestsLoadState: RequestsLoadState = .idle
+    private(set) var unifiedInboxItems: [UnifiedInboxItem] = []
+    private(set) var inboxUnreadCount = 0
+    private(set) var desktopActiveAtKeyboard = false
+    private(set) var isRefreshingInbox = false
+    private(set) var machineDirectory: RegentsMachineDirectory?
+    private(set) var isRefreshingDirectory = false
+    private(set) var wakingMachineIDs: Set<String> = []
+    private(set) var lastMintedPasses: [String: MachinePassResponse] = [:]
     /// Payments broadcast for a request that the server has not answered yet, by their own user-operation hash.
     private(set) var pendingPaymentRequestSubmissions: [String: PaymentRequestLocalSubmission] = [:]
     private(set) var rampActivity: [RampTransaction] = []
@@ -120,6 +128,9 @@ final class WalletStore {
     var apiClient: RegentsAPIClient? { walletController?.makeAPIClient() }
     var allowsLiveActions: Bool { router?.allowsLiveActions ?? true }
     var waitingPaymentRequestCount: Int { paymentRequests.filter { $0.status == .waiting && !isPaymentRequestPendingOnChain(id: $0.id) }.count }
+    var pendingNonPaymentInboxCount: Int {
+        unifiedInboxItems.count { !$0.isSiwaPaymentRequest && $0.isPending() }
+    }
     func isPaymentRequestPendingOnChain(id: String) -> Bool { pendingPaymentRequestSubmissions.values.contains { $0.requestId == id } }
     /// The newest payment for the request still waiting on the server.
     func pendingPaymentRequestHash(for id: String) -> String? {
@@ -272,6 +283,12 @@ final class WalletStore {
                 agentsStore?.clearOnSignOut()
                 paymentRequests = []
                 pendingPaymentRequestSubmissions.removeAll()
+                unifiedInboxItems = []
+                inboxUnreadCount = 0
+                desktopActiveAtKeyboard = false
+                machineDirectory = nil
+                wakingMachineIDs = []
+                lastMintedPasses = [:]
                 accountSummary = nil
                 spendPolicies = []
                 unifiedActivity = []
@@ -325,6 +342,7 @@ final class WalletStore {
         state.pendingDeviceTokenHex = nil
         state.isReconcilingPaymentRequests = false
         state.rampRefreshID = nil; state.activeRampBrowser?.cancel(); agentsStore?.clearOnSignOut(); paymentRequests = []
+        unifiedInboxItems = []; inboxUnreadCount = 0; desktopActiveAtKeyboard = false; machineDirectory = nil; wakingMachineIDs = []; lastMintedPasses = [:]
         accountSummary = nil; spendPolicies = []; unifiedActivity = []; unifiedActivityNextCursor = nil; router?.clearPendingRoutingState()
         requestsLoadState = .idle; state.latestRequestsRefresh = nil; onSyncWidgets?()
         if let walletController {
@@ -349,16 +367,18 @@ final class WalletStore {
         _ = await (w, a, r)
 
         guard isSignedIn, hasVerifiedLiveSession, isOnline else { return }
-        // Tier 2 (secondary background): account summary, spend policies, ramps, unified activity.
+        // Tier 2 (secondary background): account summary, spend policies, ramps, unified activity, inbox & machine directory (read-only never-wake).
         // On Low Data Mode, skip automatic unified activity download until opened on demand.
         let fetchActivity = force || !currentPosture.isConstrained || unifiedActivity.isEmpty
         async let acct: Void = refreshAccountSummary()
         async let policies: Void = refreshSpendPolicies()
         async let ramps: Void = refreshRampActivity()
+        async let inbox: Void = refreshUnifiedInbox()
+        async let directory: Void = refreshMachineDirectory()
         async let activity: Void = {
             if fetchActivity { await self.refreshUnifiedActivity(reset: true) }
         }()
-        _ = await (acct, policies, ramps, activity)
+        _ = await (acct, policies, ramps, inbox, directory, activity)
         persistOfflineSnapshot()
     }
 
@@ -387,11 +407,107 @@ final class WalletStore {
         let epoch = state.sessionEpoch
         let refreshID = UUID(); state.accountRefreshID = refreshID
         isRefreshingAccount = true; defer { if state.accountRefreshID == refreshID { isRefreshingAccount = false } }
+        let privyIDToken = await walletController?.privyIdentityToken()
+        guard state.sessionEpoch == epoch, session == owner else { return }
+        // Best-effort persist iOS's Coinbase CDP Smart Account alongside Android Embedded EOA & Web wallets.
+        if let smart = owner.smartAccountAddress {
+            _ = try? await api.registerMobileWallet(
+                address: smart,
+                kind: .smartAccount,
+                label: "iOS Smart Account (CDP)",
+                platform: "ios",
+                chainId: Int(BaseChain.chainID),
+                privyIDToken: privyIDToken
+            )
+            guard state.sessionEpoch == epoch, session == owner else { return }
+        }
         do {
-            let fetched = try await api.fetchAccountSummary(walletAddress: owner.smartAccountAddress)
+            let fetched = try await api.fetchAccountSummary(
+                walletAddress: owner.smartAccountAddress,
+                walletKind: owner.smartAccountAddress != nil ? .smartAccount : nil,
+                privyIDToken: privyIDToken
+            )
             guard state.sessionEpoch == epoch, session == owner, state.accountRefreshID == refreshID else { return }
-            accountSummary = fetched; persistOfflineSnapshot()
+            accountSummary = fetched.reconcilingLocalSigner(
+                smartAccount: owner.smartAccountAddress,
+                ownerEOA: owner.ownerEOAAddress
+            )
+            persistOfflineSnapshot()
         } catch { Self.logger.debug("Account summary unavailable: \(error.localizedDescription, privacy: .public)") }
+    }
+
+    /// Strict never-wake read-only fetch of Privy-linked Cloak Desktops, Fly Cloud Sprites, and SIWA agents.
+    func refreshMachineDirectory() async {
+        guard allowsLiveActions, allowsExternalNetwork, isOnline, hasVerifiedLiveSession, let owner = session, let api = apiClient else { return }
+        guard !isRefreshingDirectory else { return }
+        let epoch = state.sessionEpoch
+        isRefreshingDirectory = true; defer { isRefreshingDirectory = false }
+        let privyIDToken = await walletController?.privyIdentityToken()
+        guard state.sessionEpoch == epoch, session == owner else { return }
+        do {
+            let directory = try await api.fetchDirectory(privyIDToken: privyIDToken)
+            guard state.sessionEpoch == epoch, session == owner else { return }
+            machineDirectory = directory
+            desktopActiveAtKeyboard = directory.desktopActiveAtKeyboard
+        } catch {
+            Self.logger.debug("Machine directory unavailable: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Explicit user-initiated machine pass request (`backgroundPoll: false`).
+    /// Never called automatically in background polls so sleeping Fly Sprites stay asleep until tapped.
+    func openMachinePass(machineId: String, targetKind: MachinePassTargetKind, currentStatus: String? = nil, backgroundPoll: Bool = false) async throws -> MachinePassResponse {
+        try requireExternalNetwork()
+        guard MachineDirectoryPolicy.canRequestPass(targetKind: targetKind, currentStatus: currentStatus, backgroundPoll: backgroundPoll) else {
+            throw RegentsAPIError.http(status: 409, code: "machine_asleep", message: "Sleeping cloud machine is not woken by background polls.")
+        }
+        let epoch = state.sessionEpoch
+        let api = try requireAPI()
+        let privyIDToken = await walletController?.privyIdentityToken()
+        guard state.sessionEpoch == epoch else { throw CancellationError() }
+        wakingMachineIDs.insert(machineId)
+        defer { wakingMachineIDs.remove(machineId) }
+        let pass = try await api.mintMachinePass(
+            machineId: machineId,
+            targetKind: targetKind,
+            backgroundPoll: backgroundPoll,
+            privyIDToken: privyIDToken
+        )
+        if state.sessionEpoch == epoch {
+            lastMintedPasses[machineId] = pass
+        }
+        return pass
+    }
+
+    func refreshUnifiedInbox() async {
+        guard allowsLiveActions, allowsExternalNetwork, isOnline, hasVerifiedLiveSession, let owner = session, let api = apiClient else { return }
+        guard !isRefreshingInbox else { return }
+        let epoch = state.sessionEpoch
+        isRefreshingInbox = true; defer { isRefreshingInbox = false }
+        let privyIDToken = await walletController?.privyIdentityToken()
+        guard state.sessionEpoch == epoch, session == owner else { return }
+        do {
+            let inbox = try await api.fetchInbox(limit: 50, privyIDToken: privyIDToken)
+            guard state.sessionEpoch == epoch, session == owner else { return }
+            unifiedInboxItems = inbox.items
+            inboxUnreadCount = inbox.unreadCount
+            desktopActiveAtKeyboard = inbox.desktopActiveAtKeyboard
+        } catch {
+            Self.logger.debug("Unified inbox unavailable: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func acknowledgeInboxItem(id: String, status: UnifiedInboxAckStatus) async throws {
+        let epoch = state.sessionEpoch
+        let api = try requireAPI()
+        let privyIDToken = await walletController?.privyIdentityToken()
+        guard state.sessionEpoch == epoch else { throw CancellationError() }
+        let updated = try await api.ackInboxItem(id: id, status: status, privyIDToken: privyIDToken)
+        guard state.sessionEpoch == epoch else { return }
+        if let idx = unifiedInboxItems.firstIndex(where: { $0.id == updated.id }) {
+            unifiedInboxItems[idx] = updated
+        }
+        inboxUnreadCount = unifiedInboxItems.count(where: { $0.isPending() })
     }
     func refreshSpendPolicies() async {
         guard allowsLiveActions, allowsExternalNetwork, isOnline, hasVerifiedLiveSession, let owner = session, let api = apiClient else { return }
@@ -596,7 +712,8 @@ final class WalletStore {
     }
     func loadQRAuthChallenge(_ auth: RegentsAuthQR, allowsLiveActions: Bool) async throws -> RegentQRSignInChallenge {
         if allowsLiveActions {
-            return try await requireAPI().fetchQRAuthChallenge(challengeID: auth.challengeID)
+            let privyIDToken = await walletController?.privyIdentityToken()
+            return try await requireAPI().fetchQRAuthChallenge(challengeID: auth.challengeID, privyIDToken: privyIDToken)
         }
         return RegentQRSignInChallenge(challengeId: auth.challengeID, target: auth.target == .cloakMac ? .cloakMac : .regentsWeb,
             origin: auth.originHost, deviceName: auth.deviceName, locationHint: auth.locationHint,
@@ -604,12 +721,14 @@ final class WalletStore {
     }
     func approveQRSignIn(challenge: RegentQRSignInChallenge, biometricVerified: Bool) async throws -> QRAuthApproveResponse? {
         guard allowsLiveActions else { return nil }
-        let res = try await requireAPI().submitQRAuthDecision(challengeID: challenge.challengeId, decision: .approve, deviceName: UIDevice.current.name, biometricVerified: biometricVerified)
-        await refreshAccountSummary(); router?.showToast("Approved sign-in for \(challenge.origin)."); return res
+        let privyIDToken = await walletController?.privyIdentityToken()
+        let res = try await requireAPI().submitQRAuthDecision(challengeID: challenge.challengeId, decision: .approve, deviceName: UIDevice.current.name, biometricVerified: biometricVerified, privyIDToken: privyIDToken)
+        await refreshAccountSummary(); await refreshMachineDirectory(); router?.showToast("Approved sign-in for \(challenge.origin)."); return res
     }
     func denyQRSignIn(challenge: RegentQRSignInChallenge) async throws {
         guard allowsLiveActions else { return }
-        _ = try await requireAPI().submitQRAuthDecision(challengeID: challenge.challengeId, decision: .deny, deviceName: UIDevice.current.name, biometricVerified: false)
+        let privyIDToken = await walletController?.privyIdentityToken()
+        _ = try await requireAPI().submitQRAuthDecision(challengeID: challenge.challengeId, decision: .deny, deviceName: UIDevice.current.name, biometricVerified: false, privyIDToken: privyIDToken)
         router?.showToast("Denied sign-in for \(challenge.origin).")
     }
     func registerDeviceToken(_ tokenData: Data) { state.pendingDeviceTokenHex = tokenData.map { String(format: "%02x", $0) }.joined(); Task { await flushPendingPushToken() } }

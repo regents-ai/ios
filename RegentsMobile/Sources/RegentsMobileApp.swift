@@ -145,7 +145,7 @@ struct RootTabView: View {
     }
 
     private var requestsBadgeText: String? {
-        let count = wallet.waitingPaymentRequestCount
+        let count = wallet.waitingPaymentRequestCount + wallet.pendingNonPaymentInboxCount + cloak.pendingApprovals.count { $0.status == .pending && !$0.isExpired() }
         guard count > 0 else { return nil }
         return count > 99 ? "99+" : "\(count)"
     }
