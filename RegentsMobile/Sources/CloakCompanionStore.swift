@@ -23,6 +23,8 @@ final class CloakCompanionStore {
     var darkbloomMonitor: CloakDarkbloomMonitor? { transport.controlStatus?.darkbloom }
     var darkbloomTelemetryHistory: [DarkbloomTelemetrySample] { transport.darkbloomTelemetryHistory }
     var pendingApprovals: [CloakRemoteApprovalRequest] { transport.pendingApprovals }
+    var lastLockdownDeliveryState: CloakRemoteCommandDeliveryState? { transport.lastLockdownDeliveryState }
+    var lastLockdownNotice: String? { transport.lastLockdownNotice }
     var remoteModels: [CloakMeshModel] { transport.remoteModels }
     var isLoadingRemoteModels: Bool { transport.isLoadingRemoteModels }
     var isRefreshing: Bool { transport.isRefreshing }
@@ -61,6 +63,7 @@ final class CloakCompanionStore {
     func setTaskmarketWorker(action: String? = nil, autoAccept: Bool? = nil) async throws -> CloakRemoteControlStatus { try await transport.setTaskmarketWorker(action: action, autoAccept: autoAccept) }
     func performTaskmarketTaskAction(taskID: String, action: String) async throws -> CloakRemoteControlStatus { try await transport.performTaskmarketTaskAction(taskID: taskID, action: action) }
     func fetchTaskmarketTasks(limit: Int = 25, cursor: String? = nil) async throws -> CloakTaskmarketTasksPage { try await transport.fetchTaskmarketTasks(limit: limit, cursor: cursor) }
+    func fetchApproval(id: UUID) async throws -> CloakRemoteApprovalRequest { try await transport.fetchApproval(id: id) }
     func fetchPendingApprovals() async throws -> [CloakRemoteApprovalRequest] { try await transport.fetchPendingApprovals() }
     func lockDesktopToLocalOnly() async throws -> CloakRemoteControlStatus { try await transport.lockDesktopToLocalOnly() }
     func refreshGuardianStatus() async { hasGuardianBundle = await CloakCompanionKeychain.hasStoredGuardianBundleOffMain() }

@@ -853,14 +853,27 @@ final class CloakCompanionTransport {
         return page
     }
 
+    private(set) var lastLockdownDeliveryState: CloakRemoteCommandDeliveryState?
+    private(set) var lastLockdownNotice: String?
+
     func lockDesktopToLocalOnly() async throws -> CloakRemoteControlStatus {
         let epoch = pairingEpoch
         controlGeneration &+= 1
         let gen = controlGeneration
-        let st: CloakRemoteControlStatus = try await requestJSON(method: "POST", path: "control/security-profile", body: CloakControlSecurityProfileRequest(securityProfile: CloakSecurityProfile.localOnly.rawValue), verifySignature: true)
-        try st.validateRedaction()
-        applyControlStatus(st, epoch: epoch, generation: gen)
-        return st
+        lastLockdownDeliveryState = .sent
+        lastLockdownNotice = "Sending Local-only lockdown request to paired desktop…"
+        do {
+            let st: CloakRemoteControlStatus = try await requestJSON(method: "POST", path: "control/security-profile", body: CloakControlSecurityProfileRequest(securityProfile: CloakSecurityProfile.localOnly.rawValue), verifySignature: true)
+            try st.validateRedaction()
+            applyControlStatus(st, epoch: epoch, generation: gen)
+            lastLockdownDeliveryState = .executed
+            lastLockdownNotice = "Desktop confirmed Local-only lockdown."
+            return st
+        } catch {
+            lastLockdownDeliveryState = .unreachablePendingConnectivity
+            lastLockdownNotice = "Lockdown not confirmed — desktop is unreachable or asleep. Immediate execution cannot be guaranteed until connectivity returns."
+            throw error
+        }
     }
 
     private func applyControlStatus(_ status: CloakRemoteControlStatus, epoch: UInt64, generation: UInt64) {
@@ -901,6 +914,16 @@ final class CloakCompanionTransport {
             lastWalletsSummaryWasAuthenticatedTLS = authenticatedTransport
         }
         return s
+    }
+
+    /// Direct authenticated pull for a single bound proposal after a minimal-info push wakeup.
+    func fetchApproval(id: UUID) async throws -> CloakRemoteApprovalRequest {
+        let req: CloakRemoteApprovalRequest = try await requestJSON(
+            method: "GET",
+            path: "approvals/\(id.uuidString.lowercased())",
+            verifySignature: true
+        )
+        return req
     }
 
     func fetchPendingApprovals() async throws -> [CloakRemoteApprovalRequest] {

@@ -620,6 +620,108 @@ public struct CloakApprovalPrivacyMetadata: Codable, Sendable, Equatable, Hashab
     }
 }
 
+public enum CloakApprovalStage: String, CaseIterable, Codable, Sendable, Equatable {
+    case claimOrFund, finalPublish, execute, configure
+}
+
+public enum CloakDeviceGrantScope: String, CaseIterable, Codable, Sendable, Equatable {
+    case approvalsSign = "approvals:sign"
+    case controlLockdown = "control:lockdown"
+    case workMonitor = "work:monitor"
+    case chatMesh = "chat:mesh"
+    case guardianBackup = "guardian:backup"
+}
+
+public enum CloakRemoteCommandDeliveryState: String, CaseIterable, Codable, Sendable, Equatable {
+    case queuedLocally = "queued_locally"
+    case sent
+    case delivered
+    case acknowledged
+    case executed
+    case unreachablePendingConnectivity = "unreachable_pending_connectivity"
+    case expired
+    case rejectedEpochDrift = "rejected_epoch_drift"
+}
+
+/// Minimal-info wakeup payload carried over APNs/FCM. Structurally excludes amounts,
+/// destinations, titles, prompts, and provider names; mobile pulls full details directly from Desktop.
+public struct CloakMinimalPushWakeupPayload: Codable, Sendable, Equatable {
+    public let type: String
+    public let deviceFingerprint: String
+    public let proposalId: UUID
+    public let urgency: String
+
+    public init(type: String = "cloak_proposal_pending", deviceFingerprint: String, proposalId: UUID, urgency: String = "normal") {
+        self.type = type
+        self.deviceFingerprint = deviceFingerprint
+        self.proposalId = proposalId
+        self.urgency = urgency
+    }
+}
+
+/// Exact-effect RFC 8785 JCS approval binding shared 1:1 with Rust `approval_contract::ApprovalBindingV3`,
+/// Go `handoff/companion.go`, and Android `CloakApprovalBindingV3`.
+public struct CloakApprovalBindingV3: Codable, Sendable, Equatable {
+    public let schemaVersion: UInt32
+    public let approvalId: String
+    public let operationKind: String
+    public let stage: CloakApprovalStage
+    public let destination: String
+    public let artifactOrArgsSha256: String
+    public let maxCostMicroUsd: UInt64
+    public let currency: String
+    public let expiresAtRfc3339: String
+    public let policyEpoch: UInt64
+    public let postureHash: String
+    public let challengeNonce: String
+    public let approvingPrincipalId: String
+    public let approvingDeviceId: String
+
+    public init(
+        schemaVersion: UInt32 = 3,
+        approvalId: String,
+        operationKind: String,
+        stage: CloakApprovalStage,
+        destination: String,
+        artifactOrArgsSha256: String,
+        maxCostMicroUsd: UInt64,
+        currency: String,
+        expiresAtRfc3339: String,
+        policyEpoch: UInt64,
+        postureHash: String,
+        challengeNonce: String,
+        approvingPrincipalId: String,
+        approvingDeviceId: String
+    ) {
+        self.schemaVersion = schemaVersion
+        self.approvalId = approvalId.lowercased()
+        self.operationKind = operationKind
+        self.stage = stage
+        self.destination = destination
+        self.artifactOrArgsSha256 = artifactOrArgsSha256
+        self.maxCostMicroUsd = maxCostMicroUsd
+        self.currency = currency
+        self.expiresAtRfc3339 = expiresAtRfc3339
+        self.policyEpoch = policyEpoch
+        self.postureHash = postureHash
+        self.challengeNonce = challengeNonce
+        self.approvingPrincipalId = approvingPrincipalId
+        self.approvingDeviceId = approvingDeviceId
+    }
+
+    public func canonicalJCSData() throws -> Data {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try enc.encode(self)
+    }
+
+    public func canonicalSHA256() throws -> String {
+        let bytes = try canonicalJCSData()
+        let hex = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return "sha256:\(hex)"
+    }
+}
+
 public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
     public let kind: CloakRemoteApprovalKind
@@ -628,19 +730,34 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
     public let destinationRail, destinationAddress: String?
     public let status: CloakRemoteApprovalStatus
     public let privacyMetadata: CloakApprovalPrivacyMetadata?
+    public let schemaVersion: UInt32?
+    public let stage: CloakApprovalStage?
+    public let artifactOrArgsSha256: String?
+    public let currency: String?
+    public let policyEpoch: UInt64?
+    public let postureHash: String?
+    public let approvingPrincipalId: String?
 
     public init(
         id: UUID, kind: CloakRemoteApprovalKind, title: String, summary: String, amountMicroUSD: UInt64,
         formattedAmount: String, sourceRail: String, destinationRail: String? = nil, destinationAddress: String? = nil,
         reason: String, deviceName: String, status: CloakRemoteApprovalStatus = .pending,
         createdAt: String, expiresAt: String, challengeNonce: String,
-        privacyMetadata: CloakApprovalPrivacyMetadata? = nil
+        privacyMetadata: CloakApprovalPrivacyMetadata? = nil,
+        schemaVersion: UInt32? = nil, stage: CloakApprovalStage? = nil,
+        artifactOrArgsSha256: String? = nil, currency: String? = nil,
+        policyEpoch: UInt64? = nil, postureHash: String? = nil,
+        approvingPrincipalId: String? = nil
     ) {
         self.id = id; self.kind = kind; self.title = title; self.summary = summary; self.amountMicroUSD = amountMicroUSD
         self.formattedAmount = formattedAmount; self.sourceRail = sourceRail; self.destinationRail = destinationRail
         self.destinationAddress = destinationAddress; self.reason = reason; self.deviceName = deviceName
         self.status = status; self.createdAt = createdAt; self.expiresAt = expiresAt; self.challengeNonce = challengeNonce
         self.privacyMetadata = privacyMetadata
+        self.schemaVersion = schemaVersion; self.stage = stage
+        self.artifactOrArgsSha256 = artifactOrArgsSha256; self.currency = currency
+        self.policyEpoch = policyEpoch; self.postureHash = postureHash
+        self.approvingPrincipalId = approvingPrincipalId
     }
 
     public var amountUSDC: BaseUSDC { BaseUSDC(microUnits: amountMicroUSD) }
@@ -709,14 +826,52 @@ public struct CloakRemoteApprovalDecisionRequest: Codable, Sendable, Equatable {
     public let challengeNonce, decidedByDevice: String
     public let biometricVerified: Bool
     public let signature, note: String?
+    public let signaturePayloadVersion: Int?
+    public let approvingDeviceId: String?
+    public let expectedPolicyEpoch: UInt64?
 
-    public init(decision: CloakRemoteApprovalDecision, challengeNonce: String, biometricVerified: Bool, decidedByDevice: String, signature: String? = nil, note: String? = nil) throws {
+    public init(
+        decision: CloakRemoteApprovalDecision,
+        challengeNonce: String,
+        biometricVerified: Bool,
+        decidedByDevice: String,
+        signature: String? = nil,
+        note: String? = nil,
+        signaturePayloadVersion: Int? = nil,
+        approvingDeviceId: String? = nil,
+        expectedPolicyEpoch: UInt64? = nil
+    ) throws {
         if decision == .approved && !biometricVerified { throw CloakCompanionValidationError.biometricVerificationRequired }
         guard !challengeNonce.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw CloakCompanionValidationError.invalidPairingPayload("Missing approval challenge nonce.")
         }
         self.decision = decision; self.challengeNonce = challengeNonce; self.biometricVerified = biometricVerified
         self.decidedByDevice = decidedByDevice; self.signature = signature; self.note = note
+        self.signaturePayloadVersion = signaturePayloadVersion
+        self.approvingDeviceId = approvingDeviceId
+        self.expectedPolicyEpoch = expectedPolicyEpoch
+    }
+
+    public static func canonicalSigningPayloadV3(binding: CloakApprovalBindingV3, decision: CloakRemoteApprovalDecision) throws -> Data {
+        var payload = Data("v3|\(decision.rawValue)|".utf8)
+        payload.append(try binding.canonicalJCSData())
+        return payload
+    }
+
+    public static func signV3(binding: CloakApprovalBindingV3, decision: CloakRemoteApprovalDecision, using key: P256.Signing.PrivateKey) throws -> String {
+        let sig = try key.signature(for: try canonicalSigningPayloadV3(binding: binding, decision: decision))
+        return CloakCompanionProtocol.approvalSignaturePrefix + sig.derRepresentation.base64EncodedString()
+    }
+
+    public static func verifyV3Signature(_ signature: String?, binding: CloakApprovalBindingV3, decision: CloakRemoteApprovalDecision, publicKey: P256.Signing.PublicKey) -> Bool {
+        guard var raw = signature?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return false }
+        if raw.hasPrefix(CloakCompanionProtocol.approvalSignaturePrefix) {
+            raw = String(raw.dropFirst(CloakCompanionProtocol.approvalSignaturePrefix.count))
+        }
+        guard let der = Data(base64Encoded: raw),
+              let ecdsa = try? P256.Signing.ECDSASignature(derRepresentation: der),
+              let payload = try? canonicalSigningPayloadV3(binding: binding, decision: decision) else { return false }
+        return publicKey.isValidSignature(ecdsa, for: payload)
     }
 
     public static func canonicalSigningPayload(approvalID: UUID, challengeNonce: String, decision: CloakRemoteApprovalDecision) -> Data {
@@ -744,9 +899,19 @@ public struct CloakRemoteApprovalDecisionResponse: Codable, Sendable, Equatable 
     public let status: CloakRemoteApprovalStatus
     public let decidedAt: String
     public let biometricVerified: Bool
+    public let deliveryState: CloakRemoteCommandDeliveryState?
+    public let policyEpoch: UInt64?
 
-    public init(id: UUID, status: CloakRemoteApprovalStatus, decidedAt: String, biometricVerified: Bool) {
+    public init(
+        id: UUID,
+        status: CloakRemoteApprovalStatus,
+        decidedAt: String,
+        biometricVerified: Bool,
+        deliveryState: CloakRemoteCommandDeliveryState? = nil,
+        policyEpoch: UInt64? = nil
+    ) {
         self.id = id; self.status = status; self.decidedAt = decidedAt; self.biometricVerified = biometricVerified
+        self.deliveryState = deliveryState; self.policyEpoch = policyEpoch
     }
 }
 

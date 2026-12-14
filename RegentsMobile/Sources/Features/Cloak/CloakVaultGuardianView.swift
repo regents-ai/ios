@@ -126,7 +126,7 @@ struct CloakVaultGuardianView: View {
                 Button { Task { await verifyStoredShard() } } label: {
                     HStack(spacing: RegentSpacing.xs) {
                         if activeOp == .verifying { ProgressView().tint(Color.regentChrome) } else { Image(systemName: RegentBiometricGate.hardwareSymbol).font(.regentIconMedium) }
-                        Text(storedBundle == nil ? "Unlock & Verify Shard" : "Verify Integrity Now")
+                        Text(storedBundle == nil ? "Rehearse Restore & Verify Shard" : "Rehearse Restore Check Again")
                     }
                 }.buttonStyle(RegentSecondaryButtonStyle()).disabled(isBusy)
 
@@ -168,7 +168,9 @@ struct CloakVaultGuardianView: View {
             Text("Hardware posture").regentEyebrowStyle(13)
             guaranteeRow(symbol: "lock.iphone", title: "Device-only Keychain", detail: "Stored with WhenUnlockedThisDeviceOnly — never synced to iCloud or backups.")
             RegentDivider(tone: .border)
-            guaranteeRow(symbol: "checkmark.shield.fill", title: "HMAC + SHA-256 verified", detail: "Authenticated in transit and verified against the canonical envelope checksum before saving.")
+            guaranteeRow(symbol: "checkmark.shield.fill", title: "HMAC + SHA-256 verified", detail: "Authenticated in transit and verified against the canonical envelope checksum before saving. Restore rehearsal checks Keychain unlock and shard integrity without modifying desktop keys.")
+            RegentDivider(tone: .border)
+            guaranteeRow(symbol: "network", title: "Honest Tailscale & LAN boundary", detail: "LAN stays local; Tailscale encrypts payloads end-to-end but uses a hosted coordination plane and possible DERP relays. Remote desktop inference is network egress, not on-device Local only.")
         }.regentCard()
     }
 

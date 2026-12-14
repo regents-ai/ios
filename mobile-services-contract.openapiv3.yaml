@@ -96,6 +96,42 @@ paths:
           description: Order request allowance exceeded.
         '503':
           description: The service is unavailable.
+  /api/v1/cloak/push-wakeup:
+    x-regent-status: candidate
+    post:
+      operationId: sendMinimalCloakProposalWakeup
+      summary: Send a minimal-info push wakeup so Regents Mobile pulls an ApprovalBindingV3 proposal directly from Desktop.
+      description: |
+        Opt-in only under All modes (`privateCloud`). Strictly forbids amounts, destinations,
+        titles, prompts, or provider names on APNs/FCM push servers (`additionalProperties: false`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [type, deviceFingerprint, proposalId, urgency]
+              properties:
+                type:
+                  type: string
+                  enum: [cloak_proposal_pending]
+                deviceFingerprint:
+                  type: string
+                  pattern: '^[0-9a-f]{16}$'
+                proposalId:
+                  type: string
+                  format: uuid
+                urgency:
+                  type: string
+                  enum: [normal, urgent]
+      responses:
+        '202':
+          description: Minimal wakeup accepted for delivery; does not confirm desktop execution.
+        '400':
+          description: Rejected because unknown or sensitive fields were included.
+        '403':
+          description: Push wakeup disabled by device policy.
 components:
   securitySchemes:
     PrivyAccess:
