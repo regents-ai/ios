@@ -42,6 +42,16 @@ final class AgentsStore {
         }
     }
 
+    func techtreeUpliftOrders(session: SignedInWalletSession?, walletController: RegentsWalletController?, allowsLiveActions: Bool) -> TechtreeUpliftOrders {
+        let account = allowsLiveActions ? session?.privyUserID : nil
+        let host = Bundle.main.object(forInfoDictionaryKey: "RegentsWritingOrderHost") as? String
+        let site = host.flatMap(WritingModelOrders.Site.init(rawValue:)) ?? .production
+        return .regents(site: site) { [walletController] in
+            if let walletController, let account { return try await walletController.writingOrderTokens(for: account) }
+            throw RegentsAPIError.unauthenticated
+        }
+    }
+
     func refreshAgents(silentOnConnectivity: Bool = false) async {
         guard wallet?.isExternalNetworkAllowed == true,
               networkMonitor?.posture.isOnline ?? true,

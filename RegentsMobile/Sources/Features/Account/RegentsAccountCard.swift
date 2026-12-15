@@ -152,6 +152,23 @@ struct RegentsAccountDetailSheet: View {
     var onScanQR: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.regentChapter) private var chapter
+    @Environment(WalletStore.self) private var wallet
+    @Environment(AgentsStore.self) private var agentsStore
+    @Environment(NavigationRouter.self) private var router
+
+    @State private var upliftOrders: [TechtreeUpliftOrder] = []
+    @State private var isLoadingUpliftOrders = false
+    @State private var upliftError: String?
+    @State private var downloadingOrderId: String?
+    @State private var downloadedPackages: [String: TechtreeUpliftDownloadedPackage] = [:]
+
+    private var upliftService: TechtreeUpliftOrders {
+        agentsStore.techtreeUpliftOrders(
+            session: wallet.session,
+            walletController: wallet.walletController,
+            allowsLiveActions: router.allowsLiveActions
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -207,6 +224,93 @@ struct RegentsAccountDetailSheet: View {
                     }
                 }
 
+                RegentSection {
+                    if isLoadingUpliftOrders && upliftOrders.isEmpty {
+                        HStack(spacing: RegentSpacing.sm) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading Techtree deliveries…")
+                                .font(.regentBody(14, relativeTo: .subheadline))
+                                .foregroundStyle(Color.regentTextMuted)
+                        }
+                    } else if upliftOrders.isEmpty {
+                        Text(upliftError ?? "No Base x402 or Tempo MPP Skill uplift orders yet.")
+                            .font(.regentBody(14, relativeTo: .subheadline))
+                            .foregroundStyle(Color.regentTextMuted)
+                    } else {
+                        ForEach(upliftOrders) { order in
+                            VStack(alignment: .leading, spacing: RegentSpacing.xs) {
+                                HStack(alignment: .firstTextBaseline, spacing: RegentSpacing.xs) {
+                                    Text(order.title)
+                                        .font(.regentSemiBold(15, relativeTo: .callout))
+                                        .foregroundStyle(Color.regentChrome)
+                                        .lineLimit(2)
+                                    Spacer(minLength: RegentSpacing.xs)
+                                    Text(order.paymentRailLabel)
+                                        .font(.regentMono(11, relativeTo: .caption2))
+                                        .foregroundStyle(chapter.key)
+                                }
+                                Text(order.statusSummary)
+                                    .font(.regentBody(12, relativeTo: .caption))
+                                    .foregroundStyle(Color.regentTextMuted)
+
+                                if let saved = downloadedPackages[order.id] {
+                                    HStack(spacing: RegentSpacing.sm) {
+                                        ShareLink(item: saved.fileURL) {
+                                            Label("Save / Share .tar.gz", systemImage: "square.and.arrow.up")
+                                                .font(.regentSemiBold(13, relativeTo: .footnote))
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(chapter.key)
+                                        Text("SHA-256 \(saved.sha256.prefix(12))…")
+                                            .font(.regentMono(11, relativeTo: .caption2))
+                                            .foregroundStyle(Color.regentSuccess)
+                                    }
+                                    .padding(.top, RegentSpacing.xxxs)
+                                } else if order.packageReady {
+                                    Button {
+                                        Task { await downloadUpliftPackage(order) }
+                                    } label: {
+                                        if downloadingOrderId == order.id {
+                                            HStack(spacing: RegentSpacing.xs) {
+                                                ProgressView().controlSize(.small)
+                                                Text("Verifying & downloading…")
+                                                    .font(.regentSemiBold(13, relativeTo: .footnote))
+                                            }
+                                        } else {
+                                            Label("Download .tar.gz", systemImage: "arrow.down.circle")
+                                                .font(.regentSemiBold(13, relativeTo: .footnote))
+                                        }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(chapter.key)
+                                    .disabled(downloadingOrderId != nil)
+                                    .padding(.top, RegentSpacing.xxxs)
+                                }
+                            }
+                            .padding(.vertical, RegentSpacing.xxs)
+                        }
+                    }
+
+                    if let upliftError, !upliftOrders.isEmpty {
+                        Text(upliftError)
+                            .font(.regentBody(12, relativeTo: .caption))
+                            .foregroundStyle(Color.regentError)
+                    }
+                } header: {
+                    HStack {
+                        Text("Techtree Uplift Deliveries (\(upliftOrders.count))")
+                        Spacer()
+                        Button {
+                            Task { await loadUpliftOrders() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.regentIconSmallMedium)
+                        }
+                        .disabled(isLoadingUpliftOrders)
+                        .accessibilityLabel("Refresh Techtree uplift deliveries")
+                    }
+                }
+
                 if let onScanQR {
                     RegentSection {
                         Button { dismiss(); onScanQR() } label: { Label("Sign in on regents.sh or Cloak Desktop", systemImage: "qrcode.viewfinder") }
@@ -215,10 +319,39 @@ struct RegentsAccountDetailSheet: View {
                 }
             }
             .regentGroupedList(.plain).navigationTitle("Regents Account").navigationBarTitleDisplayMode(.inline)
+            .task { await loadUpliftOrders() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { RegentHelpButton(topic: .accountCard) }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }.regentSheet(detents: [.medium, .large])
+    }
+
+    private func loadUpliftOrders() async {
+        guard wallet.isExternalNetworkAllowed, router.allowsLiveActions else { return }
+        isLoadingUpliftOrders = true
+        upliftError = nil
+        defer { isLoadingUpliftOrders = false }
+        do {
+            upliftOrders = try await upliftService.list()
+        } catch {
+            upliftError = error.localizedDescription
+        }
+    }
+
+    private func downloadUpliftPackage(_ order: TechtreeUpliftOrder) async {
+        downloadingOrderId = order.id
+        upliftError = nil
+        defer { downloadingOrderId = nil }
+        do {
+            let saved = try await upliftService.downloadPackage(
+                orderId: order.id,
+                expectedSha256: order.packageSha256,
+                preferredFilename: order.packageFilename
+            )
+            downloadedPackages[order.id] = saved
+        } catch {
+            upliftError = error.localizedDescription
+        }
     }
 }
