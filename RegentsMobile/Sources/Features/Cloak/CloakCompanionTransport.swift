@@ -475,6 +475,11 @@ final class CloakCompanionTransport {
     func handleAllowedConnectionsChanged(_ policy: AllowedConnectionsPolicy) {
         guard policy == .localOnly else { return }
         aztecGeneration &+= 1
+        approvalsGeneration &+= 1
+        aztecHandoffs = []
+        aztecHandoffSnapshot = nil
+        isLoadingAztecHandoffs = false
+        pendingApprovals.removeAll { $0.kind.isAztecZkTlsAction }
         let tasks = activeTailscaleStreamTasks.values
         activeTailscaleStreamTasks.removeAll()
         for task in tasks { task.cancel() }
@@ -798,7 +803,21 @@ final class CloakCompanionTransport {
         sessionDelegate.setExpectedSPKIPin(nil)
         lastWalletsSummaryWasAuthenticatedTLS = false
         CloakCompanionKeychain.deletePairedEndpointAsync()
-        pairedMac = nil; walletsSummary = nil; controlStatus = nil; darkbloomTelemetryHistory = []; pendingApprovals = []; remoteModels = []; agentHomeSnapshot = nil; desktopAllowances = nil; aztecHandoffs = []; aztecHandoffSnapshot = nil; isLoadingAztecHandoffs = false; lastLockdownDeliveryState = nil; lastLockdownNotice = nil; activeRoute = .offline; lastError = nil
+        pairedMac = nil
+        walletsSummary = nil
+        controlStatus = nil
+        darkbloomTelemetryHistory = []
+        pendingApprovals = []
+        remoteModels = []
+        agentHomeSnapshot = nil
+        desktopAllowances = nil
+        aztecHandoffs = []
+        aztecHandoffSnapshot = nil
+        isLoadingAztecHandoffs = false
+        lastLockdownDeliveryState = nil
+        lastLockdownNotice = nil
+        activeRoute = .offline
+        lastError = nil
         onDisconnected?()
     }
 
@@ -1376,21 +1395,45 @@ final class CloakCompanionTransport {
             path: "approvals/\(id.uuidString.lowercased())",
             verifySignature: true
         )
+        if req.kind.isAztecZkTlsAction,
+           !CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: allowedConnectionsProvider()) {
+            throw CloakCompanionTransportError.forbidden(CloakAztecHandoffPolicy.localOnlyBlockedMessage)
+        }
         return req
+    }
+
+    /// Pulls a bound Aztec/zkTLS approval only when outbound desktop handoffs are allowed (blocks before network under `.localOnly`).
+    func fetchAztecApproval(id: UUID) async throws -> CloakRemoteApprovalRequest {
+        guard CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: allowedConnectionsProvider()) else {
+            throw CloakCompanionTransportError.forbidden(CloakAztecHandoffPolicy.localOnlyBlockedMessage)
+        }
+        return try await fetchApproval(id: id)
     }
 
     func fetchPendingApprovals() async throws -> [CloakRemoteApprovalRequest] {
         let epoch = pairingEpoch
         let gen = approvalsGeneration
         let res: CloakPendingApprovalsResponse = try await requestJSON(method: "GET", path: "approvals/pending", verifySignatureIfPresent: true)
-        let active = res.approvals.filter { $0.status == .pending && !$0.isExpired() }
+        let allowAztec = CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: allowedConnectionsProvider())
+        let active = res.approvals.filter { req in
+            req.status == .pending && !req.isExpired() && (allowAztec || !req.kind.isAztecZkTlsAction)
+        }
         if pairingEpoch == epoch && approvalsGeneration == gen {
             pendingApprovals = active
         }
         return active
     }
 
-    func submitApprovalDecision(id: UUID, decision: CloakRemoteApprovalDecisionRequest) async throws -> CloakRemoteApprovalDecisionResponse {
+    func submitApprovalDecision(
+        id: UUID,
+        decision: CloakRemoteApprovalDecisionRequest,
+        kind: CloakRemoteApprovalKind? = nil
+    ) async throws -> CloakRemoteApprovalDecisionResponse {
+        let isAztec = kind?.isAztecZkTlsAction == true
+            || pendingApprovals.first(where: { $0.id == id })?.kind.isAztecZkTlsAction == true
+        if isAztec, !CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: allowedConnectionsProvider()) {
+            throw CloakCompanionTransportError.forbidden(CloakAztecHandoffPolicy.localOnlyBlockedMessage)
+        }
         let epoch = pairingEpoch
         approvalsGeneration &+= 1
         let res: CloakRemoteApprovalDecisionResponse = try await requestJSON(method: "POST", path: "approvals/\(id.uuidString)/decision", body: decision)

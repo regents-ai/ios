@@ -996,10 +996,24 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
     public func isExpired(at now: Date = Date()) -> Bool { status == .expired || (expiresAtDate.map { $0 <= now } ?? true) }
     public var destinationShortDisplay: String? { destinationAddress.map { EVMAddress($0)?.shortDisplay ?? $0 } }
 
+    private var normalizedCurrencyCode: String {
+        currency?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? "USD"
+    }
+
     /// Canonical display amount derived from `amountMicroUSD` when non-zero, preventing
     /// spoofed `formattedAmount` labels from contradicting the numeric amount.
     public var verifiedDisplayAmount: String {
+        let code = normalizedCurrencyCode
         if amountMicroUSD > 0 {
+            let numericPart = amountUSDC.formattedUSD.hasPrefix("$")
+                ? String(amountUSDC.formattedUSD.dropFirst())
+                : amountUSDC.formattedUSD
+            if code == "EUR" {
+                return "€\(numericPart) EUR"
+            }
+            if code == "GBP" {
+                return "£\(numericPart) GBP"
+            }
             let trimmed = formattedAmount.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.localizedCaseInsensitiveContains("OUSD") {
                 return "\(amountUSDC.formattedUSD) OUSD"
@@ -1010,22 +1024,95 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
             return amountUSDC.formattedUSD
         }
         let trimmed = formattedAmount.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "$0.00" : trimmed
+        if !trimmed.isEmpty { return trimmed }
+        switch code {
+        case "EUR": return "€0.00 EUR"
+        case "GBP": return "£0.00 GBP"
+        default: return "$0.00"
+        }
     }
 
-    /// Non-nil when the server-formatted label contradicts `amountMicroUSD`.
+    /// Non-nil when the server-formatted label contradicts `amountMicroUSD` or uses a mismatched/unparseable currency format.
     public var amountMismatchWarning: String? {
         guard amountMicroUSD > 0 else { return nil }
-        let stripped = formattedAmount
+        let code = normalizedCurrencyCode
+        let trimmed = formattedAmount.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if code == "EUR" || code == "GBP" {
+            let disallowedTokens: [String] = code == "EUR"
+                ? ["$", "£", "USD", "USDC", "OUSD", "GBP"]
+                : ["$", "€", "USD", "USDC", "OUSD", "EUR"]
+            if disallowedTokens.contains(where: { trimmed.localizedCaseInsensitiveContains($0) }) {
+                return "Reported display label (\(formattedAmount)) did not match the currency (\(code))."
+            }
+            let symbol = code == "EUR" ? "€" : "£"
+            let rawNum = trimmed
+                .replacingOccurrences(of: symbol, with: "")
+                .replacingOccurrences(of: code, with: "", options: .caseInsensitive)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let normalized = Self.normalizeDisplayDecimal(rawNum),
+                  let parsed = BaseUSDC.parse(normalized, allowZero: true) else {
+                return "Reported display label (\(formattedAmount)) could not be verified against the numeric amount (\(verifiedDisplayAmount))."
+            }
+            guard parsed == amountUSDC else {
+                return "Reported display label (\(formattedAmount)) did not match the numeric amount (\(verifiedDisplayAmount))."
+            }
+            return nil
+        }
+
+        if kind.isAztecZkTlsAction,
+           ["€", "£", "EUR", "GBP"].contains(where: { trimmed.localizedCaseInsensitiveContains($0) }) {
+            return "Reported display label (\(formattedAmount)) did not match the currency (\(code))."
+        }
+
+        let stripped = trimmed
             .replacingOccurrences(of: "$", with: "")
-            .replacingOccurrences(of: ",", with: "")
             .replacingOccurrences(of: "USDC", with: "", options: .caseInsensitive)
             .replacingOccurrences(of: "OUSD", with: "", options: .caseInsensitive)
             .replacingOccurrences(of: "USD", with: "", options: .caseInsensitive)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !stripped.isEmpty, let parsed = BaseUSDC.parse(stripped, allowZero: true) else { return nil }
+        guard let normalized = Self.normalizeDisplayDecimal(stripped) else {
+            if kind.isAztecZkTlsAction {
+                return "Reported display label (\(formattedAmount)) could not be verified against the numeric amount (\(verifiedDisplayAmount))."
+            }
+            return nil
+        }
+        guard let parsed = BaseUSDC.parse(normalized, allowZero: true) else {
+            if kind.isAztecZkTlsAction {
+                return "Reported display label (\(formattedAmount)) could not be verified against the numeric amount (\(verifiedDisplayAmount))."
+            }
+            return nil
+        }
         guard parsed != amountUSDC else { return nil }
         return "Reported display label (\(formattedAmount)) did not match the numeric amount (\(verifiedDisplayAmount))."
+    }
+
+    private static let strictDisplayThousandsRegex = try! NSRegularExpression(
+        pattern: #"^[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]{1,6})?$"#
+    )
+
+    private static func normalizeDisplayDecimal(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !trimmed.contains(",") {
+            return trimmed
+        }
+        if !trimmed.contains(".") {
+            let parts = trimmed.split(separator: ",", omittingEmptySubsequences: false)
+            if parts.count == 2,
+               !parts[0].isEmpty,
+               (1...2).contains(parts[1].count),
+               parts[0].utf8.allSatisfy({ (0x30...0x39).contains($0) }),
+               parts[1].utf8.allSatisfy({ (0x30...0x39).contains($0) }) {
+                return "\(parts[0]).\(parts[1])"
+            }
+        }
+        let ns = trimmed as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        guard strictDisplayThousandsRegex.firstMatch(in: trimmed, options: [], range: range) != nil else {
+            return nil
+        }
+        return trimmed.replacingOccurrences(of: ",", with: "")
     }
 
     /// Fail-closed mobile guardrails: blocks approving unrecognized kinds, mismatched display amounts,

@@ -77,6 +77,7 @@ final class CloakCompanionStore {
     func performTaskmarketTaskAction(taskID: String, action: String) async throws -> CloakRemoteControlStatus { try await transport.performTaskmarketTaskAction(taskID: taskID, action: action) }
     func fetchTaskmarketTasks(limit: Int = 25, cursor: String? = nil) async throws -> CloakTaskmarketTasksPage { try await transport.fetchTaskmarketTasks(limit: limit, cursor: cursor) }
     func fetchApproval(id: UUID) async throws -> CloakRemoteApprovalRequest { try await transport.fetchApproval(id: id) }
+    func fetchAztecApproval(id: UUID) async throws -> CloakRemoteApprovalRequest { try await transport.fetchAztecApproval(id: id) }
     func fetchPendingApprovals() async throws -> [CloakRemoteApprovalRequest] { try await transport.fetchPendingApprovals() }
     func lockDesktopToLocalOnly() async throws -> CloakRemoteControlStatus { try await transport.lockDesktopToLocalOnly() }
     func triggerStrictOfflineSession() async throws -> CloakRemoteControlStatus { try await transport.triggerStrictOfflineSession() }

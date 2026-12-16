@@ -54,7 +54,13 @@ struct RegentApprovalSheet: View {
     private var isActionLocked: Bool { signing > 0 || isDenying || isDismissingAfterConfirm }
 
     private var cloakSafetyBlock: String? {
-        if case .cloakRemote(let r) = target { return r.safetyBlockReason }
+        if case .cloakRemote(let r) = target {
+            if let baseBlock = r.safetyBlockReason { return baseBlock }
+            if r.kind.isAztecZkTlsAction,
+               !CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: preferences.allowedConnections) {
+                return CloakAztecHandoffPolicy.localOnlyBlockedMessage
+            }
+        }
         return nil
     }
 
@@ -72,8 +78,15 @@ struct RegentApprovalSheet: View {
     private var canAct: Bool {
         switch target {
         case .qrSignIn(let c): !isExpired && c.status == .pending && approvalState == .ready && !isActionLocked
-        case .cloakRemote(let r): !isExpired && r.safetyBlockReason == nil && cloak.isPairedAndConfirmed && (!requiresClearSignAck || clearSignRiskAcknowledged)
+        case .cloakRemote: !isExpired && cloakSafetyBlock == nil && cloak.isPairedAndConfirmed && (!requiresClearSignAck || clearSignRiskAcknowledged)
         }
+    }
+
+    private var isAztecLocalOnlyBlocked: Bool {
+        if case .cloakRemote(let r) = target, r.kind.isAztecZkTlsAction {
+            return !CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: preferences.allowedConnections)
+        }
+        return false
     }
 
     var body: some View {
@@ -571,7 +584,7 @@ struct RegentApprovalSheet: View {
                                          isDisabled: !canAct, phase: slidePhase) { Task { await perform(approve: true) } }
                 if target.isCloak {
                     RegentHoldToConfirmButton(title: "Hold to Reject on Desktop", holdingTitle: "Keep Holding to Reject…", symbol: "xmark.circle",
-                                              isWorking: isDenying, isDisabled: expired || !cloak.isPairedAndConfirmed) { Task { await perform(approve: false) } }
+                                              isWorking: isDenying, isDisabled: expired || !cloak.isPairedAndConfirmed || isAztecLocalOnlyBlocked) { Task { await perform(approve: false) } }
                 } else {
                     Button { Task { await perform(approve: false) } } label: {
                         HStack(spacing: RegentSpacing.xs) { if isDenying { ProgressView().controlSize(.small).tint(Color.regentChrome) }; Text(isDenying ? "Denying…" : "Deny Sign-In") }
@@ -615,7 +628,7 @@ struct RegentApprovalSheet: View {
                     RegentHapticEngine.shared.playCancelSnapBack()
                     return
                 }
-                if let block = r.safetyBlockReason {
+                if let block = cloakSafetyBlock {
                     errorMessage = block
                     RegentHapticEngine.shared.playCancelSnapBack()
                     return
@@ -633,6 +646,12 @@ struct RegentApprovalSheet: View {
                     RegentHapticEngine.shared.playCancelSnapBack()
                     return
                 }
+                if r.kind.isAztecZkTlsAction,
+                   !CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: preferences.allowedConnections) {
+                    errorMessage = CloakAztecHandoffPolicy.localOnlyBlockedMessage
+                    RegentHapticEngine.shared.playCancelSnapBack()
+                    return
+                }
                 let decisionReq = try buildCloakDecisionRequest(
                     for: r,
                     decision: .approved,
@@ -641,7 +660,7 @@ struct RegentApprovalSheet: View {
                     deviceName: deviceName,
                     validatedV3Binding: prevalidatedV3Binding
                 )
-                _ = try await cloak.transport.submitApprovalDecision(id: r.id, decision: decisionReq)
+                _ = try await cloak.transport.submitApprovalDecision(id: r.id, decision: decisionReq, kind: r.kind)
                 isDismissingAfterConfirm = true
                 approvalState = .approved
                 RegentHapticEngine.shared.playTransactionConfirmed()
@@ -650,6 +669,12 @@ struct RegentApprovalSheet: View {
                 isDismissingAfterConfirm = false
                 dismiss()
             case (.cloakRemote(let r), false):
+                if r.kind.isAztecZkTlsAction,
+                   !CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: preferences.allowedConnections) {
+                    errorMessage = CloakAztecHandoffPolicy.localOnlyBlockedMessage
+                    RegentHapticEngine.shared.playCancelSnapBack()
+                    return
+                }
                 let deviceName = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 let prevalidatedV3Binding: CloakApprovalBindingV3? = if r.schemaVersion == 3 {
                     try r.validatedApprovalBindingV3(approvingDeviceId: deviceName, requireSafetyClear: false)
@@ -664,7 +689,7 @@ struct RegentApprovalSheet: View {
                     deviceName: deviceName,
                     validatedV3Binding: prevalidatedV3Binding
                 )
-                _ = try await cloak.transport.submitApprovalDecision(id: r.id, decision: decisionReq)
+                _ = try await cloak.transport.submitApprovalDecision(id: r.id, decision: decisionReq, kind: r.kind)
                 approvalState = .denied
                 RegentHapticEngine.shared.playPrivacyToggle()
                 onResolved?()

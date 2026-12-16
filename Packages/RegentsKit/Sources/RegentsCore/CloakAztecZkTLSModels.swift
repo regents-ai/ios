@@ -158,37 +158,60 @@ public enum CloakAztecFiatCurrency: String, Codable, Sendable, Equatable, Hashab
             : "\(symbol)\(formattedMajor).\(paddedMinor)"
     }
 
-    /// Parses a decimal string (e.g. "25", "25.5", "25.50") into exact minor units within Desktop bounds (`100...500_000`).
+    /// Parses a decimal string (e.g. "25", "25.5", "25,50", "1,250.50") into exact minor units within Desktop bounds (`100...500_000`).
+    /// Safely interprets European decimal commas (`25,50` -> 25.50, `12,5` -> 12.50) and only strips
+    /// thousands commas matching strict US grouping (`^[1-9]\d{0,2}(,\d{3})+(\.\d{1,2})?$`), rejecting ambiguous forms.
     public static func parseMajorToMinor(
         _ raw: String,
         minMinor: UInt64 = CloakAztecProtocol.minPreviewFiatMinorUnits,
         maxMinor: UInt64 = CloakAztecProtocol.maxPreviewFiatMinorUnits
     ) -> UInt64? {
-        let trimmed = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: "")
-            .replacingOccurrences(of: "€", with: "")
-            .replacingOccurrences(of: "$", with: "")
-            .replacingOccurrences(of: "£", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.hasPrefix("-"), !trimmed.hasPrefix("+") else { return nil }
-        let parts = trimmed.split(separator: ".", maxSplits: 2, omittingEmptySubsequences: false)
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for symbol in ["€", "$", "£"] {
+            if cleaned.hasPrefix(symbol) {
+                cleaned = String(cleaned.dropFirst(symbol.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                break
+            }
+        }
+        guard !cleaned.isEmpty, !cleaned.hasPrefix("-"), !cleaned.hasPrefix("+") else { return nil }
+
+        let normalized: String
+        if cleaned.contains(",") {
+            if !cleaned.contains(".") {
+                let commaParts = cleaned.split(separator: ",", omittingEmptySubsequences: false)
+                if commaParts.count == 2,
+                   !commaParts[0].isEmpty,
+                   (1...2).contains(commaParts[1].count),
+                   commaParts[0].utf8.allSatisfy({ (0x30...0x39).contains($0) }),
+                   commaParts[1].utf8.allSatisfy({ (0x30...0x39).contains($0) }) {
+                    // Single European decimal comma (e.g. "25,50" or "12,5").
+                    normalized = "\(commaParts[0]).\(commaParts[1])"
+                } else if Self.matchesStrictThousandsGrouping(cleaned) {
+                    normalized = cleaned.replacingOccurrences(of: ",", with: "")
+                } else {
+                    return nil
+                }
+            } else if Self.matchesStrictThousandsGrouping(cleaned) {
+                normalized = cleaned.replacingOccurrences(of: ",", with: "")
+            } else {
+                return nil
+            }
+        } else {
+            normalized = cleaned
+        }
+
+        let parts = normalized.split(separator: ".", maxSplits: 2, omittingEmptySubsequences: false)
         guard parts.count <= 2 else { return nil }
         let wholeStr = String(parts[0])
         let fracStr = parts.count == 2 ? String(parts[1]) : ""
-        guard !wholeStr.isEmpty || !fracStr.isEmpty,
+        guard !wholeStr.isEmpty,
+              !(parts.count == 2 && fracStr.isEmpty),
               fracStr.count <= 2,
               wholeStr.utf8.allSatisfy({ (0x30...0x39).contains($0) }),
               fracStr.utf8.allSatisfy({ (0x30...0x39).contains($0) }) else {
             return nil
         }
-        let whole: UInt64
-        if wholeStr.isEmpty {
-            whole = 0
-        } else {
-            guard let parsed = UInt64(wholeStr) else { return nil }
-            whole = parsed
-        }
+        guard let whole = UInt64(wholeStr) else { return nil }
         let paddedFrac = fracStr + String(repeating: "0", count: 2 - fracStr.count)
         guard let frac = UInt64(paddedFrac) else { return nil }
         let (scaled, mulOverflow) = whole.multipliedReportingOverflow(by: 100)
@@ -196,6 +219,16 @@ public enum CloakAztecFiatCurrency: String, Codable, Sendable, Equatable, Hashab
         let (total, addOverflow) = scaled.addingReportingOverflow(frac)
         guard !addOverflow, total >= minMinor, total <= maxMinor else { return nil }
         return total
+    }
+
+    private static let strictThousandsRegex = try! NSRegularExpression(
+        pattern: #"^[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?$"#
+    )
+
+    private static func matchesStrictThousandsGrouping(_ text: String) -> Bool {
+        let ns = text as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        return strictThousandsRegex.firstMatch(in: text, options: [], range: range) != nil
     }
 }
 
@@ -865,6 +898,15 @@ public struct CloakAztecHandoffSession: Codable, Identifiable, Sendable, Equatab
     public let errorMessage: String?
     public let isLocalSimulation: Bool
 
+    enum CodingKeys: String, CodingKey {
+        case sessionId, status, action, network, isPreviewNetwork, fiatRail
+        case revolutRevtag, revolutPayUrl, expectedAmountDisplay, fiatCurrency, fiatAmountMinor
+        case targetAsset, zkTlsScheme, notaryLabel, intentHash, recipientCommitment
+        case aztecRecipientShort, qrUrl, torRouted, localProofVerified
+        case proofCommitment, nullifierHash, approvalId, noteCommitment, txHash
+        case memoTag, revision, createdAt, expiresAt, updatedAt, errorMessage
+    }
+
     public init(
         sessionId: String,
         status: CloakAztecHandoffStatus,
@@ -967,7 +1009,8 @@ public struct CloakAztecHandoffSession: Codable, Identifiable, Sendable, Equatab
         expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt)?.trimmedOrNil ?? ""
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)?.trimmedOrNil
         errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage)?.trimmedOrNil
-        isLocalSimulation = try c.decodeIfPresent(Bool.self, forKey: .isLocalSimulation) ?? false
+        // Never allow untrusted wire JSON to hijack a live desktop session into local simulation mode.
+        isLocalSimulation = false
     }
 
     public var parsedNetwork: CloakAztecNetwork { CloakAztecNetwork.parse(network) }
@@ -1124,6 +1167,11 @@ public struct CloakAztecHandoffListResponse: Codable, Sendable, Equatable {
     }
 
     public func validateRedaction() throws {
+        guard isPreviewNetwork, CloakAztecNetwork.parse(network).isPreviewSafe else {
+            throw CloakCompanionValidationError.invalidPairingPayload(
+                "Blocked non-preview Aztec network (\(network)). Only Sandbox and Testnet are supported."
+            )
+        }
         try CloakBankingPIIGuard.validateClean(network, field: "network")
         for session in handoffs {
             try session.validateRedaction()

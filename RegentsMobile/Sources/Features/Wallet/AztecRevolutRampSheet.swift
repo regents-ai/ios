@@ -142,9 +142,12 @@ struct AztecRevolutRampSheet: View {
         }
         .onChange(of: preferences.allowedConnections) { _, next in
             if next == .localOnly {
-                flowGeneration &+= 1
-                isWorking = false
-                isRefreshingList = false
+                teardownRemoteSessionState(reason: CloakAztecHandoffPolicy.localOnlyBlockedMessage)
+            }
+        }
+        .onChange(of: cloak.isPairedAndConfirmed) { _, isPaired in
+            if !isPaired {
+                teardownRemoteSessionState(reason: "Cloak Desktop disconnected. Re-pair to resume remote handoffs.")
             }
         }
         .fileImporter(
@@ -538,8 +541,18 @@ struct AztecRevolutRampSheet: View {
                 .regentCard(padding: RegentSpacing.md)
 
                 VStack(spacing: RegentSpacing.compact) {
-                    if let revolutURL = session.validatedRevolutPayURL, !session.isLocalSimulation {
+                    let canOpenExternalRevolut = !session.isLocalSimulation
+                        && !isLocalOnlyBlocked
+                        && session.isPreviewNetwork
+                        && session.parsedNetwork.isPreviewSafe
+                    if let revolutURL = session.validatedRevolutPayURL, canOpenExternalRevolut {
                         Button {
+                            guard !isLocalOnlyBlocked,
+                                  session.isPreviewNetwork,
+                                  session.parsedNetwork.isPreviewSafe else {
+                                errorMessage = CloakAztecHandoffPolicy.localOnlyBlockedMessage
+                                return
+                            }
                             openURL(revolutURL)
                             RegentHapticEngine.shared.playPrivacyToggle()
                             withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
@@ -561,7 +574,7 @@ struct AztecRevolutRampSheet: View {
                              ? "Continue to Local zkTLS Proof"
                              : "I Sent Payment · Continue to Proof")
                     }
-                    .buttonStyle(session.isLocalSimulation || session.validatedRevolutPayURL == nil
+                    .buttonStyle(session.isLocalSimulation || session.validatedRevolutPayURL == nil || !canOpenExternalRevolut
                                  ? AnyButtonStyle(RegentPrimaryButtonStyle())
                                  : AnyButtonStyle(RegentSecondaryButtonStyle()))
                 }
@@ -859,7 +872,7 @@ struct AztecRevolutRampSheet: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .regentCard(padding: RegentSpacing.cardInset)
-                } else if let req = verifiedProofRequest, !session.status.isTerminal {
+                } else if let req = verifiedProofRequest, req.sessionId == session.sessionId, !session.status.isTerminal {
                     Button {
                         Task { await submitVerifiedProofToDesktop(req) }
                     } label: {
@@ -1167,6 +1180,10 @@ struct AztecRevolutRampSheet: View {
     private func submitVerifiedProofToDesktop(_ request: CloakAztecSubmitProofRequest) async {
         errorMessage = nil
         statusBanner = nil
+        guard activeSession?.sessionId == request.sessionId else {
+            errorMessage = "Verified proof does not match the active handoff session. Re-verify the proof for this session."
+            return
+        }
         guard canUseLiveDesktopRail else {
             errorMessage = isLocalOnlyBlocked
                 ? CloakAztecHandoffPolicy.localOnlyBlockedMessage
@@ -1196,6 +1213,12 @@ struct AztecRevolutRampSheet: View {
     }
 
     private func openFaceIDApproval(approvalId: UUID, generationOverride: UInt64? = nil) async {
+        guard !isLocalOnlyBlocked, canUseLiveDesktopRail else {
+            errorMessage = isLocalOnlyBlocked
+                ? CloakAztecHandoffPolicy.localOnlyBlockedMessage
+                : "Pair Cloak Desktop before opening Face ID approval."
+            return
+        }
         let gen: UInt64
         if let override = generationOverride {
             gen = override
@@ -1206,8 +1229,8 @@ struct AztecRevolutRampSheet: View {
         }
         defer { if generationOverride == nil && flowGeneration == gen { isWorking = false } }
         do {
-            let approval = try await cloak.fetchApproval(id: approvalId)
-            guard flowGeneration == gen else { return }
+            let approval = try await cloak.fetchAztecApproval(id: approvalId)
+            guard flowGeneration == gen, !isLocalOnlyBlocked else { return }
             pendingApprovalSheet = approval
         } catch {
             guard flowGeneration == gen else { return }
@@ -1263,6 +1286,15 @@ struct AztecRevolutRampSheet: View {
     }
 
     private func resumeExistingSession(_ session: CloakAztecHandoffSession) {
+        let isSwitchingSession = activeSession?.sessionId != session.sessionId
+        flowGeneration &+= 1
+        isWorking = false
+        if isSwitchingSession {
+            proofInputJSON = ""
+            verifiedProofRequest = nil
+            verificationReport = nil
+            pendingApprovalSheet = nil
+        }
         activeSession = session
         selectedNetwork = session.parsedNetwork
         selectedAction = session.action
@@ -1281,6 +1313,24 @@ struct AztecRevolutRampSheet: View {
         }
         withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
             step = targetStep
+        }
+    }
+
+    private func teardownRemoteSessionState(reason: String) {
+        flowGeneration &+= 1
+        isWorking = false
+        isRefreshingList = false
+        pendingApprovalSheet = nil
+        if let session = activeSession, !session.isLocalSimulation {
+            activeSession = nil
+            proofInputJSON = ""
+            verifiedProofRequest = nil
+            verificationReport = nil
+            statusBanner = nil
+            errorMessage = reason
+            withAnimation(RegentMotion.animation(RegentMotion.standard, reduceMotion: reduceMotion)) {
+                step = .prepare
+            }
         }
     }
 

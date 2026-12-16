@@ -81,7 +81,7 @@ struct CloakAztecZkTLSTests {
         }
     }
 
-    @Test("Exact integer fiat parser enforces Desktop preview bounds without floating-point drift")
+    @Test("Exact integer fiat parser handles EU decimal commas, strict thousands, and rejects ambiguous forms")
     func fiatMinorUnitParsingAndFormatting() {
         #expect(CloakAztecFiatCurrency.parseMajorToMinor("25") == 2_500)
         #expect(CloakAztecFiatCurrency.parseMajorToMinor("25.5") == 2_550)
@@ -89,11 +89,27 @@ struct CloakAztecZkTLSTests {
         #expect(CloakAztecFiatCurrency.parseMajorToMinor("1.00") == 100)
         #expect(CloakAztecFiatCurrency.parseMajorToMinor("5000.00") == 500_000)
 
+        // European decimal commas must never be stripped into 10x/100x overcharges.
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("25,50") == 2_550)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("€25,50") == 2_550)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("12,5") == 1_250)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("1,250.50") == 125_050)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("1,250") == 125_000)
+
         #expect(CloakAztecFiatCurrency.parseMajorToMinor("0") == nil)
         #expect(CloakAztecFiatCurrency.parseMajorToMinor("0.99") == nil)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("0,99") == nil)
         #expect(CloakAztecFiatCurrency.parseMajorToMinor("5000.01") == nil)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("5,000.01") == nil)
         #expect(CloakAztecFiatCurrency.parseMajorToMinor("-10.00") == nil)
         #expect(CloakAztecFiatCurrency.parseMajorToMinor("12.345") == nil)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("1,2345") == nil)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("1,25,00") == nil)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("12,34.50") == nil)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("1.250,50") == nil)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("01,250") == nil)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor("25,") == nil)
+        #expect(CloakAztecFiatCurrency.parseMajorToMinor(",50") == nil)
         #expect(CloakAztecFiatCurrency.parseMajorToMinor("NaN") == nil)
 
         #expect(CloakAztecFiatCurrency.eur.formatMinor(2_505) == "€25.05 EUR")
@@ -201,7 +217,8 @@ struct CloakAztecZkTLSTests {
           "revision": 4,
           "createdAt": "2026-12-16T08:00:00Z",
           "expiresAt": "2026-12-16T08:15:00Z",
-          "updatedAt": "2026-12-16T08:05:00Z"
+          "updatedAt": "2026-12-16T08:05:00Z",
+          "isLocalSimulation": true
         }
         """
         let session = try RegentsJSON.decode(CloakAztecHandoffSession.self, from: Data(json.utf8))
@@ -209,7 +226,22 @@ struct CloakAztecZkTLSTests {
         #expect(session.revision == 4)
         #expect(session.txHash == Self.sampleTxHash)
         #expect(session.validatedRevolutPayURL?.absoluteString == "https://revolut.me/regents_sandbox")
+        // Untrusted wire JSON must never hijack a desktop session into local simulation mode.
+        #expect(session.isLocalSimulation == false)
         try session.validateRedaction()
+
+        // Top-level handoff list response must enforce preview network safety even with empty handoffs.
+        let mainnetList = CloakAztecHandoffListResponse(
+            handoffs: [],
+            network: "aztec-mainnet",
+            isPreviewNetwork: false,
+            pxeReady: true,
+            torPosture: .connected,
+            revolutRailEnabled: true
+        )
+        #expect(throws: CloakCompanionValidationError.self) {
+            try mainnetList.validateRedaction()
+        }
     }
 
     @Test("Local zkTLS proof verifier checks payload SHA-256, public signals, and blocks base64-smuggled banking PII")
@@ -441,5 +473,95 @@ struct CloakAztecZkTLSTests {
         // Local-Only policy guard blocks desktop handoff actions.
         #expect(!CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: .localOnly))
         #expect(CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: .cloudAllowed))
+    }
+
+    @Test("EUR and GBP remote approvals format matching fiat symbols and block spoofed or unparseable display labels")
+    func eurAndGbpApprovalDisplayAndMismatchGuards() throws {
+        let artifactDigest = try CloakAztecProtocol.canonicalApprovalArtifactSha256(
+            action: .fund,
+            intentHash: Self.sampleIntentHash,
+            network: .sandbox,
+            nullifierHash: Self.sampleNullifierHash,
+            proofCommitment: Self.sampleProofCommitment,
+            sessionId: Self.sampleSessionID,
+            targetAsset: .oxdai
+        )
+        let validMeta = CloakApprovalAztecZkTlsMetadata(
+            network: "aztec-sandbox",
+            isPreviewNetwork: true,
+            fiatRail: "revolut",
+            fiatAmountDisplay: "€25.00 EUR",
+            zkTlsScheme: "zktls_tlsnotary_v1",
+            notaryLabel: "TLSNotary Local Verifier",
+            proofCommitment: Self.sampleProofCommitment,
+            nullifierHash: Self.sampleNullifierHash,
+            aztecRecipientShort: "0x1a2b..fe01",
+            torRouted: true,
+            localProofVerified: true
+        )
+
+        func makeFiatApproval(currency: String, amountMicro: UInt64, formatted: String) -> CloakRemoteApprovalRequest {
+            CloakRemoteApprovalRequest(
+                id: UUID(uuidString: "A1100000-0000-0000-0000-000000000099")!,
+                kind: .aztecZkTlsFund,
+                title: "Aztec Revolut Deposit",
+                summary: "Deposit into shielded OXDAI on Aztec Sandbox.",
+                amountMicroUSD: amountMicro,
+                formattedAmount: formatted,
+                sourceRail: "revolut",
+                destinationRail: "aztec",
+                destinationAddress: "0x1a2b..fe01",
+                reason: "User-initiated Revolut zkTLS shielded deposit",
+                deviceName: "Mac Studio",
+                createdAt: "2026-12-16T08:00:00Z",
+                expiresAt: "2026-12-16T08:10:00Z",
+                challengeNonce: "nonce-eur-001",
+                aztecZkTlsMetadata: validMeta,
+                schemaVersion: 3,
+                stage: .claimOrFund,
+                artifactOrArgsSha256: artifactDigest,
+                currency: currency,
+                policyEpoch: 7,
+                postureHash: Self.samplePostureHash,
+                approvingPrincipalId: "owner-1"
+            )
+        }
+
+        // Valid EUR approval (dot and EU comma formatting)
+        let validEUR = makeFiatApproval(currency: "EUR", amountMicro: 25_000_000, formatted: "€25.00 EUR")
+        #expect(validEUR.verifiedDisplayAmount == "€25.00 EUR")
+        #expect(validEUR.amountMismatchWarning == nil)
+        #expect(validEUR.safetyBlockReason == nil)
+
+        let validEUComma = makeFiatApproval(currency: "EUR", amountMicro: 25_500_000, formatted: "€25,50 EUR")
+        #expect(validEUComma.verifiedDisplayAmount == "€25.50 EUR")
+        #expect(validEUComma.amountMismatchWarning == nil)
+        #expect(validEUComma.safetyBlockReason == nil)
+
+        // Valid GBP approval
+        let validGBP = makeFiatApproval(currency: "GBP", amountMicro: 12_500_000, formatted: "£12.50 GBP")
+        #expect(validGBP.verifiedDisplayAmount == "£12.50 GBP")
+        #expect(validGBP.amountMismatchWarning == nil)
+        #expect(validGBP.safetyBlockReason == nil)
+
+        // Spoofed EUR numeric mismatch (1000x overcharge attempt) MUST block
+        let spoofedEUR = makeFiatApproval(currency: "EUR", amountMicro: 5_000_000_000, formatted: "€5.00 EUR")
+        #expect(spoofedEUR.amountMismatchWarning != nil)
+        #expect(spoofedEUR.safetyBlockReason?.contains("Blocked:") == true)
+
+        // Unparseable EUR display label MUST block (never fail open)
+        let unparseableEUR = makeFiatApproval(currency: "EUR", amountMicro: 5_000_000, formatted: "€five EUR")
+        #expect(unparseableEUR.amountMismatchWarning != nil)
+        #expect(unparseableEUR.safetyBlockReason?.contains("Blocked:") == true)
+
+        // Mismatched currency symbol/code MUST block
+        let wrongSymbol = makeFiatApproval(currency: "EUR", amountMicro: 25_000_000, formatted: "$25.00 USD")
+        #expect(wrongSymbol.amountMismatchWarning != nil)
+        #expect(wrongSymbol.safetyBlockReason?.contains("Blocked:") == true)
+
+        // Spoofed GBP numeric mismatch MUST block
+        let spoofedGBP = makeFiatApproval(currency: "GBP", amountMicro: 99_000_000, formatted: "£9.90 GBP")
+        #expect(spoofedGBP.amountMismatchWarning != nil)
+        #expect(spoofedGBP.safetyBlockReason?.contains("Blocked:") == true)
     }
 }
