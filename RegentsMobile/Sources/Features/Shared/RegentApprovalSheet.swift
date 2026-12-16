@@ -62,6 +62,8 @@ struct RegentApprovalSheet: View {
         if case .cloakRemote(let r) = target {
             return r.clearSignMetadata?.requiresExplicitRiskAck == true
                 || r.tripwireMetadata?.requiresExplicitRiskAck == true
+                || r.aztecZkTlsMetadata?.requiresExplicitRiskAck == true
+                || r.kind.isAztecZkTlsAction
                 || r.kind == .secretTripwire
         }
         return false
@@ -79,7 +81,10 @@ struct RegentApprovalSheet: View {
             ScrollView {
                 VStack(spacing: RegentSpacing.section) {
                     headerSection(expired: isExpired)
-                    if case .cloakRemote(let r) = target, r.kind.isPrivateMoneyRail || r.privacyMetadata != nil {
+                    if case .cloakRemote(let r) = target, let az = r.aztecZkTlsMetadata {
+                        aztecZkTlsCard(r, meta: az)
+                    }
+                    if case .cloakRemote(let r) = target, (r.kind.isPrivateMoneyRail && !r.kind.isAztecZkTlsAction) || r.privacyMetadata != nil {
                         privateMoneyCard(r)
                     }
                     if case .cloakRemote(let r) = target, let cs = r.clearSignMetadata {
@@ -99,6 +104,10 @@ struct RegentApprovalSheet: View {
                     detailsCard(expired: isExpired)
                     if let block = cloakSafetyBlock {
                         calloutRow("hand.raised.shield.fill", color: .regentError, text: block, card: true)
+                    } else if case .cloakRemote(let r) = target, r.kind.isAztecZkTlsAction {
+                        calloutRow("lock.shield.fill", color: .regentSuccess,
+                                   text: "Hardware \(RegentBiometricGate.hardwareLabel) co-signs only this single-use Aztec zkTLS proof commitment at PolicyEpoch #\(r.policyEpoch ?? 0). Revolut credentials and Aztec spending keys never leave their respective devices.",
+                                   card: false)
                     } else if case .cloakRemote(let r) = target, r.kind.isPrivateMoneyRail {
                         calloutRow("lock.shield.fill", color: .regentSuccess,
                                    text: "Hardware \(RegentBiometricGate.hardwareLabel) co-signs only this single-use private-money intent. Shielded notes and spending keys never leave Cloak Desktop.",
@@ -237,6 +246,61 @@ struct RegentApprovalSheet: View {
     private func nonEmpty(_ s: String?) -> String? {
         guard let v = s?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return nil }
         return v
+    }
+
+    private func aztecZkTlsCard(_ r: CloakRemoteApprovalRequest, meta: CloakApprovalAztecZkTlsMetadata) -> some View {
+        VStack(alignment: .leading, spacing: RegentSpacing.sm) {
+            HStack(spacing: RegentSpacing.xs) {
+                Text("Aztec · Revolut zkTLS").regentEyebrowStyle(13)
+                Spacer(minLength: 0)
+                Text(meta.parsedNetwork.label)
+                    .font(.regentMono(11, relativeTo: .caption2))
+                    .foregroundStyle(r.safetyBlockReason != nil ? Color.regentError : Color.regentTextMuted)
+            }
+            calloutRow(
+                "testtube.2",
+                color: meta.isPreviewNetwork ? .regentWarning : .regentError,
+                text: meta.isPreviewNetwork
+                    ? "Preview network (\(meta.parsedNetwork.label)): proof verified locally before reaching Cloak Desktop. No live mainnet funds."
+                    : "Blocked non-preview network. Mainnet zkTLS approvals are disabled.",
+                card: false
+            )
+            ForEach(meta.warnings, id: \.self) { warn in
+                calloutRow("exclamationmark.triangle.fill", color: .regentWarning, text: warn, card: false)
+            }
+            RegentHairlines {
+                RegentFactRow("Fiat rail", value: meta.displayFiatRail)
+                if let amt = nonEmpty(meta.fiatAmountDisplay) {
+                    RegentFactRow("Revolut amount", value: amt, mono: true)
+                }
+                RegentFactRow("Proof scheme", value: meta.displayZkTlsScheme)
+                if let notary = nonEmpty(meta.notaryLabel) {
+                    RegentFactRow("Notary", value: notary)
+                }
+                if let recipient = nonEmpty(meta.aztecRecipientShort) {
+                    RegentFactRow("Aztec recipient", value: recipient, mono: true)
+                }
+                RegentFactRow(label: "Proof SHA-256") {
+                    RegentCopyButton(meta.proofCommitment, style: .labeled(meta.shortProofCommitment))
+                }
+                RegentFactRow(label: "Nullifier") {
+                    RegentCopyButton(meta.nullifierHash, style: .labeled(meta.shortNullifierHash))
+                }
+                RegentFactRow("Network path", value: meta.torRouted ? "Isolated Tor circuit" : (meta.parsedNetwork == .sandbox ? "Sandbox loopback" : "Clearnet (blocked)"))
+                RegentFactRow("Local proof check", value: meta.localProofVerified ? "Verified on-device" : "Unverified (blocked)")
+            }
+            RegentDivider(tone: .rule)
+            Toggle(isOn: $clearSignRiskAcknowledged) {
+                Text("I verified the Revolut amount and confirm this \(meta.parsedNetwork.label) shielded action")
+                    .font(.regentMedium(13, relativeTo: .footnote))
+                    .foregroundStyle(Color.regentChrome)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .regentAccentTint()
+            .disabled(isActionLocked || approvalState != .ready)
+        }
+        .textSelection(.enabled)
+        .regentCard(padding: RegentSpacing.md)
     }
 
     private func privateMoneyCard(_ r: CloakRemoteApprovalRequest) -> some View {

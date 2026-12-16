@@ -4,11 +4,12 @@ public enum RegentUniversalQRError: Error, LocalizedError, Equatable, Sendable {
     case emptyPayload, unrecognizedFormat, invalidChallengeID, untrustedOrigin(String)
     case invalidCloakInvite, missingCloakEndpoint, untrustedCloakEndpoint(String)
     case invalidAgentPairingCode, invalidEVMAddress, unsupportedChain(UInt64), unsupportedToken(String), invalidAmount
+    case invalidAztecHandoff(String)
 
     public var errorDescription: String? {
         switch self {
         case .emptyPayload: "No QR code content was detected."
-        case .unrecognizedFormat: "This QR code isn’t a regents.sh sign-in, Cloak Desktop invite, agent pairing code, or Base payment link."
+        case .unrecognizedFormat: "This QR code isn’t a regents.sh sign-in, Cloak Desktop invite, Aztec handoff, agent pairing code, or Base payment link."
         case .invalidChallengeID: "This sign-in QR code has an invalid or malformed challenge."
         case .untrustedOrigin(let host): "Refused sign-in QR from untrusted origin (\(host))."
         case .invalidCloakInvite: "This Cloak pairing QR is missing a valid invite token."
@@ -19,18 +20,20 @@ public enum RegentUniversalQRError: Error, LocalizedError, Equatable, Sendable {
         case .unsupportedChain(let id): "This payment request targets chain \(id). Regents Mobile sends USDC on Base Mainnet (8453) only."
         case .unsupportedToken(let contract): "Unsupported token contract (\(contract)). Only Base USDC is supported."
         case .invalidAmount: "This payment QR specifies an invalid or unsupported USDC amount."
+        case .invalidAztecHandoff(let detail): detail
         }
     }
 }
 
 public enum RegentUniversalQR: Equatable, Hashable, Sendable {
-    case regentsAuth(RegentsAuthQR), cloakPairing(CloakPairingQR), agentPairing(AgentPairingQR), basePayment(BasePaymentQR)
+    case regentsAuth(RegentsAuthQR), cloakPairing(CloakPairingQR), agentPairing(AgentPairingQR), basePayment(BasePaymentQR), aztecHandoff(AztecHandoffQR)
 
     public var kindLabel: String {
         switch self {
         case .regentsAuth(let a): a.action == .deviceLink ? "Device Link" : "Web Sign-In"
         case .cloakPairing: "Cloak Desktop"; case .agentPairing: "Agent Pairing"
         case .basePayment(let p): p.amountUSDC != nil ? "Base Payment Request" : "Base Address"
+        case .aztecHandoff: "Aztec · zk.money"
         }
     }
 
@@ -42,6 +45,7 @@ public enum RegentUniversalQR: Equatable, Hashable, Sendable {
         case .cloakPairing(let c): return c.deviceName.flatMap(\.trimmedOrNil).map { "Pair \($0)" } ?? "Pair Cloak Desktop"
         case .agentPairing(let a): return a.agentName.flatMap(\.trimmedOrNil).map { "Pair \($0)" } ?? "Pair Agent · \(a.code)"
         case .basePayment(let p): return p.amountUSDC.map { "Send \($0.formattedUSD) USDC" } ?? "Send to \(p.recipient.shortDisplay)"
+        case .aztecHandoff(let h): return "\(h.action.label) · \(h.network.shortLabel)"
         }
     }
 
@@ -58,6 +62,8 @@ public enum RegentUniversalQR: Equatable, Hashable, Sendable {
             }
         case .agentPairing(let a): a.walletAddress.map { "Code \(a.code) · \($0.shortDisplay)" } ?? "One-time SIWA pairing code"
         case .basePayment(let p): p.memo.flatMap(\.trimmedOrNil).map { "\(p.recipient.shortDisplay) · \($0)" } ?? "Base Mainnet · \(p.recipient.shortDisplay)"
+        case .aztecHandoff(let h):
+            ([h.network.label, "Revolut zkTLS"] + [h.desktopFingerprint.map { "Desktop \($0.prefix(8))…" }].compactMap { $0 }).joined(separator: " · ")
         }
     }
 
@@ -65,6 +71,7 @@ public enum RegentUniversalQR: Equatable, Hashable, Sendable {
         switch self {
         case .regentsAuth: "person.badge.key.fill"; case .cloakPairing: "desktopcomputer"
         case .agentPairing: "cpu"; case .basePayment: "arrow.up.right.circle.fill"
+        case .aztecHandoff: "lock.shield.fill"
         }
     }
 
@@ -185,6 +192,19 @@ private extension RegentUniversalQR {
                 walletRaw: stringValue(obj, ["wallet", "walletAddress", "wallet_address"])
             ))
         }
+        if ["aztec_handoff", "aztec-handoff"].contains(rawType) {
+            return .aztecHandoff(try buildAztecHandoff(
+                rawPayload: raw,
+                forbiddenKeys: Set(obj.keys.map { $0.lowercased() }),
+                version: intValue(obj, ["v", "version"]) ?? 1,
+                sessionIdRaw: stringValue(obj, ["sessionId", "session_id"]),
+                actionRaw: stringValue(obj, ["action"]),
+                networkRaw: stringValue(obj, ["network"]),
+                fpRaw: stringValue(obj, ["fp", "fingerprint"]),
+                expiresRaw: stringValue(obj, ["expiresAt", "expires_at"]),
+                sourceURL: nil
+            ))
+        }
         throw RegentUniversalQRError.unrecognizedFormat
     }
 
@@ -218,6 +238,18 @@ private extension RegentUniversalQR {
         if scheme == "regentsmobile" {
             switch host {
             case "cloak-pair": return .cloakPairing(try cloak())
+            case "aztec-handoff":
+                return .aztecHandoff(try buildAztecHandoff(
+                    rawPayload: raw,
+                    forbiddenKeys: Set(q.keys.map { $0.lowercased() }),
+                    version: q["v"].flatMap(Int.init) ?? 1,
+                    sessionIdRaw: q["sessionId"] ?? q["session_id"] ?? segs.first,
+                    actionRaw: q["action"],
+                    networkRaw: q["network"],
+                    fpRaw: q["fp"] ?? q["fingerprint"],
+                    expiresRaw: q["expiresAt"] ?? q["expires_at"],
+                    sourceURL: url
+                ))
             case "qr-auth", "device-link", "auth": return .regentsAuth(try auth("regents.sh", segs.first, host == "device-link" ? .deviceLink : .signIn))
             case "pair-agent": return .agentPairing(try agent(segs.first))
             case "agents" where segs.first?.lowercased() == "pair": return .agentPairing(try agent(segs.dropFirst().first))
@@ -225,7 +257,22 @@ private extension RegentUniversalQR {
             default: return nil
             }
         }
-        if scheme == "cloak", host == "pair" || host == "cloak-pair" { return .cloakPairing(try cloak()) }
+        if scheme == "cloak" {
+            if host == "pair" || host == "cloak-pair" { return .cloakPairing(try cloak()) }
+            if host == "aztec-handoff" {
+                return .aztecHandoff(try buildAztecHandoff(
+                    rawPayload: raw,
+                    forbiddenKeys: Set(q.keys.map { $0.lowercased() }),
+                    version: q["v"].flatMap(Int.init) ?? 1,
+                    sessionIdRaw: q["sessionId"] ?? q["session_id"] ?? segs.first,
+                    actionRaw: q["action"],
+                    networkRaw: q["network"],
+                    fpRaw: q["fp"] ?? q["fingerprint"],
+                    expiresRaw: q["expiresAt"] ?? q["expires_at"],
+                    sourceURL: url
+                ))
+            }
+        }
         if scheme == "base" {
             let opaque = c.host?.isEmpty == false ? c.host : c.path
             let pathAddr = (opaque?.lowercased() == "pay" || opaque?.lowercased() == "send") ? segs.first : opaque
@@ -235,7 +282,9 @@ private extension RegentUniversalQR {
             guard c.user == nil, c.password == nil, c.port == nil || c.port == 443 else { throw RegentUniversalQRError.untrustedOrigin(host) }
             let low = segs.map { $0.lowercased() }
             guard isTrustedRegentsHost(host) else {
-                if low.contains("qr-auth") || low.contains("device-link") { throw RegentUniversalQRError.untrustedOrigin(host) }
+                if low.contains("qr-auth") || low.contains("device-link") || low.contains("aztec-handoff") {
+                    throw RegentUniversalQRError.untrustedOrigin(host)
+                }
                 return nil
             }
             if low.count >= 2, low[0] == "mobile", ["qr-auth", "device-link", "auth"].contains(low[1]) {
@@ -250,6 +299,19 @@ private extension RegentUniversalQR {
             if (low.count >= 2 && low[0] == "mobile" && low[1] == "pair-agent") || low.first == "pair" || low.first == "pair-agent" {
                 let idx = low.first == "mobile" ? 2 : 1
                 return .agentPairing(try agent(segs.count > idx ? segs[idx] : nil))
+            }
+            if low.count >= 2, low[0] == "mobile", low[1] == "aztec-handoff" {
+                return .aztecHandoff(try buildAztecHandoff(
+                    rawPayload: raw,
+                    forbiddenKeys: Set(q.keys.map { $0.lowercased() }),
+                    version: q["v"].flatMap(Int.init) ?? 1,
+                    sessionIdRaw: q["sessionId"] ?? q["session_id"] ?? (segs.count >= 3 ? segs[2] : nil),
+                    actionRaw: q["action"],
+                    networkRaw: q["network"],
+                    fpRaw: q["fp"] ?? q["fingerprint"],
+                    expiresRaw: q["expiresAt"] ?? q["expires_at"],
+                    sourceURL: url
+                ))
             }
         }
         return nil
@@ -293,6 +355,71 @@ private extension RegentUniversalQR {
             return parsed
         }
         return AgentPairingQR(code: code, agentName: sanitizedOptionalLabel(nameRaw), kind: kindRaw.flatMap { AgentKind(rawValue: $0.lowercased()) }, walletAddress: wallet)
+    }
+
+    static func buildAztecHandoff(
+        rawPayload: String,
+        forbiddenKeys: Set<String>,
+        version: Int,
+        sessionIdRaw: String?,
+        actionRaw: String?,
+        networkRaw: String?,
+        fpRaw: String?,
+        expiresRaw: String?,
+        sourceURL: URL?
+    ) throws -> AztecHandoffQR {
+        guard version == 1 else {
+            throw RegentUniversalQRError.invalidAztecHandoff("Unsupported Aztec handoff QR version (\(version)).")
+        }
+        let disallowedFields: Set<String> = [
+            "proof", "proofpayloadbase64", "cookie", "iban", "authorization",
+            "token", "secret", "password", "amount", "fiatamountminor",
+        ]
+        if let leakedKey = forbiddenKeys.first(where: { disallowedFields.contains($0) }) {
+            throw RegentUniversalQRError.invalidAztecHandoff("Refused Aztec handoff QR carrying unexpected sensitive field (\(leakedKey)).")
+        }
+        if let pii = CloakBankingPIIGuard.scan(rawPayload).first {
+            throw RegentUniversalQRError.invalidAztecHandoff("Refused Aztec handoff QR containing sensitive data (\(pii)).")
+        }
+        guard let sessionId = sessionIdRaw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              isValidASCIIID(sessionId, min: 6, max: 128) else {
+            throw RegentUniversalQRError.invalidAztecHandoff("This Aztec handoff QR is missing a valid sessionId.")
+        }
+        guard let action = CloakAztecHandoffAction.parse(actionRaw) else {
+            throw RegentUniversalQRError.invalidAztecHandoff("This Aztec handoff QR has an unrecognized action.")
+        }
+        let network = CloakAztecNetwork.parse(networkRaw)
+        guard network.isPreviewSafe else {
+            let label = networkRaw?.trimmedOrNil ?? "unknown"
+            throw RegentUniversalQRError.invalidAztecHandoff("Blocked Aztec handoff for network “\(label)”. Only Sandbox and Testnet preview networks are allowed.")
+        }
+        let fingerprint: String?
+        if let fpTrimmed = fpRaw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !fpTrimmed.isEmpty {
+            guard CloakBonjourTXTRecord.isValidFingerprint(fpTrimmed) else {
+                throw RegentUniversalQRError.invalidAztecHandoff("This Aztec handoff QR has an invalid desktop fingerprint.")
+            }
+            fingerprint = fpTrimmed
+        } else {
+            fingerprint = nil
+        }
+        let expiresAt: Date?
+        if let expTrimmed = expiresRaw?.trimmedOrNil {
+            guard let parsed = RegentsTimestamp.parse(expTrimmed) else {
+                throw RegentUniversalQRError.invalidAztecHandoff("This Aztec handoff QR has an invalid expiresAt timestamp.")
+            }
+            expiresAt = parsed
+        } else {
+            expiresAt = nil
+        }
+        return AztecHandoffQR(
+            version: version,
+            sessionId: sessionId,
+            action: action,
+            network: network,
+            desktopFingerprint: fingerprint,
+            expiresAt: expiresAt,
+            sourceURL: sourceURL
+        )
     }
 
     static func parsePrefixedAgentCode(_ raw: String) throws -> AgentPairingQR? {

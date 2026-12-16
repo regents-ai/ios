@@ -242,6 +242,7 @@ struct RootTabView: View {
             RegentUniversalQRScannerSheet { router.handleScannedQR($0, wallet: wallet, cloak: cloak) }.environment(\.regentChapter, activeChapter)
         case .qrSignInApproval(let challenge): RegentApprovalSheet(target: .qrSignIn(challenge)).environment(\.regentChapter, activeChapter)
         case .cloakRemoteApproval(let request): RegentApprovalSheet(target: .cloakRemote(request)).environment(\.regentChapter, activeChapter)
+        case .aztecPrivateRamp(let handoff): AztecRevolutRampSheet(initialHandoffQR: handoff).environment(\.regentChapter, .lilac)
         case .commandPalette: RegentCommandPaletteSheet(model: model).environment(\.regentChapter, activeChapter)
         case .controlDeck: CloakControlDeckSheet().environment(\.regentChapter, .lilac)
         case .modelPicker:

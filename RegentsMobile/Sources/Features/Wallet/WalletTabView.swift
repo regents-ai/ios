@@ -13,6 +13,7 @@ struct WalletTabView: View {
     @Environment(AgentsStore.self) private var agentsStore
     @Environment(CloakCompanionStore.self) private var cloak
     @Environment(RegentPreferences.self) private var preferences
+    @Environment(\.regentChapter) private var chapter
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingReceiveSheet = false
@@ -28,6 +29,7 @@ struct WalletTabView: View {
                     if !wallet.isSignedIn { signedOutCard } else {
                         balanceHero; actionButtonsRow
                         ConnectedVaultsDrawer(onOpenVeniceTopUp: { router.present(.veniceTopUp) }, onOpenCloakHandoff: { router.selectedTab = .chat; router.present(.controlDeck) })
+                        aztecPrivateRailCard
                         walletFacts; RampActivitySection(); unifiedActivityLink; veniceCredit
                     }
                 }.padding(.horizontal, RegentSpacing.md).padding(.top, RegentSpacing.xxs).padding(.bottom, RegentSpacing.bottomClearance)
@@ -174,6 +176,61 @@ struct WalletTabView: View {
         .frame(maxWidth: .infinity, minHeight: 78)
         .regentCard(padding: RegentSpacing.sm)
         .contentShape(Rectangle())
+    }
+
+    private var aztecPrivateRailCard: some View {
+        let aztec = cloak.walletsSummary?.aztec
+        let rightDetail: String = {
+            if preferences.hideBalances, aztec?.shieldedBalanceText != nil { return "••••" }
+            if let text = aztec?.shieldedBalanceText, !text.isEmpty { return text }
+            return aztec?.parsedNetwork.shortLabel ?? "Sandbox"
+        }()
+        let subtitle: String = {
+            if let aztec {
+                let notes = aztec.noteCount == 1 ? "1 note" : "\(aztec.noteCount) notes"
+                return "Revolut → zkTLS · \(aztec.parsedNetwork.label) · \(notes)"
+            }
+            if cloak.isPairedAndConfirmed && cloak.supportsAztecZkTls {
+                return "Revolut → zkTLS → Aztec on \(cloak.pairedDeviceName)"
+            }
+            return "Revolut → zkTLS → Aztec Sandbox preview · zero bank credentials shared"
+        }()
+
+        return Button {
+            router.present(.aztecPrivateRamp(initialHandoff: nil))
+        } label: {
+            HStack(spacing: RegentSpacing.sm) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.regentIconMedium)
+                    .foregroundStyle(.regentAccent)
+                    .frame(width: 34, height: 34)
+                    .background(Color.regentTintFill(chapter.key), in: RoundedRectangle(cornerRadius: RegentRadius.chip, style: .continuous))
+                VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
+                    RegentAdaptiveRow(alignment: .center, horizontalSpacing: RegentSpacing.xs, verticalSpacing: RegentSpacing.xxxs) {
+                        Text("Aztec · zk.money")
+                            .font(.regentSemiBold(15, relativeTo: .callout))
+                            .foregroundStyle(Color.regentChrome)
+                    } trailing: {
+                        Text(rightDetail)
+                            .font(.regentMono(12, relativeTo: .caption))
+                            .foregroundStyle(Color.regentTextMuted)
+                            .monospacedDigit()
+                    }
+                    Text(subtitle)
+                        .font(.regentBody(12, relativeTo: .caption))
+                        .foregroundStyle(Color.regentTextMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: RegentSpacing.xs)
+                Image(systemName: "chevron.right")
+                    .font(.regentIconSmallBold)
+                    .foregroundStyle(Color.regentTextMuted)
+            }
+            .frame(minHeight: 44)
+            .regentCard(padding: RegentSpacing.cardInset)
+        }
+        .buttonStyle(RegentPressScaleButtonStyle())
+        .accessibilityLabel("Aztec and zk.money private Revolut deposit rail")
     }
 
     private var walletFacts: some View {

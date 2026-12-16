@@ -504,17 +504,20 @@ public struct CloakLocalWalletsSummary: Codable, Sendable, Equatable {
     public let venice: CloakVeniceWalletSummary
     public let arc: CloakArcWalletSummary
     public let shielded: CloakShieldedWalletSummary
+    public let aztec: CloakAztecWalletSummary?
 
     public init(
         version: Int = 1, generatedAt: String, deviceName: String, securityProfile: CloakSecurityProfile,
         totalSpendableMicroUSD: UInt64, formattedTotalUSD: String, isLowBalance: Bool,
         boundless: CloakBoundlessWalletSummary, surplus: CloakSurplusWalletSummary,
-        venice: CloakVeniceWalletSummary, arc: CloakArcWalletSummary, shielded: CloakShieldedWalletSummary
+        venice: CloakVeniceWalletSummary, arc: CloakArcWalletSummary, shielded: CloakShieldedWalletSummary,
+        aztec: CloakAztecWalletSummary? = nil
     ) {
         self.version = version; self.generatedAt = generatedAt; self.deviceName = deviceName
         self.securityProfile = securityProfile; self.totalSpendableMicroUSD = totalSpendableMicroUSD
         self.formattedTotalUSD = formattedTotalUSD; self.isLowBalance = isLowBalance
-        self.boundless = boundless; self.surplus = surplus; self.venice = venice; self.arc = arc; self.shielded = shielded
+        self.boundless = boundless; self.surplus = surplus; self.venice = venice; self.arc = arc
+        self.shielded = shielded; self.aztec = aztec
     }
 
     public var totalSpendableUSDC: BaseUSDC { BaseUSDC(microUnits: totalSpendableMicroUSD) }
@@ -543,6 +546,7 @@ public struct CloakLocalWalletsSummary: Codable, Sendable, Equatable {
                 throw CloakCompanionValidationError.redactionViolation("Local filesystem path")
             }
         }
+        try aztec?.validateRedaction()
     }
 }
 
@@ -554,6 +558,7 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
     case taskmarketAction = "taskmarket_action"
     case agentHomeProposal = "agent_home_proposal", erc7730ClearSign = "erc7730_clear_sign", safeExecTx = "safe_exec_tx"
     case allowanceRevoke = "allowance_revoke", arkhaiDeal = "arkhai_deal", secretsBrokerLease = "secrets_broker_lease", secretTripwire = "secret_tripwire"
+    case aztecZkTlsFund = "aztec_zktls_fund", aztecZkTlsClaim = "aztec_zktls_claim"
     case unknown = "unknown"
 
     public init(from decoder: any Decoder) throws {
@@ -580,6 +585,8 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
         case .arkhaiDeal: "Arkhai GPU Deal"
         case .secretsBrokerLease: "Secrets & SSH Lease"
         case .secretTripwire: "Privacy Shield Tripwire"
+        case .aztecZkTlsFund: "Aztec · Revolut Deposit"
+        case .aztecZkTlsClaim: "Aztec · Shielded Claim"
         case .unknown: "Desktop Approval"
         }
     }
@@ -602,17 +609,24 @@ public enum CloakRemoteApprovalKind: String, Codable, Sendable, Equatable, Hasha
         case .arkhaiDeal: "server.rack"
         case .secretsBrokerLease: "key.horizontal.fill"
         case .secretTripwire: "exclamationmark.shield.fill"
+        case .aztecZkTlsFund: "lock.shield.fill"
+        case .aztecZkTlsClaim: "checkmark.shield.fill"
         case .unknown: "checkmark.seal"
         }
     }
 
     public var isPrivateMoneyRail: Bool {
         switch self {
-        case .shieldedWithdrawal, .railgunShielded, .privacyPoolsV2, .zkapiCredential, .pqFrameTx: true
+        case .shieldedWithdrawal, .railgunShielded, .privacyPoolsV2, .zkapiCredential, .pqFrameTx,
+             .aztecZkTlsFund, .aztecZkTlsClaim: true
         case .arcBridge, .spendCapOverride, .walletTransfer, .taskmarketAction,
              .agentHomeProposal, .erc7730ClearSign, .safeExecTx, .allowanceRevoke,
              .arkhaiDeal, .secretsBrokerLease, .secretTripwire, .unknown: false
         }
+    }
+
+    public var isAztecZkTlsAction: Bool {
+        self == .aztecZkTlsFund || self == .aztecZkTlsClaim
     }
 
     public var isClearSignWalletAction: Bool {
@@ -935,6 +949,7 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
     public let agentHomeMetadata: CloakApprovalAgentHomeMetadata?
     public let secretsBrokerMetadata: CloakApprovalSecretsBrokerMetadata?
     public let tripwireMetadata: CloakApprovalTripwireMetadata?
+    public let aztecZkTlsMetadata: CloakApprovalAztecZkTlsMetadata?
     public let schemaVersion: UInt32?
     public let stage: CloakApprovalStage?
     public let artifactOrArgsSha256: String?
@@ -953,6 +968,7 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
         agentHomeMetadata: CloakApprovalAgentHomeMetadata? = nil,
         secretsBrokerMetadata: CloakApprovalSecretsBrokerMetadata? = nil,
         tripwireMetadata: CloakApprovalTripwireMetadata? = nil,
+        aztecZkTlsMetadata: CloakApprovalAztecZkTlsMetadata? = nil,
         schemaVersion: UInt32? = nil, stage: CloakApprovalStage? = nil,
         artifactOrArgsSha256: String? = nil, currency: String? = nil,
         policyEpoch: UInt64? = nil, postureHash: String? = nil,
@@ -967,6 +983,7 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
         self.agentHomeMetadata = agentHomeMetadata
         self.secretsBrokerMetadata = secretsBrokerMetadata
         self.tripwireMetadata = tripwireMetadata
+        self.aztecZkTlsMetadata = aztecZkTlsMetadata
         self.schemaVersion = schemaVersion; self.stage = stage
         self.artifactOrArgsSha256 = artifactOrArgsSha256; self.currency = currency
         self.policyEpoch = policyEpoch; self.postureHash = postureHash
@@ -1044,6 +1061,16 @@ public struct CloakRemoteApprovalRequest: Codable, Identifiable, Sendable, Equat
         }
         if kind == .pqFrameTx, privacyMetadata?.torRouted == false {
             return "Blocked: Post-quantum Frame transactions cannot bypass Cloak's Tor circuit."
+        }
+        if kind.isAztecZkTlsAction {
+            guard let aztecMeta = aztecZkTlsMetadata else {
+                return "Blocked: Aztec + Revolut zkTLS metadata is missing from this approval request."
+            }
+            if let aztecBlock = aztecMeta.safetyBlockReason {
+                return aztecBlock
+            }
+        } else if let aztecBlock = aztecZkTlsMetadata?.safetyBlockReason {
+            return aztecBlock
         }
         return nil
     }

@@ -20,6 +20,7 @@ enum RootModal: Identifiable, Hashable {
     case sendUSDC(initialRecipient: MobileAgent?, initialPaymentQR: BasePaymentQR? = nil)
     case cloakRefill(CloakRefillTarget), paymentRequest(MobilePaymentRequest), spendPolicy(RegentSpendPolicy)
     case qrSignInApproval(RegentQRSignInChallenge), cloakRemoteApproval(CloakRemoteApprovalRequest)
+    case aztecPrivateRamp(initialHandoff: AztecHandoffQR? = nil)
     #if DEBUG
     case extensionsShowcase
     #endif
@@ -34,6 +35,7 @@ enum RootModal: Identifiable, Hashable {
         case .sendUSDC(let r, let q): "sendUSDC-\(r?.id ?? "none")-\(q?.recipient.lowercased ?? "none")"
         case .cloakRefill(let t): "cloakRefill-\(t.id)"; case .paymentRequest(let r): "paymentRequest-\(r.id)"; case .spendPolicy(let p): "spendPolicy-\(p.id)"
         case .qrSignInApproval(let c): "qrSignIn-\(c.id)"; case .cloakRemoteApproval(let r): "cloakRemoteApproval-\(r.id.uuidString)"
+        case .aztecPrivateRamp(let h): "aztecPrivateRamp-\(h?.sessionId ?? "new")"
         #if DEBUG
         case .extensionsShowcase: "extensionsShowcase"
         #endif
@@ -198,6 +200,10 @@ final class NavigationRouter {
         case .basePayment(let p):
             pendingScannedQR = nil
             pendingScannedPaymentQR = p; selectedTab = .wallet; presentAfterDismiss(wallet.isSignedIn ? .sendUSDC(initialRecipient: nil, initialPaymentQR: p) : .signIn)
+        case .aztecHandoff(let handoff):
+            pendingScannedQR = nil
+            selectedTab = .wallet
+            presentAfterDismiss(.aztecPrivateRamp(initialHandoff: handoff))
         }
     }
 

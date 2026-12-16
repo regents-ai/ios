@@ -430,7 +430,8 @@ enum PreviewFixtures {
             surplus: .init(status: .ready, depositAddress: "0x5002000000000000000000000000000000005678", walletBalanceMicroUSD: 4_567_890_120_000, apiCreditMicroUSD: 0, totalMicroUSD: 4_567_890_120_000, canRefill: true),
             venice: .init(status: .ready, depositAddress: "0x7003000000000000000000000000000000009ABC", walletBalanceMicroUSD: 1_234_567_890_000, usdCreditMicroUSD: 123_456_780_000, diemCreditMicroUSD: 0, totalMicroUSD: 1_358_024_670_000, canRefill: true),
             arc: .init(status: .ready, depositAddress: "0xA00400000000000000000000000000000000DEF0", erc20BalanceMicroUSD: 5_000_000_000_000, gatewayBalanceMicroUSD: 332_109_790_000, totalMicroUSD: 5_332_109_790_000, pendingCCTPBurns: 1, bridgeAvailable: true, canRefill: true),
-            shielded: .init(status: .ready, torPosture: .connected, noteCount: 1, shieldedBalanceText: "1,284.500000 ETH", isAvailable: true)
+            shielded: .init(status: .ready, torPosture: .connected, noteCount: 1, shieldedBalanceText: "1,284.500000 ETH", isAvailable: true),
+            aztec: .init(status: .ready, network: "aztec-sandbox", isPreviewNetwork: true, pxeReady: true, torPosture: .connected, noteCount: 4, shieldedBalanceText: "250.00 OXDAI", assetSymbol: "OXDAI", aztecAddressShort: "0x1a2b..fe01", revolutRailEnabled: true, pendingHandoffCount: 1)
         )
         let approval = CloakRemoteApprovalRequest(
             id: UUID(uuidString: "A1100000-0000-0000-0000-000000000099") ?? UUID(), kind: .arcBridge,
@@ -775,7 +776,8 @@ enum PreviewFixtures {
             surplus: .init(status: .ready, depositAddress: "0x5002000000000000000000000000000000005678", walletBalanceMicroUSD: 28_500_000, apiCreditMicroUSD: 0, totalMicroUSD: 28_500_000, canRefill: true),
             venice: .init(status: .ready, depositAddress: "0x7003000000000000000000000000000000009ABC", walletBalanceMicroUSD: 8_200_000, usdCreditMicroUSD: 12_500_000, diemCreditMicroUSD: 0, totalMicroUSD: 20_700_000, canRefill: true),
             arc: .init(status: .idle, depositAddress: "0xA00400000000000000000000000000000000DEF0", erc20BalanceMicroUSD: 0, gatewayBalanceMicroUSD: 0, totalMicroUSD: 0, pendingCCTPBurns: 0, bridgeAvailable: true, canRefill: true),
-            shielded: .init(status: .ready, torPosture: .connected, noteCount: 3, shieldedBalanceText: "0.42 ETH", isAvailable: true))
+            shielded: .init(status: .ready, torPosture: .connected, noteCount: 3, shieldedBalanceText: "0.42 ETH", isAvailable: true),
+            aztec: .init(status: .ready, network: "aztec-sandbox", isPreviewNetwork: true, pxeReady: true, torPosture: .connected, noteCount: 2, shieldedBalanceText: "25.00 OXDAI", assetSymbol: "OXDAI", aztecAddressShort: "0x1a2b..fe01", revolutRailEnabled: true, pendingHandoffCount: 0))
         let approval = CloakRemoteApprovalRequest(id: UUID(uuidString: "A1100000-0000-0000-0000-000000000001") ?? UUID(), kind: .arcBridge, title: "Arc Bridge to Base",
             summary: "Bridge 150.00 USDC from Cloak Desktop’s Arc Gateway wallet to your Base Smart Account.", amountMicroUSD: 150_000_000, formattedAmount: "$150.00 USDC",
             sourceRail: "arc", destinationRail: "base", destinationAddress: "0x71C9000000000000000000000000000000004F2A", reason: "Exceeds $50 desktop auto-approve limit",

@@ -361,9 +361,12 @@ final class CloakCompanionTransport {
     private(set) var remoteModels: [CloakMeshModel] = []
     private(set) var agentHomeSnapshot: CloakAgentHomeSnapshot?
     private(set) var desktopAllowances: CloakDesktopAllowancesResponse?
+    private(set) var aztecHandoffs: [CloakAztecHandoffSession] = []
+    private(set) var aztecHandoffSnapshot: CloakAztecHandoffListResponse?
     private(set) var isLoadingRemoteModels = false
     private(set) var isLoadingAgentHome = false
     private(set) var isLoadingAllowances = false
+    private(set) var isLoadingAztecHandoffs = false
     private(set) var isRefreshing = false
     private(set) var isPairing = false
     private(set) var isBrowsingLAN = false
@@ -383,6 +386,7 @@ final class CloakCompanionTransport {
     @ObservationIgnored private var approvalsGeneration: UInt64 = 0
     @ObservationIgnored private var walletsGeneration: UInt64 = 0
     @ObservationIgnored private var modelsGeneration: UInt64 = 0
+    @ObservationIgnored private var aztecGeneration: UInt64 = 0
     @ObservationIgnored private var activeTailscaleStreamTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var activeResolvers: [String: NWConnection] = [:]
@@ -423,6 +427,7 @@ final class CloakCompanionTransport {
     var supportsClearSign: Bool { hasCapability("clear-sign") }
     var supportsWorkOps: Bool { hasCapability("work-ops") || hasCapability("poidh") }
     var supportsSecretsBroker: Bool { hasCapability("secrets-broker") }
+    var supportsAztecZkTls: Bool { hasCapability(CloakAztecProtocol.capabilityToken) }
 
     func hydrate() async {
         guard !hasHydrated else { return }; hasHydrated = true
@@ -469,6 +474,7 @@ final class CloakCompanionTransport {
 
     func handleAllowedConnectionsChanged(_ policy: AllowedConnectionsPolicy) {
         guard policy == .localOnly else { return }
+        aztecGeneration &+= 1
         let tasks = activeTailscaleStreamTasks.values
         activeTailscaleStreamTasks.removeAll()
         for task in tasks { task.cancel() }
@@ -782,6 +788,7 @@ final class CloakCompanionTransport {
         approvalsGeneration &+= 1
         walletsGeneration &+= 1
         modelsGeneration &+= 1
+        aztecGeneration &+= 1
         let tailscaleTasks = activeTailscaleStreamTasks.values
         activeTailscaleStreamTasks.removeAll()
         for task in tailscaleTasks { task.cancel() }
@@ -791,7 +798,7 @@ final class CloakCompanionTransport {
         sessionDelegate.setExpectedSPKIPin(nil)
         lastWalletsSummaryWasAuthenticatedTLS = false
         CloakCompanionKeychain.deletePairedEndpointAsync()
-        pairedMac = nil; walletsSummary = nil; controlStatus = nil; darkbloomTelemetryHistory = []; pendingApprovals = []; remoteModels = []; agentHomeSnapshot = nil; desktopAllowances = nil; lastLockdownDeliveryState = nil; lastLockdownNotice = nil; activeRoute = .offline; lastError = nil
+        pairedMac = nil; walletsSummary = nil; controlStatus = nil; darkbloomTelemetryHistory = []; pendingApprovals = []; remoteModels = []; agentHomeSnapshot = nil; desktopAllowances = nil; aztecHandoffs = []; aztecHandoffSnapshot = nil; isLoadingAztecHandoffs = false; lastLockdownDeliveryState = nil; lastLockdownNotice = nil; activeRoute = .offline; lastError = nil
         onDisconnected?()
     }
 
@@ -1110,6 +1117,122 @@ final class CloakCompanionTransport {
             desktopAllowances = res
         }
         return res
+    }
+
+    func fetchAztecHandoffs() async throws -> CloakAztecHandoffListResponse {
+        guard CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: allowedConnectionsProvider()) else {
+            throw CloakCompanionTransportError.forbidden(CloakAztecHandoffPolicy.localOnlyBlockedMessage)
+        }
+        let epoch = pairingEpoch
+        aztecGeneration &+= 1
+        let gen = aztecGeneration
+        isLoadingAztecHandoffs = true
+        defer { if aztecGeneration == gen { isLoadingAztecHandoffs = false } }
+        let res: CloakAztecHandoffListResponse = try await requestJSON(
+            method: "GET",
+            path: "wallets/aztec/handoffs",
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to enable Aztec & Revolut zkTLS handoffs.",
+            timeoutOverride: 15.0
+        )
+        try res.validateRedaction()
+        if pairingEpoch == epoch && aztecGeneration == gen {
+            aztecHandoffSnapshot = res
+            aztecHandoffs = res.handoffs
+        }
+        return res
+    }
+
+    func createAztecHandoff(_ request: CloakAztecCreateHandoffRequest) async throws -> CloakAztecHandoffSession {
+        guard CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: allowedConnectionsProvider()) else {
+            throw CloakCompanionTransportError.forbidden(CloakAztecHandoffPolicy.localOnlyBlockedMessage)
+        }
+        let epoch = pairingEpoch
+        aztecGeneration &+= 1
+        let gen = aztecGeneration
+        let session: CloakAztecHandoffSession = try await requestJSON(
+            method: "POST",
+            path: "wallets/aztec/handoffs",
+            body: request,
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to enable Aztec & Revolut zkTLS handoffs.",
+            timeoutOverride: 20.0
+        )
+        try session.validateRedaction()
+        if pairingEpoch == epoch && aztecGeneration == gen {
+            upsertAztecHandoff(session)
+        }
+        return session
+    }
+
+    func fetchAztecHandoff(sessionId: String) async throws -> CloakAztecHandoffSession {
+        guard CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: allowedConnectionsProvider()) else {
+            throw CloakCompanionTransportError.forbidden(CloakAztecHandoffPolicy.localOnlyBlockedMessage)
+        }
+        let safeID = try validatedAztecSessionPathSegment(sessionId)
+        let epoch = pairingEpoch
+        let gen = aztecGeneration
+        let session: CloakAztecHandoffSession = try await requestJSON(
+            method: "GET",
+            path: "wallets/aztec/handoffs/\(safeID)",
+            verifySignature: true,
+            notFoundMessage: "This Aztec handoff session was not found on your paired Cloak Desktop.",
+            timeoutOverride: 15.0
+        )
+        try session.validateRedaction()
+        if pairingEpoch == epoch && aztecGeneration == gen {
+            upsertAztecHandoff(session)
+        }
+        return session
+    }
+
+    func submitAztecProof(_ request: CloakAztecSubmitProofRequest) async throws -> CloakAztecHandoffSession {
+        guard CloakAztecHandoffPolicy.isDesktopHandoffAllowed(policy: allowedConnectionsProvider()) else {
+            throw CloakCompanionTransportError.forbidden(CloakAztecHandoffPolicy.localOnlyBlockedMessage)
+        }
+        let safeID = try validatedAztecSessionPathSegment(request.sessionId)
+        let encodedSize = (try? RegentsJSON.encode(request))?.count ?? 0
+        guard encodedSize > 0, encodedSize <= CloakAztecProtocol.maxProofPayloadBytes else {
+            throw CloakCompanionTransportError.forbidden("Proof submission exceeds the 256 KB safety limit.")
+        }
+        let epoch = pairingEpoch
+        aztecGeneration &+= 1
+        let gen = aztecGeneration
+        let updated: CloakAztecHandoffSession = try await requestJSON(
+            method: "POST",
+            path: "wallets/aztec/handoffs/\(safeID)/proof",
+            body: request,
+            verifySignature: true,
+            notFoundMessage: "Update Cloak Desktop to verify Aztec zkTLS proofs remotely.",
+            timeoutOverride: 25.0
+        )
+        try updated.validateRedaction()
+        if pairingEpoch == epoch && aztecGeneration == gen {
+            upsertAztecHandoff(updated)
+        }
+        return updated
+    }
+
+    private func validatedAztecSessionPathSegment(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard (6...128).contains(trimmed.utf8.count),
+              trimmed != ".", trimmed != "..",
+              trimmed.utf8.allSatisfy({
+                  (0x30...0x39).contains($0) || (0x61...0x7A).contains($0) || $0 == 0x2D || $0 == 0x5F
+              }) else {
+            throw CloakCompanionTransportError.notFound("Invalid Aztec handoff session identifier.")
+        }
+        return trimmed
+    }
+
+    private func upsertAztecHandoff(_ session: CloakAztecHandoffSession) {
+        if let idx = aztecHandoffs.firstIndex(where: { $0.sessionId == session.sessionId }) {
+            if session.revision >= aztecHandoffs[idx].revision {
+                aztecHandoffs[idx] = session
+            }
+        } else {
+            aztecHandoffs.insert(session, at: 0)
+        }
     }
 
     func stagePOIDHProof(

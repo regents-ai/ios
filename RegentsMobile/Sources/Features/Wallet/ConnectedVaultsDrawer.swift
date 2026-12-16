@@ -170,6 +170,47 @@ struct ConnectedVaultsDrawer: View {
                         railRow("Shielded", subtitle: "\(s.shielded.network) · \(s.shielded.torPosture.label) · \(s.shielded.noteCount == 1 ? "1 note" : "\(s.shielded.noteCount) notes")",
                                 amount: preferences.hideBalances ? "••••" : (s.shielded.shieldedBalanceText ?? s.shielded.status.displayLabel),
                                 dotTone: s.shielded.isAvailable ? .regentSuccess : .regentTextMuted) { EmptyView() }
+                        if let aztec = s.aztec {
+                            let notes = aztec.noteCount == 1 ? "1 note" : "\(aztec.noteCount) notes"
+                            railRow(
+                                "Aztec · zk.money",
+                                subtitle: "\(aztec.parsedNetwork.shortLabel) · \(aztec.torPosture.label) · \(notes)",
+                                amount: preferences.hideBalances ? "••••" : (aztec.shieldedBalanceText ?? aztec.status.displayLabel),
+                                dotTone: aztec.status.isHealthy ? .regentSuccess : .regentTextMuted
+                            ) {
+                                Button {
+                                    router.present(.aztecPrivateRamp(initialHandoff: nil))
+                                } label: {
+                                    Text("Revolut")
+                                        .font(.regentSemiBold(11, relativeTo: .caption2))
+                                        .foregroundStyle(Color.regentChrome)
+                                        .padding(.horizontal, RegentSpacing.sm)
+                                        .frame(minHeight: 28)
+                                        .background(Color.regentTrack, in: Capsule())
+                                }
+                                .buttonStyle(RegentPressScaleButtonStyle())
+                                .accessibilityLabel("Open Revolut to Aztec private on-ramp")
+                            }
+                        } else if transport.supportsAztecZkTls {
+                            railRow(
+                                "Aztec · zk.money",
+                                subtitle: "Sandbox Preview · Revolut zkTLS",
+                                amount: "Ready",
+                                dotTone: .regentSuccess
+                            ) {
+                                Button {
+                                    router.present(.aztecPrivateRamp(initialHandoff: nil))
+                                } label: {
+                                    Text("Open")
+                                        .font(.regentSemiBold(11, relativeTo: .caption2))
+                                        .foregroundStyle(Color.regentChrome)
+                                        .padding(.horizontal, RegentSpacing.sm)
+                                        .frame(minHeight: 28)
+                                        .background(Color.regentTrack, in: Capsule())
+                                }
+                                .buttonStyle(RegentPressScaleButtonStyle())
+                            }
+                        }
                     }
                     HStack(spacing: RegentSpacing.compact) {
                         if let primaryTarget = s.primaryBaseRefillTarget {

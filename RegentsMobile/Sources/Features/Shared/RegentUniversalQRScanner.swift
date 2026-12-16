@@ -143,6 +143,7 @@ struct RegentUniversalQRScannerSheet: View {
                     RegentHairlines {
                         RegentFactRow("regents.sh", value: "Web sign-in & device link")
                         RegentFactRow("Cloak Desktop", value: "macOS, Windows & Linux pairing invite")
+                        RegentFactRow("Aztec · zk.money", value: "Revolut zkTLS preview handoff")
                         RegentFactRow("Agents", value: "One-time SIWA pairing code")
                         RegentFactRow("Base Wallet", value: "0x address or EIP-681 USDC request")
                     }
@@ -185,9 +186,10 @@ struct RegentUniversalQRScannerSheet: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: RegentSpacing.compact) {
                 kindPill("regents.sh", symbol: "person.badge.key"); kindPill("Cloak Desktop", symbol: "desktopcomputer")
+                kindPill("Aztec", symbol: "lock.shield")
                 kindPill("Agent", symbol: "cpu"); kindPill("Base USDC", symbol: "arrow.up.right.circle")
             }.padding(.horizontal, RegentSpacing.xxs)
-        }.accessibilityElement(children: .ignore).accessibilityLabel("Supports regents.sh sign-in, Cloak Desktop, agent pairing, and Base USDC payments.")
+        }.accessibilityElement(children: .ignore).accessibilityLabel("Supports regents.sh sign-in, Cloak Desktop, Aztec zk.money handoffs, agent pairing, and Base USDC payments.")
     }
 
     private func kindPill(_ title: String, symbol: String) -> some View {

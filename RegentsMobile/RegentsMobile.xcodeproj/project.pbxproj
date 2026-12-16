@@ -42,6 +42,7 @@
 		F1800004000000000000BA04 /* RegentTrioSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800004000000000000FA04 /* RegentTrioSetupView.swift */; };
 		F1800005000000000000BA05 /* WorkTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800005000000000000FA05 /* WorkTabView.swift */; };
 		D02C00000000000000000BA9 /* POIDHProofCaptureSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA9 /* POIDHProofCaptureSheet.swift */; };
+		D02C00000000000000000BAA /* AztecRevolutRampSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FAA /* AztecRevolutRampSheet.swift */; };
 		F1800006000000000000BA06 /* DarkbloomMonitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1800006000000000000FA06 /* DarkbloomMonitorView.swift */; };
 		B2B00001000000000000BA01 /* RegentFundingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2B00001000000000000FA01 /* RegentFundingSheet.swift */; };
 		B2B00001000000000000BA02 /* RegentTransferSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2B00001000000000000FA02 /* RegentTransferSheet.swift */; };
@@ -164,6 +165,7 @@
 		F1800004000000000000FA04 /* RegentTrioSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Shared/RegentTrioSetupView.swift"; sourceTree = "<group>"; };
 		F1800005000000000000FA05 /* WorkTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Work/WorkTabView.swift"; sourceTree = "<group>"; };
 		D02C00000000000000000FA9 /* POIDHProofCaptureSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Work/POIDHProofCaptureSheet.swift"; sourceTree = "<group>"; };
+		D02C00000000000000000FAA /* AztecRevolutRampSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/AztecRevolutRampSheet.swift"; sourceTree = "<group>"; };
 		F1800006000000000000FA06 /* DarkbloomMonitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Work/DarkbloomMonitorView.swift"; sourceTree = "<group>"; };
 		B2B00001000000000000FA01 /* RegentFundingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/RegentFundingSheet.swift"; sourceTree = "<group>"; };
 		B2B00001000000000000FA02 /* RegentTransferSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/RegentTransferSheet.swift"; sourceTree = "<group>"; };
@@ -313,6 +315,7 @@
 				F1800004000000000000FA04 /* RegentTrioSetupView.swift */,
 				F1800005000000000000FA05 /* WorkTabView.swift */,
 				D02C00000000000000000FA9 /* POIDHProofCaptureSheet.swift */,
+				D02C00000000000000000FAA /* AztecRevolutRampSheet.swift */,
 				F1800006000000000000FA06 /* DarkbloomMonitorView.swift */,
 				B2B00001000000000000FA01 /* RegentFundingSheet.swift */,
 				B2B00001000000000000FA02 /* RegentTransferSheet.swift */,
@@ -576,6 +579,7 @@
 				F1800004000000000000BA04 /* RegentTrioSetupView.swift in Sources */,
 				F1800005000000000000BA05 /* WorkTabView.swift in Sources */,
 				D02C00000000000000000BA9 /* POIDHProofCaptureSheet.swift in Sources */,
+				D02C00000000000000000BAA /* AztecRevolutRampSheet.swift in Sources */,
 				F1800006000000000000BA06 /* DarkbloomMonitorView.swift in Sources */,
 				B2B00001000000000000BA01 /* RegentFundingSheet.swift in Sources */,
 				B2B00001000000000000BA02 /* RegentTransferSheet.swift in Sources */,

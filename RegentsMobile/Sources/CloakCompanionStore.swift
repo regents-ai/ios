@@ -28,14 +28,18 @@ final class CloakCompanionStore {
     var remoteModels: [CloakMeshModel] { transport.remoteModels }
     var agentHomeSnapshot: CloakAgentHomeSnapshot? { transport.agentHomeSnapshot }
     var desktopAllowances: CloakDesktopAllowancesResponse? { transport.desktopAllowances }
+    var aztecHandoffs: [CloakAztecHandoffSession] { transport.aztecHandoffs }
+    var aztecHandoffSnapshot: CloakAztecHandoffListResponse? { transport.aztecHandoffSnapshot }
     var isLoadingRemoteModels: Bool { transport.isLoadingRemoteModels }
     var isLoadingAgentHome: Bool { transport.isLoadingAgentHome }
     var isLoadingAllowances: Bool { transport.isLoadingAllowances }
+    var isLoadingAztecHandoffs: Bool { transport.isLoadingAztecHandoffs }
     var supportsOpenFaceBrowse: Bool { transport.supportsOpenFaceBrowse }
     var supportsAgentHome: Bool { transport.supportsAgentHome }
     var supportsClearSign: Bool { transport.supportsClearSign }
     var supportsWorkOps: Bool { transport.supportsWorkOps }
     var supportsSecretsBroker: Bool { transport.supportsSecretsBroker }
+    var supportsAztecZkTls: Bool { transport.supportsAztecZkTls }
     var isRefreshing: Bool { transport.isRefreshing }
     var isPairing: Bool { transport.isPairing }
     var isPairedAndConfirmed: Bool { transport.isPairedAndConfirmed }
@@ -90,6 +94,18 @@ final class CloakCompanionStore {
     }
     func fetchDesktopAllowances() async throws -> CloakDesktopAllowancesResponse {
         try await transport.fetchDesktopAllowances()
+    }
+    func fetchAztecHandoffs() async throws -> CloakAztecHandoffListResponse {
+        try await transport.fetchAztecHandoffs()
+    }
+    func createAztecHandoff(_ request: CloakAztecCreateHandoffRequest) async throws -> CloakAztecHandoffSession {
+        try await transport.createAztecHandoff(request)
+    }
+    func fetchAztecHandoff(sessionId: String) async throws -> CloakAztecHandoffSession {
+        try await transport.fetchAztecHandoff(sessionId: sessionId)
+    }
+    func submitAztecProof(_ request: CloakAztecSubmitProofRequest) async throws -> CloakAztecHandoffSession {
+        try await transport.submitAztecProof(request)
     }
     func stagePOIDHProof(
         _ request: CloakPOIDHStageProofRequest,
