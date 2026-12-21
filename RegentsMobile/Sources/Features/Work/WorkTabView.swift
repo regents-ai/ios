@@ -52,7 +52,7 @@ struct WorkTabView: View {
             case .pauseApps: "Connected coding agents and apps on your paired laptop will be paused immediately."
             case .lockLocalOnly: "Switches Cloak Desktop to Local Only and blocks Darkbloom, Antseed, Taskmarket, and cloud AI until re-enabled physically on the laptop."
             case .strictOfflineSession: "One-way lockdown: blocks all cloud & remote traffic, stops serving, and pauses apps. Re-enabling requires physical interaction on your desktop."
-            case .rotatePolicyEpoch: "Increments Cloak Desktop’s PolicyEpoch so all previously staged agent proposals and stale grants immediately fail closed."
+            case .rotatePolicyEpoch: "Increments Cloak Desktop’s PolicyEpoch so all previously staged agent proposals and stale grants are blocked immediately."
             case .revokeBrokerLeases: "Immediately revokes all active 1Password JIT handles and timed SSH leases issued by Cloak Desktop’s Secrets Broker."
             case .stopEngine(let e): "Requests Cloak Desktop to stop active runs in \(e.name) immediately."
             case .cancelTask(let task): "Stops “\(task.title)” on your paired laptop. Any unsubmitted work on this job will be discarded."
