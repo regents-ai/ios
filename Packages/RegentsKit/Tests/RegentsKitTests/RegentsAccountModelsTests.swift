@@ -536,4 +536,54 @@ struct RegentsAccountModelsTests {
         #expect(merged[1].status == .complete)
         #expect(merged[1].baseScanURL?.absoluteString == "https://basescan.org/tx/\(validHash)")
     }
+
+    @Test("Shared cross-language spend-policy conformance vectors match Swift RegentSpendPolicy")
+    func spendPolicyCrossLanguageConformanceVectors() throws {
+        struct VectorPolicy: Decodable {
+            let dailyAutoApproveLimitMicroUSDC: UInt64
+            let faceIdThresholdMicroUSDC: UInt64
+            let spentTodayMicroUSDC: UInt64
+            let isPaused: Bool
+        }
+        struct VectorCase: Decodable {
+            let name: String
+            let policy: VectorPolicy?
+            let amountMicroUSDC: UInt64
+            let expectedDecision: String
+            let expectedRemainingMicroUSDC: UInt64
+        }
+        struct VectorFile: Decodable {
+            let vectors: [VectorCase]
+        }
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let vectorURL = repoRoot.appendingPathComponent("contracts/spend-policy-vectors.json")
+        let data = try Data(contentsOf: vectorURL)
+        let suite = try JSONDecoder().decode(VectorFile.self, from: data)
+        #expect(suite.vectors.count >= 10)
+
+        for vector in suite.vectors {
+            let policy: RegentSpendPolicy? = vector.policy.map { p in
+                RegentSpendPolicy(
+                    subjectId: "agent-conformance",
+                    subjectName: "Conformance Agent",
+                    subjectKind: .agent,
+                    dailyAutoApproveLimitUSDC: BaseUSDC(microUnits: p.dailyAutoApproveLimitMicroUSDC),
+                    faceIDThresholdUSDC: BaseUSDC(microUnits: p.faceIdThresholdMicroUSDC),
+                    spentTodayUSDC: BaseUSDC(microUnits: p.spentTodayMicroUSDC),
+                    isPaused: p.isPaused
+                )
+            }
+            let decision = RegentSpendPolicy.evaluate(policy, amountUSDC: BaseUSDC(microUnits: vector.amountMicroUSDC))
+            #expect(decision.wireCode.rawValue == vector.expectedDecision, Comment(rawValue: vector.name))
+            if case .autoApprove(let remaining) = decision {
+                #expect(remaining.microUnits == vector.expectedRemainingMicroUSDC, Comment(rawValue: vector.name))
+            }
+        }
+    }
 }

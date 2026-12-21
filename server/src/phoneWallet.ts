@@ -68,22 +68,68 @@ export async function readPhoneWallet(
     : { kind: 'not_yours' };
 }
 
+const PHONE_WALLET_CACHE_TTL_MS = 60_000;
+const MAX_PHONE_WALLET_CACHE_ENTRIES = 500;
+const MAX_CDP_DIRECTORY_PAGES = 25;
+
+type PhoneWalletCacheEntry = {
+  wallets: string[];
+  expiresAt: number;
+};
+
+const phoneWalletCache = new Map<string, PhoneWalletCacheEntry>();
+
+export function clearPhoneWalletCacheForTests() {
+  phoneWalletCache.clear();
+}
+
+function readCachedPhoneWallets(userId: string, nowMs: number): string[] | null {
+  const entry = phoneWalletCache.get(userId);
+  if (!entry) return null;
+  if (entry.expiresAt <= nowMs) {
+    phoneWalletCache.delete(userId);
+    return null;
+  }
+  return entry.wallets;
+}
+
+function writeCachedPhoneWallets(userId: string, wallets: string[], nowMs: number) {
+  if (phoneWalletCache.has(userId)) {
+    phoneWalletCache.delete(userId);
+  } else if (phoneWalletCache.size >= MAX_PHONE_WALLET_CACHE_ENTRIES) {
+    const oldest = phoneWalletCache.keys().next().value;
+    if (oldest !== undefined) phoneWalletCache.delete(oldest);
+  }
+  phoneWalletCache.set(userId, { wallets, expiresAt: nowMs + PHONE_WALLET_CACHE_TTL_MS });
+}
+
 // Build 5 supplies no wallet proof token. Resolve its signed-in JWT subject in
 // this project's directory instead of trusting a destination from that client.
+// Bounded cache + page ceiling prevent repeated full-directory scans per request.
 export async function listUserPhoneWallets(userId: string): Promise<string[]> {
+  const nowMs = Date.now();
+  const cached = readCachedPhoneWallets(userId, nowMs);
+  if (cached !== null) {
+    return cached;
+  }
   cdpClient ??= new CdpClient(requireCoinbaseApiCredentials(process.env));
   let pageToken: string | undefined;
+  let pagesRead = 0;
   do {
     const page = await cdpClient.endUser.listEndUsers({ pageSize: 100, ...(pageToken ? { pageToken } : {}) });
+    pagesRead += 1;
     const person = page.endUsers.find((user) =>
       user.authenticationMethods.some((auth) => auth.type === 'jwt' && auth.sub === userId),
     );
     if (person) {
       const wallets = [...(person.evmSmartAccounts ?? []), ...(person.evmAccounts ?? [])];
-      return Array.from(new Set(wallets.map((w) => w.toLowerCase())));
+      const unique = Array.from(new Set(wallets.map((w) => w.toLowerCase())));
+      writeCachedPhoneWallets(userId, unique, nowMs);
+      return unique;
     }
     pageToken = page.nextPageToken;
-  } while (pageToken);
+  } while (pageToken && pagesRead < MAX_CDP_DIRECTORY_PAGES);
+  writeCachedPhoneWallets(userId, [], nowMs);
   return [];
 }
 

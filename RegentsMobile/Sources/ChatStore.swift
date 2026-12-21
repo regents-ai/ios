@@ -1455,3 +1455,16 @@ final class ChatStore {
     }
     #endif
 }
+
+extension ChatStore: CloakTranscriptSyncQueue {
+    func pendingCloakTranscripts(for peerID: UUID) -> [(threadID: UUID, snapshot: CloakTranscript)] {
+        threads.compactMap { thread in
+            guard thread.pendingCloakPeer == peerID, let snapshot = thread.pendingCloakTransfer else { return nil }
+            return (thread.id, snapshot)
+        }
+    }
+
+    func hasPendingCloakTranscript(threadID: UUID, snapshotID: UUID) -> Bool {
+        threads.first(where: { $0.id == threadID })?.pendingCloakTransfer?.id == snapshotID
+    }
+}

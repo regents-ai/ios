@@ -113,7 +113,7 @@ public final class DirectHTTPSTransport: RemoteTransport, Sendable {
         config.allowsConstrainedNetworkAccess = true
         config.httpMaximumConnectionsPerHost = 4
         config.timeoutIntervalForRequest = timeout; config.timeoutIntervalForResource = timeout * 3
-        config.tlsMinimumSupportedProtocolVersion = .TLSv12
+        config.tlsMinimumSupportedProtocolVersion = .TLSv13
         self.session = URLSession(configuration: config, delegate: RequestDelegate(), delegateQueue: nil)
     }
 

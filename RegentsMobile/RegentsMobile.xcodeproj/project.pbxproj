@@ -56,6 +56,8 @@
 		67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A439831FBB07EB6756DDE /* ChatTabView.swift */; };
 		B996A30F87425EF55D5DFD04 /* CloakControlDeckSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */; };
 		D02C00000000000000000BA1 /* CloakCompanionTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA1 /* CloakCompanionTransport.swift */; };
+		D02C00000000000000000B91 /* CloakPinnedSessionDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000F91 /* CloakPinnedSessionDelegate.swift */; };
+		D02C00000000000000000B92 /* CloakCompanionKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000F92 /* CloakCompanionKeychain.swift */; };
 		D02C00000000000000000BA2 /* CloakVaultGuardianView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA2 /* CloakVaultGuardianView.swift */; };
 		D02C00000000000000000BA4 /* CloakChatContinuityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA4 /* CloakChatContinuityView.swift */; };
 		D02C00000000000000000BA5 /* ConnectedVaultsDrawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02C00000000000000000FA5 /* ConnectedVaultsDrawer.swift */; };
@@ -179,6 +181,8 @@
 		4C5A439831FBB07EB6756DDE /* ChatTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/ChatTabView.swift"; sourceTree = "<group>"; };
 		6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Chat/CloakControlDeckSheet.swift"; sourceTree = "<group>"; };
 		D02C00000000000000000FA1 /* CloakCompanionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakCompanionTransport.swift"; sourceTree = "<group>"; };
+		D02C00000000000000000F91 /* CloakPinnedSessionDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakPinnedSessionDelegate.swift"; sourceTree = "<group>"; };
+		D02C00000000000000000F92 /* CloakCompanionKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakCompanionKeychain.swift"; sourceTree = "<group>"; };
 		D02C00000000000000000FA2 /* CloakVaultGuardianView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakVaultGuardianView.swift"; sourceTree = "<group>"; };
 		D02C00000000000000000FA4 /* CloakChatContinuityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Cloak/CloakChatContinuityView.swift"; sourceTree = "<group>"; };
 		D02C00000000000000000FA5 /* ConnectedVaultsDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/Features/Wallet/ConnectedVaultsDrawer.swift"; sourceTree = "<group>"; };
@@ -329,6 +333,8 @@
 				4C5A439831FBB07EB6756DDE /* ChatTabView.swift */,
 				6B443E8C4C0C67DC783DE13F /* CloakControlDeckSheet.swift */,
 				D02C00000000000000000FA1 /* CloakCompanionTransport.swift */,
+				D02C00000000000000000F91 /* CloakPinnedSessionDelegate.swift */,
+				D02C00000000000000000F92 /* CloakCompanionKeychain.swift */,
 				D02C00000000000000000FA2 /* CloakVaultGuardianView.swift */,
 				D02C00000000000000000FA4 /* CloakChatContinuityView.swift */,
 				D02C00000000000000000FA5 /* ConnectedVaultsDrawer.swift */,
@@ -593,6 +599,8 @@
 				67DE2C6B00A917D1B935B750 /* ChatTabView.swift in Sources */,
 				B996A30F87425EF55D5DFD04 /* CloakControlDeckSheet.swift in Sources */,
 				D02C00000000000000000BA1 /* CloakCompanionTransport.swift in Sources */,
+				D02C00000000000000000B91 /* CloakPinnedSessionDelegate.swift in Sources */,
+				D02C00000000000000000B92 /* CloakCompanionKeychain.swift in Sources */,
 				D02C00000000000000000BA2 /* CloakVaultGuardianView.swift in Sources */,
 				D02C00000000000000000BA4 /* CloakChatContinuityView.swift in Sources */,
 				D02C00000000000000000BA5 /* ConnectedVaultsDrawer.swift in Sources */,

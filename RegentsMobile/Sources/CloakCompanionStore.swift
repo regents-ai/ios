@@ -2,6 +2,14 @@ import Foundation
 import Observation
 import RegentsCore
 
+/// Minimal queue interface decoupling `CloakCompanionStore` from `ChatStore`.
+@MainActor
+protocol CloakTranscriptSyncQueue: AnyObject {
+    func pendingCloakTranscripts(for peerID: UUID) -> [(threadID: UUID, snapshot: CloakTranscript)]
+    func hasPendingCloakTranscript(threadID: UUID, snapshotID: UUID) -> Bool
+    func removeQueuedCloak(_ id: UUID) async throws
+}
+
 @MainActor
 @Observable
 final class CloakCompanionStore {
@@ -193,7 +201,7 @@ final class CloakCompanionStore {
         }
     }
 
-    func syncCloak(chat: ChatStore) async {
+    func syncCloak(chat: any CloakTranscriptSyncQueue) async {
         guard !exchangingCloak, let mac = pairedEndpoint else { return }
         exchangingCloak = true
         defer { exchangingCloak = false }
@@ -201,12 +209,11 @@ final class CloakCompanionStore {
             try await transport.confirmDeviceStatus()
             guard let confirmedMac = pairedEndpoint, confirmedMac.id == mac.id, confirmedMac.confirmed else { return }
             incomingTransfers = try await transport.fetchIncomingTransfers()
-            for thread in chat.threads where thread.pendingCloakPeer == confirmedMac.id {
-                guard let snapshot = thread.pendingCloakTransfer else { continue }
-                try await transport.sendTranscript(snapshot)
-                if chat.threads.first(where: { $0.id == thread.id })?.pendingCloakTransfer?.id == snapshot.id {
-                    try await chat.removeQueuedCloak(thread.id)
-                    lastCloakDelivery = "Sent “\(snapshot.title)” to \(confirmedMac.deviceName)."
+            for item in chat.pendingCloakTranscripts(for: confirmedMac.id) {
+                try await transport.sendTranscript(item.snapshot)
+                if chat.hasPendingCloakTranscript(threadID: item.threadID, snapshotID: item.snapshot.id) {
+                    try await chat.removeQueuedCloak(item.threadID)
+                    lastCloakDelivery = "Sent “\(item.snapshot.title)” to \(confirmedMac.deviceName)."
                 }
             }
             notice = nil

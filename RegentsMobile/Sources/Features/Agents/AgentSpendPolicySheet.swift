@@ -49,7 +49,7 @@ struct AgentSpendPolicySheet: View {
                     presetSelectorSection.disabled(isSaving)
                     customThresholdsCard.disabled(isSaving)
                     pauseControlCard.disabled(isSaving)
-                    failClosedPreviewCard
+                    liveGuardrailPreviewCard
                     if let error = inputValidationError ?? errorMessage {
                         Text(error).font(.regentBody(13, relativeTo: .footnote)).foregroundStyle(Color.regentError).fixedSize(horizontal: false, vertical: true)
                     }
@@ -177,12 +177,12 @@ struct AgentSpendPolicySheet: View {
             VStack(alignment: .leading, spacing: RegentSpacing.xxxs) {
                 Label("Pause all spending", systemImage: draft.isPaused ? "pause.circle.fill" : "pause.circle")
                     .font(.regentSemiBold(15, relativeTo: .callout)).foregroundStyle(draft.isPaused ? Color.regentWarning : Color.regentChrome)
-                Text("Fail-closed kill switch. Blocks every autonomous transfer immediately.").font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
+                Text("Instant kill switch. Blocks every autonomous transfer immediately.").font(.regentBody(12, relativeTo: .caption)).foregroundStyle(Color.regentTextMuted).fixedSize(horizontal: false, vertical: true)
             }
         }.regentAccentTint().onChange(of: draft.isPaused) { _, _ in RegentHapticEngine.shared.playPrivacyToggle() }.regentCard(padding: RegentSpacing.md)
     }
 
-    private var failClosedPreviewCard: some View {
+    private var liveGuardrailPreviewCard: some View {
         let samples = [2_000_000, 10_000_000, 50_000_000].map { BaseUSDC(microUnits: $0) }
         return VStack(alignment: .leading, spacing: RegentSpacing.sm) {
             Text("Live Guardrail Check").regentEyebrowStyle(13)

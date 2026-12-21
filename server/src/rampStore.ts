@@ -61,12 +61,17 @@ type Redis = {
   mGet(keys: string[]): Promise<(string | null)[]>;
 };
 
+const MAX_CAS_ATTEMPTS = 20;
+const MAX_OWNER_INDEX_ENTRIES = 500;
+
 // The receipt and its owner's activity index change together on every server instance.
+// Retain at most MAX_OWNER_INDEX_ENTRIES newest entries per owner sorted set.
 const compareAndSave = `
 if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
 if ARGV[4] == 'quoted' then
   redis.call('SET', KEYS[1], ARGV[2])
   redis.call('ZADD', KEYS[2], ARGV[3], KEYS[1])
+  redis.call('ZREMRANGEBYRANK', KEYS[2], 0, -${MAX_OWNER_INDEX_ENTRIES + 1})
 else
   redis.call('SET', KEYS[1], ARGV[2], 'EX', 86400)
 end
@@ -97,7 +102,7 @@ export function createRampStore(redis?: Redis | null) {
       });
       return saved;
     }
-    for (;;) {
+    for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
       const old = await redis.get(key(id));
       const saved = edit(old ? JSON.parse(old) : undefined);
       const next = JSON.stringify(saved);
@@ -112,6 +117,7 @@ export function createRampStore(redis?: Redis | null) {
       });
       if (written === 1) return saved;
     }
+    throw new RampError(409, 'This payment changed while saving. Please try again.', 'RampConflict');
   }
   async function list(owner: string): Promise<Ramp[]> {
     if (!redis)

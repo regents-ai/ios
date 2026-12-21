@@ -1364,6 +1364,242 @@ paths:
                 $ref: '#/components/schemas/ErrorEnvelope'
         '429':
           $ref: '#/components/responses/RateLimitError'
+  /mobile/account:
+    get:
+      operationId: getUnifiedMobileAccount
+      summary: Read unified Regents account summary, paired devices, and linked agents
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: query
+        name: walletAddress
+        required: false
+        schema:
+          type: string
+          pattern: ^0x[a-fA-F0-9]{40}$
+      responses:
+        '200':
+          description: Unified account summary
+        '400':
+          description: Invalid Base wallet hint
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '500':
+          description: Stored account state could not be read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/activity:
+    get:
+      operationId: listUnifiedMobileActivity
+      summary: Read cursor-paginated unified activity ledger (JSON or CSV)
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - in: query
+        name: format
+        required: false
+        schema:
+          type: string
+          enum: [json, csv]
+          default: json
+      responses:
+        '200':
+          description: Chronological activity page or RFC 4180 CSV export
+        '400':
+          description: Invalid query or cursor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '500':
+          description: Stored activity state could not be read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/spend-policies:
+    get:
+      operationId: listMobileSpendPolicies
+      summary: List per-agent and Cloak Desktop micro-USDC spend policies
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Active spend policies with UTC-day spend totals
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+    put:
+      operationId: upsertMobileSpendPolicy
+      summary: Create or update an integer micro-USDC spend policy
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Saved spend policy preserving current UTC-day spend
+        '400':
+          description: Invalid spend policy payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Maximum policy limit reached for account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/qr-auth/challenges:
+    post:
+      operationId: createMobileQrAuthChallenge
+      summary: Create a single-use cross-device QR authentication challenge
+      security:
+      - bearerAuth: []
+      responses:
+        '201':
+          description: Created short-lived QR challenge
+        '400':
+          description: Invalid challenge request or untrusted origin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Challenge identifier conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/qr-auth/{challengeId}:
+    get:
+      operationId: getMobileQrAuthChallenge
+      summary: Read status of a cross-device QR authentication challenge
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: challengeId
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Challenge status snapshot
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Challenge belongs to another user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Challenge not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+  /mobile/qr-auth/approve:
+    post:
+      operationId: approveMobileQrAuthChallenge
+      summary: Approve or deny a cross-device QR authentication challenge with Face ID
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Challenge atomically decided
+        '400':
+          description: Invalid approval payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Authentication is required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Biometric verification required or forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Challenge not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Challenge already used or expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
 components:
   securitySchemes:
     bearerAuth:

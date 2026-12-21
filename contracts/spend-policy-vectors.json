@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "description": "Shared cross-language micro-USDC spend policy conformance vectors verified by both server/src/spendPolicies.ts (TypeScript) and Packages/RegentsKit/Sources/RegentsCore/RegentsAccountModels.swift (Swift).",
+  "vectors": [
+    {
+      "name": "zero_amount_denied",
+      "policy": {
+        "dailyAutoApproveLimitMicroUSDC": 25000000,
+        "faceIdThresholdMicroUSDC": 10000000,
+        "spentTodayMicroUSDC": 0,
+        "isPaused": false
+      },
+      "amountMicroUSDC": 0,
+      "expectedDecision": "deny",
+      "expectedRemainingMicroUSDC": 0
+    },
+    {
+      "name": "missing_policy_requires_face_id",
+      "policy": null,
+      "amountMicroUSDC": 1000000,
+      "expectedDecision": "require_face_id",
+      "expectedRemainingMicroUSDC": 0
+    },
+    {
+      "name": "missing_policy_zero_amount_denied",
+      "policy": null,
+      "amountMicroUSDC": 0,
+      "expectedDecision": "deny",
+      "expectedRemainingMicroUSDC": 0
+    },
+    {
+      "name": "paused_kill_switch_denies_small_amount",
+      "policy": {
+        "dailyAutoApproveLimitMicroUSDC": 100000000,
+        "faceIdThresholdMicroUSDC": 25000000,
+        "spentTodayMicroUSDC": 0,
+        "isPaused": true
+      },
+      "amountMicroUSDC": 1,
+      "expectedDecision": "deny",
+      "expectedRemainingMicroUSDC": 0
+    },
+    {
+      "name": "always_ask_zero_limits_requires_face_id",
+      "policy": {
+        "dailyAutoApproveLimitMicroUSDC": 0,
+        "faceIdThresholdMicroUSDC": 0,
+        "spentTodayMicroUSDC": 0,
+        "isPaused": false
+      },
+      "amountMicroUSDC": 500000,
+      "expectedDecision": "require_face_id",
+      "expectedRemainingMicroUSDC": 0
+    },
+    {
+      "name": "exact_face_id_threshold_auto_approves",
+      "policy": {
+        "dailyAutoApproveLimitMicroUSDC": 25000000,
+        "faceIdThresholdMicroUSDC": 10000000,
+        "spentTodayMicroUSDC": 12000000,
+        "isPaused": false
+      },
+      "amountMicroUSDC": 10000000,
+      "expectedDecision": "auto_approve",
+      "expectedRemainingMicroUSDC": 3000000
+    },
+    {
+      "name": "one_micro_above_face_id_threshold_requires_face_id",
+      "policy": {
+        "dailyAutoApproveLimitMicroUSDC": 25000000,
+        "faceIdThresholdMicroUSDC": 10000000,
+        "spentTodayMicroUSDC": 0,
+        "isPaused": false
+      },
+      "amountMicroUSDC": 10000001,
+      "expectedDecision": "require_face_id",
+      "expectedRemainingMicroUSDC": 25000000
+    },
+    {
+      "name": "exact_daily_cap_boundary_auto_approves",
+      "policy": {
+        "dailyAutoApproveLimitMicroUSDC": 25000000,
+        "faceIdThresholdMicroUSDC": 10000000,
+        "spentTodayMicroUSDC": 17000000,
+        "isPaused": false
+      },
+      "amountMicroUSDC": 8000000,
+      "expectedDecision": "auto_approve",
+      "expectedRemainingMicroUSDC": 0
+    },
+    {
+      "name": "one_micro_above_daily_cap_requires_face_id",
+      "policy": {
+        "dailyAutoApproveLimitMicroUSDC": 25000000,
+        "faceIdThresholdMicroUSDC": 10000000,
+        "spentTodayMicroUSDC": 17000000,
+        "isPaused": false
+      },
+      "amountMicroUSDC": 8000001,
+      "expectedDecision": "require_face_id",
+      "expectedRemainingMicroUSDC": 8000000
+    },
+    {
+      "name": "everyday_within_policy_auto_approves",
+      "policy": {
+        "dailyAutoApproveLimitMicroUSDC": 25000000,
+        "faceIdThresholdMicroUSDC": 10000000,
+        "spentTodayMicroUSDC": 12000000,
+        "isPaused": false
+      },
+      "amountMicroUSDC": 8000000,
+      "expectedDecision": "auto_approve",
+      "expectedRemainingMicroUSDC": 5000000
+    }
+  ]
+}

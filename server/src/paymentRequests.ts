@@ -149,11 +149,26 @@ export async function createPaymentRequests(
   return { kind: 'created', requests };
 }
 
-/** The user's requests, newest first. */
+/** The user's requests, newest first. Uses batched MGET when available (1 Redis round trip). */
 export async function listPaymentRequestsForUser(userId: string, deps: MobileAgentsDeps): Promise<PaymentRequestRecord[]> {
   const key = userRequestsKey(userId);
   const raw = await deps.kv.get(key);
   const ids = raw === null ? [] : parseStored(requestIdsSchema, key, raw);
+  if (ids.length === 0) {
+    return [];
+  }
+  if (typeof deps.kv.mget === 'function') {
+    const keys = ids.map((id) => requestKey(id));
+    const values = await deps.kv.mget(keys);
+    const parsed: PaymentRequestRecord[] = [];
+    for (let i = 0; i < keys.length; i += 1) {
+      const itemRaw = values[i];
+      if (itemRaw !== null && itemRaw !== undefined) {
+        parsed.push(parseStored(paymentRequestSchema, keys[i]!, itemRaw));
+      }
+    }
+    return parsed;
+  }
   const requests = await Promise.all(ids.map((id) => readRequest(deps.kv, id)));
   return requests.filter((request) => request !== null);
 }

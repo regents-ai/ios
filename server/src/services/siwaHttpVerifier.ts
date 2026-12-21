@@ -17,6 +17,8 @@
  * "rejected".
  */
 
+import { isReleaseRuntime } from '../runtime.js';
+
 export const SIWA_AUDIENCE = 'regents-mobile';
 export const BASE_CHAIN_ID = 8453;
 export const SIWA_VERIFY_TIMEOUT_MS = 5000;
@@ -35,7 +37,16 @@ export type SiwaVerification =
   | { kind: 'rejected'; status: number }
   | { kind: 'replayed' }
   | { kind: 'unavailable'; reason: string }
-  | { kind: 'missing_config'; requiredEnv: 'SIWA_SERVER_URL' };
+  | { kind: 'missing_config'; requiredEnv: 'SIWA_SERVER_URL' | 'SIWA_SERVER_KEY' };
+
+export function assertSiwaReleaseConfig(
+  env: Record<string, string | undefined> = process.env,
+  releaseRuntime = isReleaseRuntime(env),
+) {
+  if (releaseRuntime && !env.SIWA_SERVER_KEY?.trim()) {
+    throw new Error('SIWA_SERVER_KEY is required in release runtime for authenticated SIWA verification.');
+  }
+}
 
 export type SignedAgentRequestVerifier = (request: SignedAgentRequest) => Promise<SiwaVerification>;
 
@@ -95,7 +106,13 @@ function verifiedWalletAddress(payload: unknown, requestWalletHeader: string | u
 
 export async function verifySignedAgentRequest(
   request: SignedAgentRequest,
-  options?: { siwaServerUrl?: string; siwaServerKey?: string; fetchImpl?: typeof fetch; timeoutMs?: number },
+  options?: {
+    siwaServerUrl?: string;
+    siwaServerKey?: string;
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    releaseRuntime?: boolean;
+  },
 ): Promise<SiwaVerification> {
   const baseUrl = (options?.siwaServerUrl ?? siwaServerUrl()).replace(/\/+$/, '');
   if (!baseUrl) {
@@ -103,6 +120,10 @@ export async function verifySignedAgentRequest(
   }
 
   const serverKey = (options?.siwaServerKey ?? siwaServerKey()).trim();
+  const releaseRuntime = options?.releaseRuntime ?? isReleaseRuntime();
+  if (releaseRuntime && !serverKey) {
+    return { kind: 'missing_config', requiredEnv: 'SIWA_SERVER_KEY' };
+  }
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     'x-siwa-audience': SIWA_AUDIENCE,

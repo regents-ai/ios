@@ -54,13 +54,20 @@ test('server Express routes match api-contract.openapiv3.yaml exactly', () => {
   const yamlText = readFileSync(resolve(repoRoot, 'api-contract.openapiv3.yaml'), 'utf8');
   const contractOps = extractOpenApiOperations(yamlText);
   const serverOps = extractExpressOperations([
-    'app.ts',
+    'createApp.ts',
     'mobileRoutes.ts',
+    'routes/balances.ts',
+    'routes/mobileAccount.ts',
+    'routes/mobileActivity.ts',
     'routes/mobileAgents.ts',
+    'routes/onrampWebhook.ts',
     'routes/paymentRequests.ts',
+    'routes/pushTokens.ts',
+    'routes/qrAuth.ts',
     'routes/ramps.ts',
+    'routes/spendPolicies.ts',
   ]);
 
-  assert.equal(contractOps.length, 37);
+  assert.equal(contractOps.length, 44);
   assert.deepEqual(serverOps, contractOps);
 });

@@ -76,10 +76,21 @@ export type RefillsFileStore = {
 type RedisLike = {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<unknown>;
+  eval?(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 };
 
 const REDIS_REFILLS_PREFIX = 'regents:mobile-refills:v1:user:';
 const MAX_REFILLS_PER_USER = 200;
+const MAX_REFILL_CAS_ATTEMPTS = 20;
+
+const REFILLS_CAS_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if (current or '') ~= ARGV[1] then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[2])
+return 1
+`;
 
 export type RefillStore = {
   list(userId: string): Promise<RefillRecord[]>;
@@ -145,16 +156,33 @@ export function createRefillStore(options?: {
       createdAt: input.createdAt ?? new Date(now()).toISOString(),
     });
 
-    const existing = await list(userId);
-    const next = [item, ...existing].slice(0, MAX_REFILLS_PER_USER);
-
     if (redis) {
-      await redis.set(`${REDIS_REFILLS_PREFIX}${userId}`, JSON.stringify(next));
-      return item;
+      const key = `${REDIS_REFILLS_PREFIX}${userId}`;
+      for (let attempt = 0; attempt < MAX_REFILL_CAS_ATTEMPTS; attempt += 1) {
+        const currentRaw = await redis.get(key);
+        const existing = currentRaw ? z.array(refillRecordSchema).parse(JSON.parse(currentRaw)) : [];
+        const nextRaw = JSON.stringify([item, ...existing].slice(0, MAX_REFILLS_PER_USER));
+
+        if (typeof redis.eval === 'function') {
+          const swapped = await redis.eval(REFILLS_CAS_SCRIPT, {
+            keys: [key],
+            arguments: [currentRaw ?? '', nextRaw],
+          });
+          if (Number(swapped) === 1) {
+            return item;
+          }
+          continue;
+        }
+
+        await redis.set(key, nextRaw);
+        return item;
+      }
+      throw new Error('Concurrent refill update limit exceeded.');
     }
 
     local.update((state) => {
-      state.users[userId] = next;
+      const existing = z.array(refillRecordSchema).parse(state.users[userId] ?? []);
+      state.users[userId] = [item, ...existing].slice(0, MAX_REFILLS_PER_USER);
     });
     return item;
   }

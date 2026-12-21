@@ -141,6 +141,15 @@ redis.call('SET', KEYS[1], ARGV[2], 'PX', tonumber(ARGV[3]))
 return 1
 `;
 
+const DEVICES_CAS_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if (current or '') ~= ARGV[1] then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[2])
+return 1
+`;
+
 export class QrChallengeConflictError extends Error {
   constructor() {
     super('QR auth challenge identifier already exists.');
@@ -260,19 +269,49 @@ export function createQrAuthStore(options?: {
   }
 
   async function addLinkedDevice(userId: string, device: LinkedDeviceRecord): Promise<void> {
-    const existing = await listLinkedDevices(userId);
-    const deduped = existing.filter(
-      (item) => !(item.kind === device.kind && item.name.toLowerCase() === device.name.toLowerCase()),
-    );
-    deduped.unshift(device);
-    const capped = deduped.slice(0, MAX_LINKED_DEVICES_PER_USER);
+    const mergeDevice = (existing: LinkedDeviceRecord[]) => {
+      const deduped = existing.filter(
+        (item) => !(item.kind === device.kind && item.name.toLowerCase() === device.name.toLowerCase()),
+      );
+      deduped.unshift(device);
+      return deduped.slice(0, MAX_LINKED_DEVICES_PER_USER);
+    };
 
     if (redis) {
-      await redis.set(`${REDIS_DEVICES_PREFIX}${userId}`, JSON.stringify(capped));
-      return;
+      const key = `${REDIS_DEVICES_PREFIX}${userId}`;
+      for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+        const currentRaw = await redis.get(key);
+        const existing = currentRaw ? (JSON.parse(currentRaw) as LinkedDeviceRecord[]) : [];
+        const nextRaw = JSON.stringify(mergeDevice(existing));
+
+        if (currentRaw === null) {
+          const created = await redis.set(key, nextRaw, { NX: true });
+          if (created !== null && created !== false) {
+            return;
+          }
+          continue;
+        }
+
+        if (typeof redis.eval === 'function') {
+          const swapped = await redis.eval(DEVICES_CAS_SCRIPT, {
+            keys: [key],
+            arguments: [currentRaw, nextRaw],
+          });
+          if (Number(swapped) === 1) {
+            return;
+          }
+          continue;
+        }
+
+        await redis.set(key, nextRaw);
+        return;
+      }
+      throw new Error('Concurrent linked-device update limit exceeded.');
     }
+
     local.update((state) => {
-      state.linkedDevices[userId] = capped;
+      const existing = state.linkedDevices[userId] ?? [];
+      state.linkedDevices[userId] = mergeDevice(existing);
     });
   }
 

@@ -103,6 +103,7 @@ export function parseStored<T>(schema: z.ZodType<T>, key: string, raw: string): 
  */
 export type MobileAgentsKv = {
   get(key: string): Promise<string | null>;
+  mget?(keys: string[]): Promise<(string | null)[]>;
   setIfAbsent(key: string, value: string, ttlMs: number): Promise<boolean>;
   compareAndSwap(key: string, expected: string | null, next: string): Promise<boolean>;
   del(key: string): Promise<void>;
@@ -110,6 +111,7 @@ export type MobileAgentsKv = {
 
 export type RedisClientLike = {
   get(key: string): Promise<string | null>;
+  mGet?(keys: string[]): Promise<(string | null)[]>;
   set(key: string, value: string, options?: { PX?: number; NX?: boolean }): Promise<string | null>;
   del(key: string): Promise<number>;
   eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
@@ -129,6 +131,13 @@ return 0
 export function redisMobileAgentsKv(redis: RedisClientLike): MobileAgentsKv {
   return {
     get: (key) => redis.get(key),
+    async mget(keys) {
+      if (keys.length === 0) return [];
+      if (typeof redis.mGet === 'function') {
+        return redis.mGet(keys);
+      }
+      return Promise.all(keys.map((key) => redis.get(key)));
+    },
     async setIfAbsent(key, value, ttlMs) {
       return (await redis.set(key, value, { PX: ttlMs, NX: true })) === 'OK';
     },
@@ -157,6 +166,10 @@ export function localMobileAgentsKv(store: LocalEntriesStore, now: () => number 
   return {
     async get(key) {
       return live(store.read().entries[key])?.value ?? null;
+    },
+    async mget(keys) {
+      const entries = store.read().entries;
+      return keys.map((key) => live(entries[key])?.value ?? null);
     },
     async setIfAbsent(key, value, ttlMs) {
       let written = false;

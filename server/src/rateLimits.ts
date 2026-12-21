@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response, RequestHandler } from 'express';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator, type IncrementResponse, type Options, type Store } from 'express-rate-limit';
 
 import { sendError } from './httpResponses.js';
 import { trustedClientIp } from './ip.js';
@@ -10,12 +10,61 @@ type RateLimitRequest = Request & {
   };
 };
 
+export type RateLimitRedisLike = {
+  eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
+  del?(key: string): Promise<unknown>;
+  decr?(key: string): Promise<unknown>;
+};
+
 type RateLimitOptions = {
   windowMs?: number;
   max?: number;
+  redis?: RateLimitRedisLike | null;
+  prefix?: string;
 };
 
 const oneMinute = 60 * 1000;
+
+// Atomic fixed-window counter: increments key, sets expiry on first hit, and
+// returns { totalHits, pttlMs } in one Redis round trip.
+const REDIS_RATE_LIMIT_INCREMENT_SCRIPT = `
+local hits = redis.call('INCR', KEYS[1])
+local pttl = redis.call('PTTL', KEYS[1])
+if hits == 1 or pttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[1]))
+  pttl = tonumber(ARGV[1])
+end
+return { hits, pttl }
+`;
+
+export function createRedisRateLimitStore(redis: RateLimitRedisLike, prefix: string): Store {
+  let windowMs = oneMinute;
+  const keyPrefix = `regents:rl:v1:${prefix}:`;
+
+  return {
+    init(options: Options) {
+      windowMs = options.windowMs;
+    },
+    async increment(key: string): Promise<IncrementResponse> {
+      const result = (await redis.eval(REDIS_RATE_LIMIT_INCREMENT_SCRIPT, {
+        keys: [`${keyPrefix}${key}`],
+        arguments: [String(windowMs)],
+      })) as [number | string, number | string];
+      const totalHits = Number(result?.[0] ?? 1);
+      const pttlMs = Math.max(1, Number(result?.[1] ?? windowMs));
+      return {
+        totalHits,
+        resetTime: new Date(Date.now() + pttlMs),
+      };
+    },
+    async decrement(key: string) {
+      await redis.decr?.(`${keyPrefix}${key}`);
+    },
+    async resetKey(key: string) {
+      await redis.del?.(`${keyPrefix}${key}`);
+    },
+  };
+}
 
 export function clientIpKey(req: Request) {
   // On Fly.io the only trustworthy client IP is the Fly-Client-IP header set by
@@ -44,17 +93,24 @@ function rateLimitHandler(code: string, message: string) {
 }
 
 function createLimiter(
-  options: Required<RateLimitOptions> & {
+  options: {
+    windowMs: number;
+    max: number;
     code: string;
     message: string;
     keyGenerator: (req: Request) => string;
+    redis?: RateLimitRedisLike | null;
+    prefix: string;
   }
 ): RequestHandler {
+  const store = options.redis ? createRedisRateLimitStore(options.redis, options.prefix) : undefined;
   return rateLimit({
     windowMs: options.windowMs,
     max: options.max,
     standardHeaders: true,
     legacyHeaders: false,
+    passOnStoreError: true,
+    ...(store ? { store } : {}),
     keyGenerator: options.keyGenerator,
     handler: rateLimitHandler(options.code, options.message),
   });
@@ -67,6 +123,8 @@ export function createPublicReadRateLimiter(options: RateLimitOptions = {}) {
     code: 'TooManyPublicRequests',
     message: 'Too many requests. Please try again shortly.',
     keyGenerator: clientIpKey,
+    redis: options.redis ?? null,
+    prefix: options.prefix ?? 'public-read',
   });
 }
 
@@ -77,6 +135,8 @@ export function createPublicWriteRateLimiter(options: RateLimitOptions = {}) {
     code: 'TooManyPublicRequests',
     message: 'Too many requests. Please try again shortly.',
     keyGenerator: clientIpKey,
+    redis: options.redis ?? null,
+    prefix: options.prefix ?? 'public-write',
   });
 }
 
@@ -87,6 +147,8 @@ export function createAuthenticatedReadRateLimiter(options: RateLimitOptions = {
     code: 'TooManyAuthenticatedRequests',
     message: 'Too many requests. Please try again shortly.',
     keyGenerator: authenticatedKey,
+    redis: options.redis ?? null,
+    prefix: options.prefix ?? 'auth-read',
   });
 }
 
@@ -97,6 +159,8 @@ export function createAuthenticatedWriteRateLimiter(options: RateLimitOptions = 
     code: 'TooManyAuthenticatedRequests',
     message: 'Too many requests. Please try again shortly.',
     keyGenerator: authenticatedKey,
+    redis: options.redis ?? null,
+    prefix: options.prefix ?? 'auth-write',
   });
 }
 
@@ -107,6 +171,8 @@ export function createWebhookRateLimiter(options: RateLimitOptions = {}) {
     code: 'TooManyWebhookRequests',
     message: 'Too many webhook requests. Please try again later.',
     keyGenerator: clientIpKey,
+    redis: options.redis ?? null,
+    prefix: options.prefix ?? 'webhook',
   });
 }
 
